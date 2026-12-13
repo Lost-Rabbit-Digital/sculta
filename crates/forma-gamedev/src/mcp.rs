@@ -392,6 +392,7 @@ fn call_tool(name: &str, args: &Value) -> std::result::Result<Value, String> {
 
             if engine == GameEngine::Godot && args.get("tscn_out").is_some() {
                 opts.embed_colliders = false;
+                opts.embed_sockets = opts.embed_colliders;
             }
             let compiled = match loaded {
                 LoadedGameInput::Mesh(m) => compile_game_mesh(&m, &opts),

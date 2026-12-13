@@ -1079,13 +1079,26 @@ fn godot_tscn_ranges_lods_and_keeps_one_set_of_colliders() {
     opts.lod_ratios = vec![0.5];
     opts.collider = Some(ColliderKind::Box);
     opts.embed_colliders = false;
+    opts.sockets = vec![SocketSpec {
+        name: "grip".into(),
+        position: [0.0, 0.0, 1.0],
+    }];
+    opts.embed_sockets = false;
     let asset = compile_game_mesh(&mesh, &opts).unwrap();
     assert!(!asset
         .report
         .node_names
         .iter()
         .any(|n| n.contains("-convcolonly")));
-    let tscn = generate_godot_tscn("block", "block.glb", &asset.colliders, &[], &asset.report);
+    assert!(!asset.report.node_names.iter().any(|n| n.starts_with("SOCKET_")));
+    let tscn = generate_godot_tscn(
+        "block",
+        "block.glb",
+        &asset.colliders,
+        &opts.sockets,
+        &asset.report,
+    );
+    assert_eq!(tscn.matches("name=\"SOCKET_grip\"").count(), 1);
     assert!(tscn.contains("path=\"block.glb\""));
     assert!(tscn
         .contains("[node name=\"block_LOD0\" parent=\"Visual/block_root\"]\nvisibility_range_end"));

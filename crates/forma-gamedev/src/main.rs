@@ -555,6 +555,7 @@ fn run_compile(args: &[String]) -> ExitCode {
     opts.sockets = sockets;
     if engine == GameEngine::Godot {
         opts.embed_colliders = tscn_out.is_none();
+        opts.embed_sockets = opts.embed_colliders;
         if tscn_out.is_none() && !opts.lod_ratios.is_empty() {
             eprintln!(
                 "warning: Godot draws every LOD mesh at once without --tscn visibility ranges"

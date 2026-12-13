@@ -79,6 +79,8 @@ pub struct CompileOptions {
     /// Write collider nodes into the `.glb`. Turned off when a Godot `.tscn` sidecar
     /// carries the shapes, so the imported scene does not collide twice.
     pub embed_colliders: bool,
+    /// Write `SOCKET_` nodes into the `.glb`. Off when a Godot `.tscn` carries them as Marker3D.
+    pub embed_sockets: bool,
     /// Emit `KHR_materials_unlit` on materials (for baked-lighting / stylized / retro assets).
     pub unlit: bool,
     /// Compute exact pre-triangulation Face-Weighted Normals (`area^p`) on Forma `PolyMesh` n-gons
@@ -119,6 +121,7 @@ impl CompileOptions {
             concavity_threshold: 0.08,
             sockets: Vec::new(),
             embed_colliders: true,
+            embed_sockets: true,
             unlit: false,
             weighted_normals: false,
             weighted_normal_power: DEFAULT_FWN_POWER,
@@ -1564,6 +1567,10 @@ pub fn compile_game_mesh(mesh: &PolyMesh, opts: &CompileOptions) -> Result<Compi
     let mut socket_names = Vec::with_capacity(opts.sockets.len());
     for sock in &opts.sockets {
         let sname = opts.engine.format_socket_name(&sock.name);
+        socket_names.push(sname.clone());
+        if !opts.embed_sockets {
+            continue;
+        }
         let p = Vec3::new(sock.position[0], sock.position[1], sock.position[2]) + pivot_delta;
         let t = forma_to_gltf_pos(p);
         let n_idx = builder.nodes.len();
@@ -1573,7 +1580,6 @@ pub fn compile_game_mesh(mesh: &PolyMesh, opts: &CompileOptions) -> Result<Compi
             "extras": { "forma_role": "socket" }
         }));
         child_node_indices.push(n_idx);
-        socket_names.push(sname.clone());
         node_names.push(sname);
     }
 

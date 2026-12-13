@@ -348,6 +348,7 @@ fn process_one_batch_item(path: &Path, out_dir: &Path, opts: &BatchOptions) -> B
     let mut c_opts = opts.compile_template.clone();
     c_opts.asset_name = stem.clone();
     c_opts.embed_colliders = !(opts.emit_tscn && c_opts.engine == GameEngine::Godot);
+    c_opts.embed_sockets = c_opts.embed_colliders;
     let compiled = match loaded {
         LoadedGameInput::Mesh(m) => compile_game_mesh(&m, &c_opts),
         LoadedGameInput::Scene(sc) => compile_game_scene(&sc, &c_opts),
@@ -566,6 +567,7 @@ fn compile_one_split_part(
     let mut c_opts = opts.compile_template.clone();
     c_opts.asset_name = safe_name.clone();
     c_opts.embed_colliders = !(opts.emit_tscn && c_opts.engine == GameEngine::Godot);
+    c_opts.embed_sockets = c_opts.embed_colliders;
 
     let compiled = match compile_game_mesh(mesh, &c_opts) {
         Ok(c) => c,
