@@ -296,8 +296,7 @@ fn flatten_polymesh_tris(mesh: &PolyMesh) -> FlattenedTris {
         }
     }
 
-    let mut edge_tris: HashMap<(usize, usize), Vec<usize>> =
-        HashMap::with_capacity(tris.len() * 2);
+    let mut edge_tris: HashMap<(usize, usize), Vec<usize>> = HashMap::with_capacity(tris.len() * 2);
     for (ti, &t) in tris.iter().enumerate() {
         for (u, v) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
             let key = if u < v { (u, v) } else { (v, u) };
@@ -469,7 +468,8 @@ fn unwrap_with_config(
                 let sp = if flat.tri_face[ts[0]] == flat.tri_face[ts[1]] {
                     0.0
                 } else {
-                    let ef = extract_edge_seam_features(ctx, (u, v), (ts[0], ts[1]), &v_deg, mean_e);
+                    let ef =
+                        extract_edge_seam_features(ctx, (u, v), (ts[0], ts[1]), &v_deg, mean_e);
                     score_edge_seam(&ef)
                 };
                 adj[ts[0]].push((ts[1], sp));
@@ -607,7 +607,11 @@ fn unwrap_with_config(
         } else {
             Vec3::Z
         };
-        let up = if n_dir.z.abs() < 0.9 { Vec3::Z } else { Vec3::X };
+        let up = if n_dir.z.abs() < 0.9 {
+            Vec3::Z
+        } else {
+            Vec3::X
+        };
         let t_ax = up.cross(n_dir).normalized();
         let b_ax = n_dir.cross(t_ax).normalized();
 
@@ -646,7 +650,8 @@ fn unwrap_with_config(
 
     // 4 deterministic sort orders × MaxRects rule + 14-step binary-search square atlas
     let mut order_area: Vec<usize> = (0..charts.len()).collect();
-    order_area.sort_by(|&a, &b| (charts[b].w * charts[b].h).total_cmp(&(charts[a].w * charts[a].h)));
+    order_area
+        .sort_by(|&a, &b| (charts[b].w * charts[b].h).total_cmp(&(charts[a].w * charts[a].h)));
 
     let mut order_max: Vec<usize> = (0..charts.len()).collect();
     order_max.sort_by(|&a, &b| {
@@ -657,23 +662,20 @@ fn unwrap_with_config(
     });
 
     let mut order_perim: Vec<usize> = (0..charts.len()).collect();
-    order_perim.sort_by(|&a, &b| (charts[b].w + charts[b].h).total_cmp(&(charts[a].w + charts[a].h)));
+    order_perim
+        .sort_by(|&a, &b| (charts[b].w + charts[b].h).total_cmp(&(charts[a].w + charts[a].h)));
 
     let mut order_height: Vec<usize> = (0..charts.len()).collect();
     order_height.sort_by(|&a, &b| charts[b].h.total_cmp(&charts[a].h));
 
     let total_box_area: f64 = charts.iter().map(|c| c.w * c.h).sum();
-    let max_dim = charts
-        .iter()
-        .map(|c| c.w.max(c.h))
-        .fold(1e-5_f64, f64::max);
+    let max_dim = charts.iter().map(|c| c.w.max(c.h)).fold(1e-5_f64, f64::max);
 
     let mut best_side = f64::INFINITY;
     let mut best_placements: Vec<Placement> = Vec::new();
 
     for order in [&order_area, &order_max, &order_perim, &order_height] {
-        let mut side = (total_box_area.sqrt() * 1.02)
-            .max(max_dim / (1.0 - 2.0 * margin).max(0.5));
+        let mut side = (total_box_area.sqrt() * 1.02).max(max_dim / (1.0 - 2.0 * margin).max(0.5));
         while pack_maxrects(&charts, order, side, margin, cfg.pack_rule).is_none() {
             side *= 1.18;
         }
@@ -783,7 +785,7 @@ fn build_obb_chart(tris: Vec<usize>, mut raw_uvs: Vec<[Vec2; 3]>) -> TriChart {
         uv_area += 0.5
             * ((uvs[1].x - uvs[0].x) * (uvs[2].y - uvs[0].y)
                 - (uvs[1].y - uvs[0].y) * (uvs[2].x - uvs[0].x))
-            .abs();
+                .abs();
     }
 
     let hull = convex_hull_2d(&all_pts);
@@ -1115,8 +1117,7 @@ fn convex_hull_2d(points: &[Vec2]) -> Vec<Vec2> {
 
     let mut lower = Vec::with_capacity(pts.len());
     for &p in &pts {
-        while lower.len() >= 2
-            && cross(lower[lower.len() - 2], lower[lower.len() - 1], p) <= 1e-12
+        while lower.len() >= 2 && cross(lower[lower.len() - 2], lower[lower.len() - 1], p) <= 1e-12
         {
             lower.pop();
         }
@@ -1124,8 +1125,7 @@ fn convex_hull_2d(points: &[Vec2]) -> Vec<Vec2> {
     }
     let mut upper = Vec::with_capacity(pts.len());
     for &p in pts.iter().rev() {
-        while upper.len() >= 2
-            && cross(upper[upper.len() - 2], upper[upper.len() - 1], p) <= 1e-12
+        while upper.len() >= 2 && cross(upper[upper.len() - 2], upper[upper.len() - 1], p) <= 1e-12
         {
             upper.pop();
         }
@@ -1151,13 +1151,11 @@ fn relax_chart_arap(
     let mut iso_tris: Vec<[Vec2; 3]> = Vec::with_capacity(c_tris.len());
     let mut weights: Vec<f64> = Vec::with_capacity(c_tris.len());
 
-    let signed_area2 =
-        |a: Vec2, b: Vec2, c: Vec2| -> f64 { (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x) };
+    let signed_area2 = |a: Vec2, b: Vec2, c: Vec2| -> f64 {
+        (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
+    };
 
-    let init_sign: f64 = raw_uvs
-        .iter()
-        .map(|u| signed_area2(u[0], u[1], u[2]))
-        .sum();
+    let init_sign: f64 = raw_uvs.iter().map(|u| signed_area2(u[0], u[1], u[2])).sum();
     if init_sign.abs() < 1e-12 {
         return;
     }
@@ -1378,7 +1376,12 @@ pub fn compute_triangle_tangents(
             let tu = fallback_ref.cross(n_unit).normalized();
             (tu, 1.0_f32)
         };
-        out.push([t_unit.x as f32, t_unit.y as f32, t_unit.z as f32, handedness]);
+        out.push([
+            t_unit.x as f32,
+            t_unit.y as f32,
+            t_unit.z as f32,
+            handedness,
+        ]);
     }
     out
 }

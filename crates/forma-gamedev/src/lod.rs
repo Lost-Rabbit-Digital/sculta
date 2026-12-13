@@ -130,8 +130,7 @@ impl SymMat4 {
         let a12 = q[5];
         let a22 = q[7];
 
-        let det = a00 * (a11 * a22 - a12 * a12)
-            - a01 * (a01 * a22 - a12 * a02)
+        let det = a00 * (a11 * a22 - a12 * a12) - a01 * (a01 * a22 - a12 * a02)
             + a02 * (a01 * a12 - a11 * a02);
         if det.abs() < 1e-10 {
             return None;
@@ -141,14 +140,11 @@ impl SymMat4 {
         let by = -q[6];
         let bz = -q[8];
 
-        let dx = bx * (a11 * a22 - a12 * a12)
-            - a01 * (by * a22 - a12 * bz)
+        let dx = bx * (a11 * a22 - a12 * a12) - a01 * (by * a22 - a12 * bz)
             + a02 * (by * a12 - a11 * bz);
-        let dy = a00 * (by * a22 - a12 * bz)
-            - bx * (a01 * a22 - a12 * a02)
+        let dy = a00 * (by * a22 - a12 * bz) - bx * (a01 * a22 - a12 * a02)
             + a02 * (a01 * bz - by * a02);
-        let dz = a00 * (a11 * bz - by * a12)
-            - a01 * (a01 * bz - by * a02)
+        let dz = a00 * (a11 * bz - by * a12) - a01 * (a01 * bz - by * a02)
             + bx * (a01 * a12 - a11 * a02);
 
         let p = Vec3::new(dx * inv, dy * inv, dz * inv);
@@ -540,7 +536,8 @@ pub fn decimate_hullyeah_qem_guarded(
                 0.5_f32
             };
             // Gather canonical (uv_u, uv_v) pairs from shared triangles so smooth interior charts interpolate cleanly
-            let mut shared_uv_pairs: Vec<([f32; 2], [f32; 2])> = Vec::with_capacity(shared_tris.len());
+            let mut shared_uv_pairs: Vec<([f32; 2], [f32; 2])> =
+                Vec::with_capacity(shared_tris.len());
             for &sti in &shared_tris {
                 let st = tris[sti];
                 let mut uu = None;

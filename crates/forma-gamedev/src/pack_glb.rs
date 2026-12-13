@@ -24,9 +24,7 @@ use crate::lod::{generate_lod_chain, LodOptions, LodSummary};
 use crate::materials::{
     build_palette_uv_atlas, MaterialVariant, PaletteAtlas, PaletteAtlasSummary,
 };
-use crate::normals::{
-    compute_face_weighted_normals, DEFAULT_FWN_POWER, DEFAULT_FWN_SMOOTH_DEG,
-};
+use crate::normals::{compute_face_weighted_normals, DEFAULT_FWN_POWER, DEFAULT_FWN_SMOOTH_DEG};
 use crate::trim::{project_trim_sheet_uv0, TrimSheetLayout, TrimSheetReport};
 use crate::uvs::{
     compute_triangle_tangents, generate_lightmap_uv1, measure_texel_density, project_box_uv0,
@@ -245,10 +243,7 @@ pub fn merge_parts_non_boolean(parts: &[&PolyMesh]) -> PolyMesh {
             for vi in &mut nf.verts {
                 *vi += base_v;
             }
-            nf.mat_id = local_to_global
-                .get(f.mat_id as usize)
-                .copied()
-                .unwrap_or(0);
+            nf.mat_id = local_to_global.get(f.mat_id as usize).copied().unwrap_or(0);
             nf.surface = None;
             out.faces.push(nf);
         }
@@ -791,8 +786,11 @@ impl GlbBuilder {
         palette: &PaletteAtlas,
         unlit: bool,
     ) -> usize {
-        let alb_tex =
-            self.push_png_texture_with_sampler(&format!("{name}_palette"), &palette.albedo_png, true);
+        let alb_tex = self.push_png_texture_with_sampler(
+            &format!("{name}_palette"),
+            &palette.albedo_png,
+            true,
+        );
         let orm_tex = self.push_png_texture_with_sampler(
             &format!("{name}_palette_orm"),
             &palette.orm_png,
@@ -852,10 +850,7 @@ impl GlbBuilder {
             root.insert("extensionsUsed".into(), json!(self.extensions_used));
         }
         if !self.extensions_required.is_empty() {
-            root.insert(
-                "extensionsRequired".into(),
-                json!(self.extensions_required),
-            );
+            root.insert("extensionsRequired".into(), json!(self.extensions_required));
         }
         if !self.variant_names.is_empty() {
             let var_objs: Vec<Value> = self
@@ -1088,7 +1083,9 @@ fn pack_visual_mesh(
 
         // Compute tangents BEFORE vertex-cache reordering (zeux/meshoptimizer#527 + Hullyeah PR #8)
         let mut tangents = if cfg.generate_tangents {
-            Some(compute_triangle_tangents(&positions, &normals, &uv0s, &indices))
+            Some(compute_triangle_tangents(
+                &positions, &normals, &uv0s, &indices,
+            ))
         } else {
             None
         };

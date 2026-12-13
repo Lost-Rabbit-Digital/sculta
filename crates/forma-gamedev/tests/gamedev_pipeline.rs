@@ -85,9 +85,15 @@ fn mikktspace_tangents_unit_length_and_orthogonal() {
     assert_eq!(tans.len(), 4);
     for (i, t) in tans.iter().enumerate() {
         let len = (t[0] * t[0] + t[1] * t[1] + t[2] * t[2]).sqrt();
-        assert!((len - 1.0).abs() < 1e-4, "tangent {i} not unit length: {len}");
+        assert!(
+            (len - 1.0).abs() < 1e-4,
+            "tangent {i} not unit length: {len}"
+        );
         let dot = t[0] * normals[i][0] + t[1] * normals[i][1] + t[2] * normals[i][2];
-        assert!(dot.abs() < 1e-4, "tangent {i} not orthogonal to normal: {dot}");
+        assert!(
+            dot.abs() < 1e-4,
+            "tangent {i} not orthogonal to normal: {dot}"
+        );
         assert!(
             (t[3].abs() - 1.0).abs() < 1e-5,
             "handedness must be +/-1, got {}",
@@ -221,12 +227,18 @@ fn colliders_and_coacd_decomp_preserve_archway_passability() {
         let (cols, rep) =
             generate_colliders("arch", arch, kind, GameEngine::Unreal, 8, 0.08).expect("collider");
         assert_eq!(cols.len(), 1);
-        assert!(cols[0].watertight, "collider {:?} should be watertight", kind);
+        assert!(
+            cols[0].watertight,
+            "collider {:?} should be watertight",
+            kind
+        );
         assert_eq!(rep.hull_count, 1);
     }
 
     let single_hull = convex_hull_3d(&arch.verts).expect("arch convex hull");
-    let single_vol = forma_core::MeshInvariants::compute(&single_hull).volume.abs();
+    let single_vol = forma_core::MeshInvariants::compute(&single_hull)
+        .volume
+        .abs();
 
     let (decomp_cols, decomp_rep) = generate_colliders(
         "arch",
@@ -250,7 +262,11 @@ fn colliders_and_coacd_decomp_preserve_archway_passability() {
         single_vol
     );
     for c in &decomp_cols {
-        assert!(c.watertight, "decomposed hull {} must be watertight", c.name);
+        assert!(
+            c.watertight,
+            "decomposed hull {} must be watertight",
+            c.name
+        );
         assert!(
             c.name.ends_with("-convcolonly"),
             "Godot convex collider must end with -convcolonly, got {}",
@@ -325,7 +341,11 @@ fn compile_game_glb_godot_and_unreal_with_non_boolean_batching() {
 
     // Check LOD0 mesh has 2 primitives (non-boolean multi-material batch) with all attributes
     let lod0_prims = meshes[0]["primitives"].as_array().expect("lod0 primitives");
-    assert_eq!(lod0_prims.len(), 2, "expected 2 material draw calls in 1 mesh");
+    assert_eq!(
+        lod0_prims.len(),
+        2,
+        "expected 2 material draw calls in 1 mesh"
+    );
     let attrs = lod0_prims[0]["attributes"].as_object().expect("attrs");
     assert!(attrs.contains_key("POSITION"));
     assert!(attrs.contains_key("NORMAL"));
@@ -347,11 +367,10 @@ fn compile_game_glb_godot_and_unreal_with_non_boolean_batching() {
             .any(|n| n["name"].as_str() == Some("SOCKET_Muzzle")),
         "missing SOCKET_Muzzle node"
     );
-    let exts = g_json["extensionsUsed"]
-        .as_array()
-        .expect("extensionsUsed");
+    let exts = g_json["extensionsUsed"].as_array().expect("extensionsUsed");
     assert!(
-        exts.iter().any(|e| e.as_str() == Some("KHR_materials_unlit")),
+        exts.iter()
+            .any(|e| e.as_str() == Some("KHR_materials_unlit")),
         "expected KHR_materials_unlit in extensionsUsed"
     );
 
@@ -362,8 +381,12 @@ fn compile_game_glb_godot_and_unreal_with_non_boolean_batching() {
     let ue_asset = compile_game_scene(&scene, &ue_opts).expect("compile unreal");
     let ue_json = parse_glb_json(&ue_asset.glb);
     let ue_nodes = ue_json["nodes"].as_array().expect("ue nodes");
-    assert!(ue_nodes.iter().any(|n| n["name"].as_str() == Some("turret_LOD0")));
-    assert!(ue_nodes.iter().any(|n| n["name"].as_str() == Some("turret_LOD1")));
+    assert!(ue_nodes
+        .iter()
+        .any(|n| n["name"].as_str() == Some("turret_LOD0")));
+    assert!(ue_nodes
+        .iter()
+        .any(|n| n["name"].as_str() == Some("turret_LOD1")));
     assert!(ue_nodes
         .iter()
         .any(|n| n["name"].as_str() == Some("UCX_turret_01")));
@@ -415,7 +438,9 @@ fn mcp_server_handles_all_five_tools() {
         "params": {}
     }))
     .expect("tools/list response");
-    let tools = list_resp["result"]["tools"].as_array().expect("tools array");
+    let tools = list_resp["result"]["tools"]
+        .as_array()
+        .expect("tools array");
     assert_eq!(tools.len(), 5);
 
     let presets_resp = mcp::handle_request(&json!({
@@ -587,7 +612,11 @@ fn hullyeah_qem_lod_preserves_materials_silhouette_and_low_hausdorff() {
     assert!(levels[2].summary.triangle_count < levels[1].summary.triangle_count);
 
     for lvl in &levels {
-        assert!(lvl.summary.watertight, "{} must remain watertight", lvl.summary.name);
+        assert!(
+            lvl.summary.watertight,
+            "{} must remain watertight",
+            lvl.summary.name
+        );
         assert!(
             lvl.summary.hausdorff_pct < 3.5,
             "{} Hausdorff spike too high: {:.2}%",
@@ -778,8 +807,8 @@ fn upgrade_1_to_6_fast_sdf_ao_uv_lods_quantize_hull32_pbr_bake_and_batch_tscn() 
 #[test]
 fn cad_native_fwn_palette_variants_trim_sheet_and_split_kit() {
     use forma_gamedev::{
-        compute_face_weighted_normals, parse_variant_spec, project_trim_sheet_uv0,
-        split_kit_scene, SplitKitOptions, TrimSheetLayout,
+        compute_face_weighted_normals, parse_variant_spec, project_trim_sheet_uv0, split_kit_scene,
+        SplitKitOptions, TrimSheetLayout,
     };
 
     // 1. Face-Weighted Normals on beveled CAD box: large top panel stays >0.99 planar next to bevel!
@@ -835,8 +864,9 @@ fn cad_native_fwn_palette_variants_trim_sheet_and_split_kit() {
     )
     .expect("eval multi-mat scene");
 
-    let desert = parse_variant_spec("Desert=armor_blue:0.78,0.64,0.42:0.15:0.75;brass:0.46,0.36,0.22")
-        .expect("parse Desert variant");
+    let desert =
+        parse_variant_spec("Desert=armor_blue:0.78,0.64,0.42:0.15:0.75;brass:0.46,0.36,0.22")
+            .expect("parse Desert variant");
     let arctic = parse_variant_spec("Arctic=armor_blue:0.86,0.90,0.95:0.20:0.45")
         .expect("parse Arctic variant");
 
@@ -847,17 +877,27 @@ fn cad_native_fwn_palette_variants_trim_sheet_and_split_kit() {
     pal_opts.variants = vec![desert.clone(), arctic];
     pal_opts.collider = Some(ColliderKind::Box);
 
-    let pal_compiled = compile_game_scene(&multi_scene, &pal_opts).expect("compile palette + variants");
-    assert_eq!(pal_compiled.report.draw_calls_lod0, 1, "palette mode must collapse to 1 draw call");
+    let pal_compiled =
+        compile_game_scene(&multi_scene, &pal_opts).expect("compile palette + variants");
+    assert_eq!(
+        pal_compiled.report.draw_calls_lod0, 1,
+        "palette mode must collapse to 1 draw call"
+    );
     assert!(pal_compiled.report.weighted_normals);
     assert_eq!(
         pal_compiled.report.variant_names,
         vec!["Default", "Desert", "Arctic"]
     );
-    let pal_sum = pal_compiled.report.palette_atlas.as_ref().expect("palette summary");
+    let pal_sum = pal_compiled
+        .report
+        .palette_atlas
+        .as_ref()
+        .expect("palette summary");
     assert_eq!(pal_sum.swatch_count, 3);
     let pal_glb = parse_glb_json(&pal_compiled.glb);
-    let exts_used = pal_glb["extensionsUsed"].as_array().expect("extensionsUsed");
+    let exts_used = pal_glb["extensionsUsed"]
+        .as_array()
+        .expect("extensionsUsed");
     assert!(exts_used.iter().any(|v| v == "KHR_materials_variants"));
     assert!(exts_used.iter().any(|v| v == "KHR_mesh_quantization"));
     assert_eq!(
@@ -871,7 +911,11 @@ fn cad_native_fwn_palette_variants_trim_sheet_and_split_kit() {
         ["mappings"]
         .as_array()
         .expect("primitive variant mappings");
-    assert_eq!(mappings.len(), 3, "each palette theme should map its own palette material");
+    assert_eq!(
+        mappings.len(),
+        3,
+        "each palette theme should map its own palette material"
+    );
     // Verify NEAREST sampler (9728) is used so swatches never bleed across mipmaps
     let samplers = pal_glb["samplers"].as_array().expect("samplers");
     assert!(samplers.iter().any(|s| s["magFilter"] == json!(9728)));
@@ -903,7 +947,10 @@ fn cad_native_fwn_palette_variants_trim_sheet_and_split_kit() {
     trim_opts.collider = None;
     let trim_compiled = compile_game_scene(&fwn_scene, &trim_opts).expect("compile trim sheet");
     assert!(trim_compiled.report.trim_sheet.is_some());
-    assert_eq!(trim_compiled.report.variant_names, vec!["Default", "Desert"]);
+    assert_eq!(
+        trim_compiled.report.variant_names,
+        vec!["Default", "Desert"]
+    );
     let trim_glb = parse_glb_json(&trim_compiled.glb);
     assert_eq!(
         trim_glb["extensions"]["KHR_materials_variants"]["variants"]
@@ -949,8 +996,14 @@ fn cad_native_fwn_palette_variants_trim_sheet_and_split_kit() {
     assert_eq!(split_rep.failed, 0);
     assert!(split_dir.join("kit_manifest.json").exists());
     for part in &["wall_straight", "pillar_corner", "crate_small"] {
-        assert!(split_dir.join(format!("{part}.glb")).exists(), "missing {part}.glb");
-        assert!(split_dir.join(format!("{part}.tscn")).exists(), "missing {part}.tscn");
+        assert!(
+            split_dir.join(format!("{part}.glb")).exists(),
+            "missing {part}.glb"
+        );
+        assert!(
+            split_dir.join(format!("{part}.tscn")).exists(),
+            "missing {part}.tscn"
+        );
         assert!(
             split_dir.join(format!("{part}.manifest.json")).exists(),
             "missing {part}.manifest.json"

@@ -96,8 +96,13 @@ fn main() {
         antenna = cyl(0.03, 0.65, 12) | move(-0.42, 0.48, 1.52) | mat("brass", color=(0.88, 0.66, 0.24), metallic=0.92, roughness=0.22)
     "#;
     let (turret_scene, turret_merged) = eval_merged(turret_script);
-    render_view_png(&turret_merged, &out_dir.join("hero_turret.png"), 1400, "iso")
-        .expect("render hero turret");
+    render_view_png(
+        &turret_merged,
+        &out_dir.join("hero_turret.png"),
+        1400,
+        "iso",
+    )
+    .expect("render hero turret");
 
     // Bake genuine 512x512 High-to-Low Albedo + Packed ORM + Tangent-Space Normal PNGs
     // transferring smooth LOD0 details onto LOD1 (50% tris)
@@ -111,9 +116,7 @@ fn main() {
         },
     )
     .expect("turret lods for bake");
-    let turret_low = turret_lods
-        .get(1)
-        .map_or(&turret_merged, |lvl| &lvl.mesh);
+    let turret_low = turret_lods.get(1).map_or(&turret_merged, |lvl| &lvl.mesh);
     let (turret_atlas_uv, _turret_atlas_rep) = generate_lightmap_uv1(turret_low, 512, 4.0);
     let turret_maps =
         bake_pbr_maps(turret_low, &turret_atlas_uv, &turret_merged, 512).expect("bake turret maps");

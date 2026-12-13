@@ -15,9 +15,7 @@ use crate::lod::{generate_lod_chain, LodOptions};
 use crate::materials::parse_variant_spec;
 use crate::pack_glb::{compile_game_mesh, compile_game_scene, CompileOptions};
 use crate::qa::{audit_game_mesh, audit_game_scene, QaOptions};
-use crate::sidecar::{
-    build_asset_manifest, generate_godot_tscn, split_kit_scene, SplitKitOptions,
-};
+use crate::sidecar::{build_asset_manifest, generate_godot_tscn, split_kit_scene, SplitKitOptions};
 use crate::trim::TrimSheetLayout;
 use crate::uvs::Uv0Mode;
 use crate::vcolor::{AoMode, BakeOptions};
@@ -30,70 +28,121 @@ use std::str::FromStr;
 #[must_use]
 pub fn tools_list_json() -> Value {
     let presets = json!({
-            "name": "gamedev_presets",
-            "description": "List built-in target game engine presets (godot, unity, unreal, threejs, bevy), naming conventions (UBX_/UCX_/-convcolonly/SOCKET_/_LODN), and default budgets.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {}
-            }
-        });
+        "name": "gamedev_presets",
+        "description": "List built-in target game engine presets (godot, unity, unreal, threejs, bevy), naming conventions (UBX_/UCX_/-convcolonly/SOCKET_/_LODN), and default budgets.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {}
+        }
+    });
     let check = json!({
-            "name": "gamedev_check",
-            "description": "Run the 8-check deterministic Game-Readiness QA Gate (tri budget, draw calls, watertightness, degenerate tris, UV texel density, Forsyth ACMR, scale sanity, pivot grounding) on a .forma/.glb/.obj/.stl file or inline Forma-Pipe script.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "input": { "type": "string", "description": "Path to .forma/.glb/.obj/.stl or inline Forma-Pipe script" },
-                    "engine": { "type": "string", "enum": ["godot", "unity", "unreal", "threejs", "bevy"] },
-                    "max_tris": { "type": "integer" },
-                    "max_draw_calls": { "type": "integer" },
-                    "require_grounded": { "type": "boolean" }
-                },
-                "required": ["input"]
-            }
-        });
+        "name": "gamedev_check",
+        "description": "Run the 8-check deterministic Game-Readiness QA Gate (tri budget, draw calls, watertightness, degenerate tris, UV texel density, Forsyth ACMR, scale sanity, pivot grounding) on a .forma/.glb/.obj/.stl file or inline Forma-Pipe script.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "input": { "type": "string", "description": "Path to .forma/.glb/.obj/.stl or inline Forma-Pipe script" },
+                "engine": { "type": "string", "enum": ["godot", "unity", "unreal", "threejs", "bevy"] },
+                "max_tris": { "type": "integer" },
+                "max_draw_calls": { "type": "integer" },
+                "require_grounded": { "type": "boolean" }
+            },
+            "required": ["input"]
+        }
+    });
     let mut compile_props = serde_json::Map::new();
     for (k, v) in [
-        ("input", json!({ "type": "string", "description": "Path to .forma/.glb/.obj/.stl or inline Forma-Pipe script" })),
-        ("out", json!({ "type": "string", "description": "Output .glb file path" })),
-        ("engine", json!({ "type": "string", "enum": ["godot", "unity", "unreal", "threejs", "bevy"] })),
-        ("name", json!({ "type": "string", "description": "Asset root name used for LOD/collider naming" })),
-        ("pivot", json!({ "type": "string", "enum": ["keep", "bottom_center", "center", "bottom_corner"] })),
-        ("uv0_mode", json!({ "type": "string", "enum": ["box", "atlas", "palette", "trim_sheet"] })),
-        ("weighted_normals", json!({ "type": "boolean", "description": "Compute exact pre-triangulation Face-Weighted Normals on CAD n-gons" })),
-        ("weighted_normal_power", json!({ "type": "number", "description": "Area exponent for Face-Weighted Normals (default: 2.0)" })),
-        ("trim_sheet", json!({ "type": "string", "description": "Trim-sheet preset ('ultimate') or JSON layout string/file path" })),
-        ("variants", json!({ "type": "array", "items": { "type": "string" }, "description": "KHR_materials_variants specs: 'Name=mat:r,g,b[:metal[:rough]];...'" })),
-        ("split_parts", json!({ "type": "boolean", "description": "Split multi-part .forma scene into individually grounded .glb tiles inside 'out' directory" })),
+        (
+            "input",
+            json!({ "type": "string", "description": "Path to .forma/.glb/.obj/.stl or inline Forma-Pipe script" }),
+        ),
+        (
+            "out",
+            json!({ "type": "string", "description": "Output .glb file path" }),
+        ),
+        (
+            "engine",
+            json!({ "type": "string", "enum": ["godot", "unity", "unreal", "threejs", "bevy"] }),
+        ),
+        (
+            "name",
+            json!({ "type": "string", "description": "Asset root name used for LOD/collider naming" }),
+        ),
+        (
+            "pivot",
+            json!({ "type": "string", "enum": ["keep", "bottom_center", "center", "bottom_corner"] }),
+        ),
+        (
+            "uv0_mode",
+            json!({ "type": "string", "enum": ["box", "atlas", "palette", "trim_sheet"] }),
+        ),
+        (
+            "weighted_normals",
+            json!({ "type": "boolean", "description": "Compute exact pre-triangulation Face-Weighted Normals on CAD n-gons" }),
+        ),
+        (
+            "weighted_normal_power",
+            json!({ "type": "number", "description": "Area exponent for Face-Weighted Normals (default: 2.0)" }),
+        ),
+        (
+            "trim_sheet",
+            json!({ "type": "string", "description": "Trim-sheet preset ('ultimate') or JSON layout string/file path" }),
+        ),
+        (
+            "variants",
+            json!({ "type": "array", "items": { "type": "string" }, "description": "KHR_materials_variants specs: 'Name=mat:r,g,b[:metal[:rough]];...'" }),
+        ),
+        (
+            "split_parts",
+            json!({ "type": "boolean", "description": "Split multi-part .forma scene into individually grounded .glb tiles inside 'out' directory" }),
+        ),
         ("box_uv_meters", json!({ "type": "number" })),
         ("generate_uv1", json!({ "type": "boolean" })),
         ("uv1_res", json!({ "type": "integer" })),
         ("generate_tangents", json!({ "type": "boolean" })),
         ("bake_vcolor", json!({ "type": "boolean" })),
-        ("ao_mode", json!({ "type": "string", "enum": ["fast_sdf", "raytrace"] })),
+        (
+            "ao_mode",
+            json!({ "type": "string", "enum": ["fast_sdf", "raytrace"] }),
+        ),
         ("ao_rays", json!({ "type": "integer" })),
         ("toon_steps", json!({ "type": "integer" })),
-        ("bake_maps_res", json!({ "type": "integer", "description": "Bake embedded Normal+ORM+Albedo PNGs at this resolution into 1 draw call" })),
-        ("quantize", json!({ "type": "boolean", "description": "Enable KHR_mesh_quantization (~2x smaller GLB)" })),
+        (
+            "bake_maps_res",
+            json!({ "type": "integer", "description": "Bake embedded Normal+ORM+Albedo PNGs at this resolution into 1 draw call" }),
+        ),
+        (
+            "quantize",
+            json!({ "type": "boolean", "description": "Enable KHR_mesh_quantization (~2x smaller GLB)" }),
+        ),
         ("unlit", json!({ "type": "boolean" })),
         ("optimize_vcache", json!({ "type": "boolean" })),
-        ("lod_ratios", json!({ "type": "array", "items": { "type": "number" } })),
-        ("collider", json!({ "type": "string", "enum": ["none", "box", "sphere", "capsule", "convex_hull", "convex_decomp"] })),
+        (
+            "lod_ratios",
+            json!({ "type": "array", "items": { "type": "number" } }),
+        ),
+        (
+            "collider",
+            json!({ "type": "string", "enum": ["none", "box", "sphere", "capsule", "convex_hull", "convex_decomp"] }),
+        ),
         ("max_hulls", json!({ "type": "integer" })),
         ("max_hull_verts", json!({ "type": "integer" })),
         ("tscn_out", json!({ "type": "string" })),
         ("manifest_out", json!({ "type": "string" })),
-        ("sockets", json!({
-            "type": "array",
-            "items": {
-                "type": "object",
-                "properties": {
-                    "name": { "type": "string" },
-                    "position": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 }
-                },
-                "required": ["name", "position"]
-            }
-        })),
+        (
+            "sockets",
+            json!({
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "name": { "type": "string" },
+                        "position": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 }
+                    },
+                    "required": ["name", "position"]
+                }
+            }),
+        ),
     ] {
         compile_props.insert(k.to_string(), v);
     }
@@ -107,37 +156,37 @@ pub fn tools_list_json() -> Value {
         }
     });
     let lods = json!({
-            "name": "gamedev_lods",
-            "description": "Generate a watertight LOD chain (LOD0..N) with triangle counts, volume-error %, and Forsyth ACMR metrics, optionally exporting to .glb.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "input": { "type": "string" },
-                    "engine": { "type": "string", "enum": ["godot", "unity", "unreal", "threejs", "bevy"] },
-                    "name": { "type": "string" },
-                    "ratios": { "type": "array", "items": { "type": "number" } },
-                    "out": { "type": "string", "description": "Optional .glb output path containing the LOD chain" }
-                },
-                "required": ["input"]
-            }
-        });
+        "name": "gamedev_lods",
+        "description": "Generate a watertight LOD chain (LOD0..N) with triangle counts, volume-error %, and Forsyth ACMR metrics, optionally exporting to .glb.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "input": { "type": "string" },
+                "engine": { "type": "string", "enum": ["godot", "unity", "unreal", "threejs", "bevy"] },
+                "name": { "type": "string" },
+                "ratios": { "type": "array", "items": { "type": "number" } },
+                "out": { "type": "string", "description": "Optional .glb output path containing the LOD chain" }
+            },
+            "required": ["input"]
+        }
+    });
     let collider = json!({
-            "name": "gamedev_collider",
-            "description": "Generate engine-named physics colliders (box, sphere, capsule, convex_hull, or CoACD-style convex_decomp) with concavity & tightness metrics, optionally exporting to .glb.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "input": { "type": "string" },
-                    "engine": { "type": "string", "enum": ["godot", "unity", "unreal", "threejs", "bevy"] },
-                    "name": { "type": "string" },
-                    "kind": { "type": "string", "enum": ["box", "sphere", "capsule", "convex_hull", "convex_decomp"] },
-                    "max_hulls": { "type": "integer" },
-                    "concavity_threshold": { "type": "number" },
-                    "out": { "type": "string", "description": "Optional .glb output path" }
-                },
-                "required": ["input"]
-            }
-        });
+        "name": "gamedev_collider",
+        "description": "Generate engine-named physics colliders (box, sphere, capsule, convex_hull, or CoACD-style convex_decomp) with concavity & tightness metrics, optionally exporting to .glb.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "input": { "type": "string" },
+                "engine": { "type": "string", "enum": ["godot", "unity", "unreal", "threejs", "bevy"] },
+                "name": { "type": "string" },
+                "kind": { "type": "string", "enum": ["box", "sphere", "capsule", "convex_hull", "convex_decomp"] },
+                "max_hulls": { "type": "integer" },
+                "concavity_threshold": { "type": "number" },
+                "out": { "type": "string", "description": "Optional .glb output path" }
+            },
+            "required": ["input"]
+        }
+    });
     Value::Array(vec![presets, check, compile, lods, collider])
 }
 
@@ -245,16 +294,15 @@ fn call_tool(name: &str, args: &Value) -> std::result::Result<Value, String> {
                 opts.weighted_normal_power = wnp;
             }
             if let Some(ts) = args.get("trim_sheet").and_then(Value::as_str) {
-                let layout = if ts.eq_ignore_ascii_case("ultimate")
-                    || ts.eq_ignore_ascii_case("default")
-                {
-                    TrimSheetLayout::ultimate_preset()
-                } else if ts.trim_start().starts_with('{') {
-                    TrimSheetLayout::from_json_str(ts).map_err(|e| e.to_string())?
-                } else {
-                    let raw = std::fs::read_to_string(ts).map_err(|e| e.to_string())?;
-                    TrimSheetLayout::from_json_str(&raw).map_err(|e| e.to_string())?
-                };
+                let layout =
+                    if ts.eq_ignore_ascii_case("ultimate") || ts.eq_ignore_ascii_case("default") {
+                        TrimSheetLayout::ultimate_preset()
+                    } else if ts.trim_start().starts_with('{') {
+                        TrimSheetLayout::from_json_str(ts).map_err(|e| e.to_string())?
+                    } else {
+                        let raw = std::fs::read_to_string(ts).map_err(|e| e.to_string())?;
+                        TrimSheetLayout::from_json_str(&raw).map_err(|e| e.to_string())?
+                    };
                 opts.uv0_mode = Uv0Mode::TrimSheet;
                 opts.trim_sheet = Some(layout);
             }
@@ -440,10 +488,7 @@ fn call_tool(name: &str, args: &Value) -> std::result::Result<Value, String> {
                 Some(k) => ColliderKind::from_str(k).map_err(|e| e.to_string())?,
                 None => ColliderKind::ConvexDecomp,
             };
-            let max_hulls = args
-                .get("max_hulls")
-                .and_then(Value::as_u64)
-                .unwrap_or(8) as usize;
+            let max_hulls = args.get("max_hulls").and_then(Value::as_u64).unwrap_or(8) as usize;
             let concavity_threshold = args
                 .get("concavity_threshold")
                 .and_then(Value::as_f64)
@@ -513,7 +558,10 @@ pub fn handle_request(req: &Value) -> Option<Value> {
         }),
         "tools/call" => {
             let tool_name = params.get("name").and_then(Value::as_str).unwrap_or("");
-            let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
+            let args = params
+                .get("arguments")
+                .cloned()
+                .unwrap_or_else(|| json!({}));
             let content = match call_tool(tool_name, &args) {
                 Ok(val) => {
                     let txt = serde_json::to_string_pretty(&val).unwrap_or_default();

@@ -62,8 +62,7 @@ fn verify_glb_binary_and_buffers(glb: &[u8]) -> Value {
     let json_len = u32::from_le_bytes([glb[12], glb[13], glb[14], glb[15]]) as usize;
     assert_eq!(&glb[16..20], b"JSON");
     assert_eq!(json_len % 4, 0, "JSON chunk not 4-byte aligned");
-    let json_val: Value =
-        serde_json::from_slice(&glb[20..20 + json_len]).expect("valid glTF JSON");
+    let json_val: Value = serde_json::from_slice(&glb[20..20 + json_len]).expect("valid glTF JSON");
 
     let bin_hdr = 20 + json_len;
     let bin_len = u32::from_le_bytes([
@@ -73,7 +72,11 @@ fn verify_glb_binary_and_buffers(glb: &[u8]) -> Value {
         glb[bin_hdr + 3],
     ]) as usize;
     assert_eq!(&glb[bin_hdr + 4..bin_hdr + 8], b"BIN\0");
-    assert_eq!(bin_hdr + 8 + bin_len, glb.len(), "BIN chunk length mismatch");
+    assert_eq!(
+        bin_hdr + 8 + bin_len,
+        glb.len(),
+        "BIN chunk length mismatch"
+    );
     let bin = &glb[bin_hdr + 8..];
 
     // Scan every FLOAT accessor in the binary buffer to guarantee zero NaN / Inf values!
@@ -86,10 +89,7 @@ fn verify_glb_binary_and_buffers(glb: &[u8]) -> Value {
         let bv = &bvs[bv_idx];
         let offset = bv["byteOffset"].as_u64().expect("byteOffset") as usize;
         let len = bv["byteLength"].as_u64().expect("byteLength") as usize;
-        assert!(
-            offset + len <= bin.len(),
-            "accessor {ai} out of BIN bounds"
-        );
+        assert!(offset + len <= bin.len(), "accessor {ai} out of BIN bounds");
         if acc["componentType"].as_u64() == Some(5126) {
             for chunk in bin[offset..offset + len].as_chunks::<4>().0 {
                 let f = f32::from_le_bytes(*chunk);
@@ -252,10 +252,7 @@ fn fuzz_150_randomized_game_assets_zero_panics_zero_nans() {
         let glb_json = verify_glb_binary_and_buffers(&compiled.glb);
 
         if let Some(uv1_rep) = &compiled.report.lightmap_uv1 {
-            assert!(
-                uv1_rep.in_unit_bounds,
-                "fuzz #{i}: UV1 exceeded [0,1]^2"
-            );
+            assert!(uv1_rep.in_unit_bounds, "fuzz #{i}: UV1 exceeded [0,1]^2");
             assert_eq!(
                 uv1_rep.overlapping_charts, 0,
                 "fuzz #{i}: UV1 had overlapping charts"

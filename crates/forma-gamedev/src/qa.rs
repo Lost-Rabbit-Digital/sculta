@@ -217,7 +217,10 @@ pub fn audit_game_mesh(mesh: &PolyMesh, opts: &QaOptions) -> Result<GameQaReport
             id: "degenerate_tris".into(),
             status: QaStatus::Warn,
             summary: format!("{degenerate_tris} degenerate/sliver triangle(s) detected"),
-            hint: Some("Clean tiny bevel slivers or decimate slightly to avoid physics/tangent artifacts.".into()),
+            hint: Some(
+                "Clean tiny bevel slivers or decimate slightly to avoid physics/tangent artifacts."
+                    .into(),
+            ),
         }
     });
 
@@ -230,7 +233,10 @@ pub fn audit_game_mesh(mesh: &PolyMesh, opts: &QaOptions) -> Result<GameQaReport
                 "No authored UV0; world-scale box projection yields {:.0} px/m (variance {:.2}x)",
                 td.median_px_per_m, td.variance_ratio
             ),
-            hint: Some("Run `forma-gamedev compile` to bake world-scale UV0 + lightmap UV1 automatically.".into()),
+            hint: Some(
+                "Run `forma-gamedev compile` to bake world-scale UV0 + lightmap UV1 automatically."
+                    .into(),
+            ),
         }
     } else if td.variance_ratio > 2.5 || td.degenerate_uv_tris > 0 {
         QaCheck {
@@ -240,7 +246,9 @@ pub fn audit_game_mesh(mesh: &PolyMesh, opts: &QaOptions) -> Result<GameQaReport
                 "Uneven UV texel density ({:.0}..{:.0} px/m, ratio {:.2}x, {} zero-area UV tris)",
                 td.min_px_per_m, td.max_px_per_m, td.variance_ratio, td.degenerate_uv_tris
             ),
-            hint: Some("Re-project with `--box-uv 1.0` for uniform world-scale texel density.".into()),
+            hint: Some(
+                "Re-project with `--box-uv 1.0` for uniform world-scale texel density.".into(),
+            ),
         }
     } else {
         QaCheck {
@@ -296,7 +304,10 @@ pub fn audit_game_mesh(mesh: &PolyMesh, opts: &QaOptions) -> Result<GameQaReport
                 "Suspicious max extent {:.4} m (expected 0.001 m..200 m)",
                 max_extent
             ),
-            hint: Some("Verify units (glTF uses meters; millimeter CAD parts should be scaled by 0.001).".into()),
+            hint: Some(
+                "Verify units (glTF uses meters; millimeter CAD parts should be scaled by 0.001)."
+                    .into(),
+            ),
         }
     });
 
@@ -323,8 +334,14 @@ pub fn audit_game_mesh(mesh: &PolyMesh, opts: &QaOptions) -> Result<GameQaReport
         QaCheck {
             id: "pivot_grounding".into(),
             status: QaStatus::Warn,
-            summary: format!("Base sits at Z={:.4} m (not grounded on Z=0)", inv.bbox_min[2]),
-            hint: Some("Use `--pivot bottom_center` for grounded props or `--pivot center` for pickups.".into()),
+            summary: format!(
+                "Base sits at Z={:.4} m (not grounded on Z=0)",
+                inv.bbox_min[2]
+            ),
+            hint: Some(
+                "Use `--pivot bottom_center` for grounded props or `--pivot center` for pickups."
+                    .into(),
+            ),
         }
     });
 

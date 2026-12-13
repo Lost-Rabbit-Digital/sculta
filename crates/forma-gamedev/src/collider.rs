@@ -683,7 +683,8 @@ fn decompose_convex_hulls(
         }
 
         // Score all candidate planes in microseconds with Hullyeah's `int8` hull policy
-        let mut ranked: Vec<(f64, Vec3, f64)> = Vec::with_capacity(axis_spans.len() * SPLIT_FRACS.len());
+        let mut ranked: Vec<(f64, Vec3, f64)> =
+            Vec::with_capacity(axis_spans.len() * SPLIT_FRACS.len());
         for &(ax, is_pca, lo, span) in &axis_spans {
             for &frac in &SPLIT_FRACS {
                 let feat = extract_plane_features(
@@ -805,9 +806,12 @@ pub fn generate_colliders_capped(
     let max_hull_verts = max_hull_verts.clamp(4, 256);
     let visual_inv = MeshInvariants::compute(mesh);
     let visual_volume = visual_inv.volume.abs();
-    let single_hull =
-        convex_hull_3d_capped(&mesh.verts, max_hull_verts).unwrap_or_else(|| make_box_collider(mesh));
-    let single_hull_vol = MeshInvariants::compute(&single_hull).volume.abs().max(1e-12);
+    let single_hull = convex_hull_3d_capped(&mesh.verts, max_hull_verts)
+        .unwrap_or_else(|| make_box_collider(mesh));
+    let single_hull_vol = MeshInvariants::compute(&single_hull)
+        .volume
+        .abs()
+        .max(1e-12);
     let concavity = (1.0 - (visual_volume / single_hull_vol)).clamp(0.0, 1.0);
 
     let raw_meshes: Vec<PolyMesh> = match kind {

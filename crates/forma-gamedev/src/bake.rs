@@ -148,7 +148,11 @@ pub fn bake_pbr_maps(
                 };
                 (t_orth, n_avg.cross(t_orth).normalized() * sign)
             } else {
-                let up = if n_avg.z.abs() < 0.9 { Vec3::Z } else { Vec3::X };
+                let up = if n_avg.z.abs() < 0.9 {
+                    Vec3::Z
+                } else {
+                    Vec3::X
+                };
                 let t_orth = up.cross(n_avg).normalized();
                 (t_orth, n_avg.cross(t_orth).normalized())
             };
@@ -237,7 +241,8 @@ pub fn bake_pbr_maps(
                     let u0 = tri.uv[0];
                     let u1 = tri.uv[1];
                     let u2 = tri.uv[2];
-                    let area2 = (u1[0] - u0[0]) * (u2[1] - u0[1]) - (u1[1] - u0[1]) * (u2[0] - u0[0]);
+                    let area2 =
+                        (u1[0] - u0[0]) * (u2[1] - u0[1]) - (u1[1] - u0[1]) * (u2[0] - u0[0]);
                     if area2.abs() < 1e-12 {
                         continue;
                     }
@@ -264,7 +269,8 @@ pub fn bake_pbr_maps(
                             let bw2 = (1.0 - bw0 - bw1).max(0.0);
 
                             let p_low = tri.p[0] * bw0 + tri.p[1] * bw1 + tri.p[2] * bw2;
-                            let n_low = (tri.n[0] * bw0 + tri.n[1] * bw1 + tri.n[2] * bw2).normalized();
+                            let n_low =
+                                (tri.n[0] * bw0 + tri.n[1] * bw1 + tri.n[2] * bw2).normalized();
                             // Tiny outward cage offset avoids z-fighting against opposite-facing
                             // coplanar caps where separate non-boolean subparts meet flush.
                             let query_p = p_low + n_low * (diag * 1e-5).max(1e-5);
@@ -272,8 +278,9 @@ pub fn bake_pbr_maps(
                             let (p_hi, n_hi, mat_id) = match bvh_ref.closest_point(query_p) {
                                 Some((cp, tid, bary, _)) => {
                                     if let Some(hm) = high_meta_ref.get(tid) {
-                                        let nh = (hm.n0 * bary[0] + hm.n1 * bary[1] + hm.n2 * bary[2])
-                                            .normalized();
+                                        let nh =
+                                            (hm.n0 * bary[0] + hm.n1 * bary[1] + hm.n2 * bary[2])
+                                                .normalized();
                                         if nh.dot(n_low) > 0.1 {
                                             (cp, nh, hm.mat_id)
                                         } else {
@@ -305,9 +312,7 @@ pub fn bake_pbr_maps(
                             )
                             .clamp(0.0, 1.0);
 
-                            let mat = mats_ref
-                                .get(mat_id as usize)
-                                .or_else(|| mats_ref.first());
+                            let mat = mats_ref.get(mat_id as usize).or_else(|| mats_ref.first());
                             let (rough, metal, alb) = match mat {
                                 Some(m) => (
                                     m.roughness.clamp(0.0, 1.0),
@@ -319,9 +324,12 @@ pub fn bake_pbr_maps(
 
                             let local_idx = (py - y0) * res + px;
                             let o3 = local_idx * 3;
-                            n_band[o3] = ((ts_x * 0.5 + 0.5) * 255.0).round().clamp(0.0, 255.0) as u8;
-                            n_band[o3 + 1] = ((ts_y * 0.5 + 0.5) * 255.0).round().clamp(0.0, 255.0) as u8;
-                            n_band[o3 + 2] = ((ts_z * 0.5 + 0.5) * 255.0).round().clamp(0.0, 255.0) as u8;
+                            n_band[o3] =
+                                ((ts_x * 0.5 + 0.5) * 255.0).round().clamp(0.0, 255.0) as u8;
+                            n_band[o3 + 1] =
+                                ((ts_y * 0.5 + 0.5) * 255.0).round().clamp(0.0, 255.0) as u8;
+                            n_band[o3 + 2] =
+                                ((ts_z * 0.5 + 0.5) * 255.0).round().clamp(0.0, 255.0) as u8;
 
                             o_band[o3] = (ao * 255.0).round().clamp(0.0, 255.0) as u8;
                             o_band[o3 + 1] = (rough * 255.0).round().clamp(0.0, 255.0) as u8;
@@ -341,7 +349,14 @@ pub fn bake_pbr_maps(
     let baked_texels = filled.iter().filter(|&&b| b).count();
 
     // 4. 3-pixel UV seam frontier dilation across all 3 maps (prevents mipmap dark seams!)
-    dilate_rgb_maps(res, &mut filled, &mut normal_rgb, &mut orm_rgb, &mut albedo_rgb, 3);
+    dilate_rgb_maps(
+        res,
+        &mut filled,
+        &mut normal_rgb,
+        &mut orm_rgb,
+        &mut albedo_rgb,
+        3,
+    );
 
     Ok(BakedPbrMaps {
         resolution: res as u32,

@@ -187,7 +187,8 @@ pub fn bake_vertex_colors(mesh: &PolyMesh, opts: &BakeOptions) -> Vec<Vec<[f32; 
     let ao_radius = (diag * opts.ao_radius_factor.clamp(0.05, 5.0)).max(1e-3);
     let ray_eps = diag * 1e-3;
     let z_span = (bb.max.z - bb.min.z).max(1e-6);
-    let ao_enabled = opts.ao_strength > 1e-4 && (opts.ao_mode == AoMode::FastSdf || opts.ao_rays > 0);
+    let ao_enabled =
+        opts.ao_strength > 1e-4 && (opts.ao_mode == AoMode::FastSdf || opts.ao_rays > 0);
 
     let sdf_grid = if ao_enabled && opts.ao_mode == AoMode::FastSdf {
         Some(SdfGrid::build(mesh, opts.sdf_dim))
@@ -287,8 +288,9 @@ pub fn bake_vertex_colors(mesh: &PolyMesh, opts: &BakeOptions) -> Vec<Vec<[f32; 
                     let ray_orig = p + (n_unit + f_norm_u).normalized() * ray_eps;
                     let mut hits = 0usize;
                     for &local_d in &hemi {
-                        let dir = (tangent * local_d.x + bitangent * local_d.y + n_unit * local_d.z)
-                            .normalized();
+                        let dir =
+                            (tangent * local_d.x + bitangent * local_d.y + n_unit * local_d.z)
+                                .normalized();
                         if tree.any_hit(ray_orig, dir, ray_eps * 0.25, ao_radius) {
                             hits += 1;
                         }

@@ -66,7 +66,8 @@ impl GameEngine {
                 label: "Unity (glTFast / GLB)",
                 unit_label: "meters (1 unit = 1 m, Y-up)",
                 lod_suffix_template: "{name}_LOD{i}",
-                collider_note: "Child collider nodes {name}_COL_{nn} with extras.forma_role='collider'",
+                collider_note:
+                    "Child collider nodes {name}_COL_{nn} with extras.forma_role='collider'",
                 socket_prefix: "SOCKET_",
                 default_tri_budget: 30_000,
                 default_max_draw_calls: 4,

@@ -236,10 +236,7 @@ pub fn optimize_vertex_cache(indices: &[u32], vertex_count: usize) -> Vec<u32> {
         let mut next_best: Option<usize> = None;
         let mut next_best_score = f32::NEG_INFINITY;
 
-        let affected = cache
-            .iter()
-            .copied()
-            .chain(evicted.into_iter().flatten());
+        let affected = cache.iter().copied().chain(evicted.into_iter().flatten());
         for v in affected {
             let old_s = vert_score[v];
             let new_s = find_vertex_score(cache_pos[v], active_tris[v]);
