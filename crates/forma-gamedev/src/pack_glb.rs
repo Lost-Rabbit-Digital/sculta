@@ -76,6 +76,9 @@ pub struct CompileOptions {
     pub concavity_threshold: f64,
     /// Named attachment sockets (`SOCKET_<name>`).
     pub sockets: Vec<SocketSpec>,
+    /// Write collider nodes into the `.glb`. Turned off when a Godot `.tscn` sidecar
+    /// carries the shapes, so the imported scene does not collide twice.
+    pub embed_colliders: bool,
     /// Emit `KHR_materials_unlit` on materials (for baked-lighting / stylized / retro assets).
     pub unlit: bool,
     /// Compute exact pre-triangulation Face-Weighted Normals (`area^p`) on Forma `PolyMesh` n-gons
@@ -115,6 +118,7 @@ impl CompileOptions {
             max_hull_verts: DEFAULT_MAX_HULL_VERTS,
             concavity_threshold: 0.08,
             sockets: Vec::new(),
+            embed_colliders: true,
             unlit: false,
             weighted_normals: false,
             weighted_normal_power: DEFAULT_FWN_POWER,
@@ -130,6 +134,8 @@ pub struct CompileReport {
     pub asset_name: String,
     pub pivot: PivotMode,
     pub pivot_offset: [f64; 3],
+    /// Bounding-box diagonal of LOD0 in model units, used to place LOD switch distances.
+    pub lod0_extent: f64,
     pub glb_bytes: usize,
     pub quantized: bool,
     pub weighted_normals: bool,
@@ -1538,7 +1544,7 @@ pub fn compile_game_mesh(mesh: &PolyMesh, opts: &CompileOptions) -> Result<Compi
     }
 
     // Pack collider nodes (Godot suffix on BOTH node name and mesh name!)
-    for col in &colliders {
+    for col in colliders.iter().filter(|_| opts.embed_colliders) {
         let col_mesh_idx = pack_collider_mesh(&mut builder, &col.name, &col.mesh);
         let n_idx = builder.nodes.len();
         builder.nodes.push(json!({
@@ -1596,6 +1602,7 @@ pub fn compile_game_mesh(mesh: &PolyMesh, opts: &CompileOptions) -> Result<Compi
         asset_name: opts.asset_name.clone(),
         pivot: opts.pivot,
         pivot_offset: [pivot_delta.x, pivot_delta.y, pivot_delta.z],
+        lod0_extent: bbox_diagonal(&working),
         glb_bytes: glb.len(),
         quantized: opts.quantize,
         weighted_normals: opts.weighted_normals,
@@ -1627,6 +1634,21 @@ pub fn compile_game_mesh(mesh: &PolyMesh, opts: &CompileOptions) -> Result<Compi
         colliders,
         baked_maps,
     })
+}
+
+fn bbox_diagonal(mesh: &PolyMesh) -> f64 {
+    let mut lo = [f64::INFINITY; 3];
+    let mut hi = [f64::NEG_INFINITY; 3];
+    for v in &mesh.verts {
+        for (i, c) in [v.x, v.y, v.z].into_iter().enumerate() {
+            lo[i] = lo[i].min(c);
+            hi[i] = hi[i].max(c);
+        }
+    }
+    (0..3)
+        .map(|i| (hi[i] - lo[i]).max(0.0).powi(2))
+        .sum::<f64>()
+        .sqrt()
 }
 
 /// Compile all named parts of a Forma `Scene` into one engine-ready `.glb` via non-boolean

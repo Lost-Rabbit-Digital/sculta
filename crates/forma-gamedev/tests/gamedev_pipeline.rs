@@ -2,15 +2,16 @@ use forma_core::primitives::{make_box, make_sphere, make_torus};
 use forma_core::Scene;
 use forma_gamedev::{
     analyze_vertex_cache, audit_game_scene, bake_vertex_colors, batch_compile_paths,
-    build_asset_manifest, build_vertex_fetch_remap, compile_game_scene, compute_triangle_tangents,
-    convex_hull_3d, decimate_hullyeah_qem, generate_colliders, generate_godot_tscn,
-    generate_lightmap_uv1, generate_lod_chain, mcp, measure_texel_density, optimize_vertex_cache,
-    project_box_uv0, unwrap_hullyeah_atlas, AoMode, BakeOptions, BatchOptions, ColliderKind,
-    CompileOptions, GameEngine, LodOptions, PivotMode, QaOptions, SocketSpec, Uv0Mode,
-    DEFAULT_MAX_HULL_VERTS,
+    build_asset_manifest, build_vertex_fetch_remap, compile_game_mesh, compile_game_scene,
+    compute_triangle_tangents, convex_hull_3d, decimate_hullyeah_qem, generate_colliders,
+    generate_godot_tscn, generate_lightmap_uv1, generate_lod_chain, mcp, measure_texel_density,
+    optimize_vertex_cache, project_box_uv0, relative_resource_path, unwrap_hullyeah_atlas, AoMode,
+    BakeOptions, BatchOptions, ColliderKind, CompileOptions, GameEngine, LodOptions, PivotMode,
+    QaOptions, SocketSpec, Uv0Mode, DEFAULT_MAX_HULL_VERTS,
 };
 use forma_lang::{eval_script, Dialect};
 use serde_json::{json, Value};
+use std::path::Path;
 
 fn parse_glb_json(glb: &[u8]) -> Value {
     assert!(glb.len() > 28, "GLB too short");
@@ -763,7 +764,7 @@ fn upgrade_1_to_6_fast_sdf_ao_uv_lods_quantize_hull32_pbr_bake_and_batch_tscn() 
         "gatehouse.glb",
         &q_asset.colliders,
         &q_opts.sockets,
-        q_asset.report.pivot_offset,
+        &q_asset.report,
     );
     assert!(tscn.contains("StaticBody3D"));
     assert!(tscn.contains("ConvexPolygonShape3D"));
@@ -1069,4 +1070,28 @@ fn cad_native_fwn_palette_variants_trim_sheet_and_split_kit() {
 
     let _ = std::fs::remove_dir_all(&split_dir);
     let _ = std::fs::remove_dir_all(&cli_split_dir);
+}
+
+#[test]
+fn godot_tscn_ranges_lods_and_keeps_one_set_of_colliders() {
+    let mesh = make_box(1.0, 1.0, 1.0, 1);
+    let mut opts = CompileOptions::for_engine(GameEngine::Godot, "block");
+    opts.lod_ratios = vec![0.5];
+    opts.collider = Some(ColliderKind::Box);
+    opts.embed_colliders = false;
+    let asset = compile_game_mesh(&mesh, &opts).unwrap();
+    assert!(!asset
+        .report
+        .node_names
+        .iter()
+        .any(|n| n.contains("-convcolonly")));
+    let tscn = generate_godot_tscn("block", "block.glb", &asset.colliders, &[], &asset.report);
+    assert!(tscn.contains("path=\"block.glb\""));
+    assert!(tscn
+        .contains("[node name=\"block_LOD0\" parent=\"Visual/block_root\"]\nvisibility_range_end"));
+    assert!(tscn.contains("[editable path=\"Visual\"]"));
+    assert_eq!(
+        relative_resource_path(Path::new("a/scenes/x.tscn"), Path::new("a/models/x.glb")),
+        "../models/x.glb"
+    );
 }

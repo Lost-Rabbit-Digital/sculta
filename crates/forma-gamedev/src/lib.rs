@@ -47,9 +47,9 @@ pub use qa::{
 };
 pub use sdf_ao::{eval_fast_sdf_ao, SdfGrid};
 pub use sidecar::{
-    batch_compile_paths, build_asset_manifest, generate_godot_tscn, split_kit_scene, AssetManifest,
-    BatchItemResult, BatchOptions, BatchReport, ManifestSocket, SplitKitOptions, SplitKitReport,
-    SplitPartResult,
+    batch_compile_paths, build_asset_manifest, generate_godot_tscn, relative_resource_path,
+    split_kit_scene, AssetManifest, BatchItemResult, BatchOptions, BatchReport, ManifestSocket,
+    SplitKitOptions, SplitKitReport, SplitPartResult,
 };
 pub use trim::{project_trim_sheet_uv0, TrimSheetLayout, TrimSheetReport, TrimStrip};
 pub use uvs::{

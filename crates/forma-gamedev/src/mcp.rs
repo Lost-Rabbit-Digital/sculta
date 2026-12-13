@@ -15,7 +15,10 @@ use crate::lod::{generate_lod_chain, LodOptions};
 use crate::materials::parse_variant_spec;
 use crate::pack_glb::{compile_game_mesh, compile_game_scene, CompileOptions};
 use crate::qa::{audit_game_mesh, audit_game_scene, QaOptions};
-use crate::sidecar::{build_asset_manifest, generate_godot_tscn, split_kit_scene, SplitKitOptions};
+use crate::sidecar::{
+    build_asset_manifest, generate_godot_tscn, relative_resource_path, split_kit_scene,
+    SplitKitOptions,
+};
 use crate::trim::TrimSheetLayout;
 use crate::uvs::Uv0Mode;
 use crate::vcolor::{AoMode, BakeOptions};
@@ -387,6 +390,9 @@ fn call_tool(name: &str, args: &Value) -> std::result::Result<Value, String> {
                 }));
             }
 
+            if engine == GameEngine::Godot && args.get("tscn_out").is_some() {
+                opts.embed_colliders = false;
+            }
             let compiled = match loaded {
                 LoadedGameInput::Mesh(m) => compile_game_mesh(&m, &opts),
                 LoadedGameInput::Scene(s) => compile_game_scene(&s, &opts),
@@ -407,10 +413,10 @@ fn call_tool(name: &str, args: &Value) -> std::result::Result<Value, String> {
             if let Some(tscn_path) = args.get("tscn_out").and_then(Value::as_str) {
                 let tscn = generate_godot_tscn(
                     &compiled.report.asset_name,
-                    glb_name,
+                    &relative_resource_path(Path::new(tscn_path), p),
                     &compiled.colliders,
                     &opts.sockets,
-                    compiled.report.pivot_offset,
+                    &compiled.report,
                 );
                 std::fs::write(tscn_path, tscn).map_err(|e| e.to_string())?;
             }

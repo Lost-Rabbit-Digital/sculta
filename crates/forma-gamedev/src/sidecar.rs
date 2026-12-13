@@ -90,20 +90,23 @@ pub fn build_asset_manifest(
 /// - Instanced visual `.glb` scene (`ExtResource`)
 /// - `CollisionShape3D` + `ConvexPolygonShape3D` (`PackedVector3Array` in Godot Y-up meters) for each hull
 /// - `Marker3D` attachment nodes for every `SOCKET_*`
+/// - `visibility_range` overrides so only one `LOD0..N` mesh draws at a time
+///
+/// `glb_ref` is the `.glb` path relative to the `.tscn`, so the pair can live in any folder.
 #[must_use]
 pub fn generate_godot_tscn(
     asset_name: &str,
-    glb_filename: &str,
+    glb_ref: &str,
     colliders: &[GeneratedCollider],
     sockets: &[SocketSpec],
-    pivot_offset: [f64; 3],
+    report: &CompileReport,
 ) -> String {
     let mut out = String::with_capacity(1024 + colliders.len() * 512);
     let load_steps = 2 + colliders.len();
     let _ = writeln!(
         out,
         "[gd_scene load_steps={load_steps} format=3]\n\n\
-         [ext_resource type=\"PackedScene\" path=\"res://{glb_filename}\" id=\"1_visual\"]"
+         [ext_resource type=\"PackedScene\" path=\"{glb_ref}\" id=\"1_visual\"]"
     );
 
     for (i, col) in colliders.iter().enumerate() {
@@ -138,7 +141,8 @@ pub fn generate_godot_tscn(
         );
     }
 
-    let pv = Vec3::new(pivot_offset[0], pivot_offset[1], pivot_offset[2]);
+    let pv = report.pivot_offset;
+    let pv = Vec3::new(pv[0], pv[1], pv[2]);
     for sock in sockets {
         let sname = GameEngine::Godot.format_socket_name(&sock.name);
         let p = Vec3::new(sock.position[0], sock.position[1], sock.position[2]) + pv;
@@ -150,7 +154,54 @@ pub fn generate_godot_tscn(
         );
     }
 
+    write_lod_ranges(&mut out, report);
     out
+}
+
+/// Godot does not read `_LODn` names, so without ranges every level draws at once.
+fn write_lod_ranges(out: &mut String, report: &CompileReport) {
+    let levels = report.lods.len();
+    if levels < 2 {
+        return;
+    }
+    let near = report.lod0_extent.max(0.1) * 8.0;
+    let switch = |level: usize| near * 2.5_f64.powi(level as i32 - 1);
+    let parent = format!("Visual/{}_root", report.asset_name);
+    for level in 0..levels {
+        let name = report.engine.format_lod_name(&report.asset_name, level);
+        let _ = writeln!(out, "\n[node name=\"{name}\" parent=\"{parent}\"]");
+        if level > 0 {
+            let _ = writeln!(out, "visibility_range_begin = {:.2}", switch(level));
+        }
+        if level + 1 < levels {
+            let _ = writeln!(out, "visibility_range_end = {:.2}", switch(level + 1));
+        }
+    }
+    out.push_str("\n[editable path=\"Visual\"]\n");
+}
+
+/// Path of `to_file` as written inside `from_file`, with forward slashes.
+#[must_use]
+pub fn relative_resource_path(from_file: &Path, to_file: &Path) -> String {
+    let abs = |p: &Path| std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf());
+    let (from, to) = (abs(from_file), abs(to_file));
+    let from_dir: Vec<_> = from
+        .parent()
+        .map(|d| d.components().collect())
+        .unwrap_or_default();
+    let to_parts: Vec<_> = to.components().collect();
+    let shared = from_dir
+        .iter()
+        .zip(&to_parts)
+        .take_while(|(a, b)| a == b)
+        .count();
+    let mut parts = vec!["..".to_string(); from_dir.len() - shared];
+    parts.extend(
+        to_parts[shared..]
+            .iter()
+            .map(|c| c.as_os_str().to_string_lossy().into_owned()),
+    );
+    parts.join("/")
 }
 
 #[derive(Debug, Clone)]
@@ -296,6 +347,7 @@ fn process_one_batch_item(path: &Path, out_dir: &Path, opts: &BatchOptions) -> B
 
     let mut c_opts = opts.compile_template.clone();
     c_opts.asset_name = stem.clone();
+    c_opts.embed_colliders = !(opts.emit_tscn && c_opts.engine == GameEngine::Godot);
     let compiled = match loaded {
         LoadedGameInput::Mesh(m) => compile_game_mesh(&m, &c_opts),
         LoadedGameInput::Scene(sc) => compile_game_scene(&sc, &c_opts),
@@ -343,7 +395,7 @@ fn process_one_batch_item(path: &Path, out_dir: &Path, opts: &BatchOptions) -> B
             &glb_name,
             &compiled.colliders,
             &c_opts.sockets,
-            compiled.report.pivot_offset,
+            &compiled.report,
         );
         let tp = out_dir.join(format!("{stem}.tscn"));
         if std::fs::write(&tp, tscn).is_ok() {
@@ -513,6 +565,7 @@ fn compile_one_split_part(
         .collect();
     let mut c_opts = opts.compile_template.clone();
     c_opts.asset_name = safe_name.clone();
+    c_opts.embed_colliders = !(opts.emit_tscn && c_opts.engine == GameEngine::Godot);
 
     let compiled = match compile_game_mesh(mesh, &c_opts) {
         Ok(c) => c,
@@ -556,7 +609,7 @@ fn compile_one_split_part(
             &glb_name,
             &compiled.colliders,
             &c_opts.sockets,
-            compiled.report.pivot_offset,
+            &compiled.report,
         );
         let tp = out_dir.join(format!("{safe_name}.tscn"));
         if std::fs::write(&tp, tscn).is_ok() {

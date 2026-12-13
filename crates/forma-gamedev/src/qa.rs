@@ -233,10 +233,7 @@ pub fn audit_game_mesh(mesh: &PolyMesh, opts: &QaOptions) -> Result<GameQaReport
                 "No authored UV0; world-scale box projection yields {:.0} px/m (variance {:.2}x)",
                 td.median_px_per_m, td.variance_ratio
             ),
-            hint: Some(
-                "Run `forma-gamedev compile` to bake world-scale UV0 + lightmap UV1 automatically."
-                    .into(),
-            ),
+            hint: Some("Run `forma-gamedev compile` to bake world-scale UV0 + lightmap UV1 automatically.".into()),
         }
     } else if td.variance_ratio > 2.5 || td.degenerate_uv_tris > 0 {
         QaCheck {
@@ -246,9 +243,7 @@ pub fn audit_game_mesh(mesh: &PolyMesh, opts: &QaOptions) -> Result<GameQaReport
                 "Uneven UV texel density ({:.0}..{:.0} px/m, ratio {:.2}x, {} zero-area UV tris)",
                 td.min_px_per_m, td.max_px_per_m, td.variance_ratio, td.degenerate_uv_tris
             ),
-            hint: Some(
-                "Re-project with `--box-uv 1.0` for uniform world-scale texel density.".into(),
-            ),
+            hint: Some("Re-project with `--box-uv 1.0` for uniform world-scale texel density.".into()),
         }
     } else {
         QaCheck {

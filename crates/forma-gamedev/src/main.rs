@@ -9,10 +9,10 @@
 use forma_gamedev::{
     audit_game_mesh, audit_game_scene, batch_compile_paths, build_asset_manifest,
     compile_game_mesh, compile_game_scene, generate_colliders_capped, generate_godot_tscn,
-    generate_lod_chain, load_game_path_or_inline, mcp, parse_variant_spec, split_kit_scene, AoMode,
-    BakeOptions, BatchOptions, ColliderKind, CompileOptions, GameEngine, LoadedGameInput,
-    LodOptions, MaterialVariant, PivotMode, QaOptions, QaStatus, SocketSpec, SplitKitOptions,
-    TrimSheetLayout, Uv0Mode, DEFAULT_FWN_POWER, DEFAULT_MAX_HULL_VERTS,
+    generate_lod_chain, load_game_path_or_inline, mcp, parse_variant_spec, relative_resource_path,
+    split_kit_scene, AoMode, BakeOptions, BatchOptions, ColliderKind, CompileOptions, GameEngine,
+    LoadedGameInput, LodOptions, MaterialVariant, PivotMode, QaOptions, QaStatus, SocketSpec,
+    SplitKitOptions, TrimSheetLayout, Uv0Mode, DEFAULT_FWN_POWER, DEFAULT_MAX_HULL_VERTS,
 };
 use serde_json::json;
 use std::path::{Path, PathBuf};
@@ -553,6 +553,14 @@ fn run_compile(args: &[String]) -> ExitCode {
     opts.max_hulls = max_hulls;
     opts.max_hull_verts = max_hull_verts;
     opts.sockets = sockets;
+    if engine == GameEngine::Godot {
+        opts.embed_colliders = tscn_out.is_none();
+        if tscn_out.is_none() && !opts.lod_ratios.is_empty() {
+            eprintln!(
+                "warning: Godot draws every LOD mesh at once without --tscn visibility ranges"
+            );
+        }
+    }
 
     let compiled = match loaded {
         LoadedGameInput::Mesh(m) => compile_game_mesh(&m, &opts),
@@ -586,10 +594,10 @@ fn run_compile(args: &[String]) -> ExitCode {
     if let Some(tp) = &tscn_out {
         let tscn = generate_godot_tscn(
             &compiled.report.asset_name,
-            glb_name,
+            &relative_resource_path(Path::new(tp), p),
             &compiled.colliders,
             &opts.sockets,
-            compiled.report.pivot_offset,
+            &compiled.report,
         );
         if let Err(e) = std::fs::write(tp, tscn) {
             eprintln!("error: failed to write '{tp}': {e}");
