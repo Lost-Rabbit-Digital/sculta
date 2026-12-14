@@ -677,6 +677,7 @@ fn max_pipe_positional(op_name: &str) -> Option<usize> {
         "flat" => 0,
         "pivot" => 1,
         "smooth" | "unwrap" | "uv" => 2,
+        "uv_project" => 2,
         "tangents" => 3,
         "decal_anchor" | "anchor" => 6,
         "vcolor" | "bake_color" => 1,
@@ -839,6 +840,7 @@ const PIPE_OP_NAMES: &[&str] = &[
     "deform",
     "unwrap",
     "uv",
+    "uv_project",
     "tangents",
     "decal_anchor",
     "anchor",
@@ -1023,6 +1025,7 @@ fn allowed_pipe_kwargs(op_name: &str) -> Option<&'static [&'static str]> {
             "mode", "axis", "path", "corners", "angle", "factor", "subdivs",
         ],
         "unwrap" | "uv" => &["angle", "margin"],
+        "uv_project" => &["rect", "faces", "project", "axis", "rotate", "flip", "fit"],
         "tangents" => &["mode", "origin", "at", "axis"],
         "decal_anchor" | "anchor" => &["name", "size", "at", "origin", "normal", "up", "mode"],
         "vcolor" | "bake_color" => &[
@@ -2760,7 +2763,7 @@ impl<'a> Parser<'a> {
             | "rotate" | "scale" | "align_z0" | "align" | "on" | "place_on" | "mirror"
             | "pattern_linear" | "pattern_radial" | "array" | "radial" | "mat" | "material"
             | "color" | "decimate" | "lod" | "smooth" | "flat" | "solidify" | "deform"
-            | "unwrap" | "uv" | "tangents" | "decal_anchor" | "anchor" | "vcolor"
+            | "unwrap" | "uv" | "uv_project" | "tangents" | "decal_anchor" | "anchor" | "vcolor"
             | "bake_color" | "remesh" | "bisect" | "pivot" => {
                 if pos.is_empty() {
                     return Err(format!("{ctx}: requires target mesh as first argument (or use `mesh | {name}(...)`)"));
@@ -4154,6 +4157,65 @@ impl<'a> Parser<'a> {
                     stats.mean_stretch,
                     stats.inverted_tris
                 ));
+                Ok(mesh)
+            }
+            "uv_project" => {
+                use sculta_core::uv_place::{place_uvs, Placement, Projection};
+                let mut place = Placement::default();
+                let text = |key: &str| kw.get(key).map(|v| v.as_str(&ctx).map(|s| s.trim().to_ascii_lowercase())).transpose();
+                if let Some(v) = kw.get("rect").or_else(|| pos.first()) {
+                    let Val::List(items) = v else {
+                        return Err(format!("{ctx}: rect is (u0, v0, u1, v1)"));
+                    };
+                    let values: Vec<f64> = items.iter().map(|x| x.as_num(&ctx)).collect::<Result<_, _>>()?;
+                    place.rect = values.try_into().map_err(|_| format!("{ctx}: rect is (u0, v0, u1, v1)"))?;
+                }
+                place.projection = match text("project")?.as_deref() {
+                    None | Some("planar") => Projection::Planar,
+                    Some("box") => Projection::Box,
+                    Some("cylinder") => Projection::Cylinder,
+                    Some(other) => return Err(format!("{ctx}: project is planar, box or cylinder, not '{other}'")),
+                };
+                if let Some(a) = text("axis")? {
+                    place.axis = Some(match a.as_str() {
+                        "x" | "+x" => Vec3::new(1.0, 0.0, 0.0),
+                        "-x" => Vec3::new(-1.0, 0.0, 0.0),
+                        "y" | "+y" => Vec3::new(0.0, 1.0, 0.0),
+                        "-y" => Vec3::new(0.0, -1.0, 0.0),
+                        "z" | "+z" => Vec3::new(0.0, 0.0, 1.0),
+                        "-z" => Vec3::new(0.0, 0.0, -1.0),
+                        other => return Err(format!("{ctx}: axis is x, -x, y, -y, z or -z, not '{other}'")),
+                    });
+                }
+                if let Some(v) = kw.get("rotate") {
+                    let degrees = v.as_num(&ctx)?;
+                    if (degrees / 90.0).fract() != 0.0 {
+                        return Err(format!("{ctx}: rotate is a multiple of 90"));
+                    }
+                    place.turns = (degrees / 90.0).rem_euclid(4.0) as u8;
+                }
+                if let Some(f) = text("flip")? {
+                    if f.is_empty() || f.chars().any(|c| c != 'u' && c != 'v') {
+                        return Err(format!("{ctx}: flip is 'u', 'v' or 'uv'"));
+                    }
+                    (place.flip_u, place.flip_v) = (f.contains('u'), f.contains('v'));
+                }
+                place.keep_aspect = match text("fit")?.as_deref() {
+                    None | Some("stretch") => false,
+                    Some("keep") => true,
+                    Some(other) => return Err(format!("{ctx}: fit is stretch or keep, not '{other}'")),
+                };
+                let selector = match kw.get("faces").or_else(|| pos.get(1)) {
+                    Some(v) => v.as_str(&ctx)?.to_string(),
+                    None => "all".to_string(),
+                };
+                let faces = FaceSelector::parse_simple(&selector)
+                    .map_err(|e| format!("{ctx}: {e}"))?
+                    .select(&mesh);
+                if faces.is_empty() {
+                    return Err(format!("{ctx}: faces='{selector}' selects nothing"));
+                }
+                place_uvs(&mut mesh, &faces, &place).map_err(|e| format!("{ctx}: {e}"))?;
                 Ok(mesh)
             }
             "tangents" => {

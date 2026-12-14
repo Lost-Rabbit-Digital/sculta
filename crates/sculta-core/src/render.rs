@@ -1635,10 +1635,61 @@ pub fn render_view_png_with_options(
             &[("ISO", OrthoCam::from_dir(Vec3::new(-1.0, 1.0, -0.78), Vec3::Z), vp)],
             options,
         ),
+        "uv" => Ok(render_uv_layout(mesh, size)),
         other => Err(format!(
-            "unknown render view '{other}' (expected quad|front|back|right|left|top|iso)"
+            "unknown render view '{other}' (expected quad|front|back|right|left|top|iso|uv)"
         )),
     }
+}
+
+/// The `[0, 1]` UV square with every face that has UVs: filled with its material colour, edged in
+/// white, and red where two faces share texels.
+fn render_uv_layout(mesh: &PolyMesh, size: usize) -> Vec<u8> {
+    let mut rgb = vec![38u8; size * size * 3];
+    let mut covered = vec![0u8; size * size];
+    let to_px = |uv: [f32; 2]| [f64::from(uv[0]) * size as f64, (1.0 - f64::from(uv[1])) * size as f64];
+    let put = |rgb: &mut [u8], x: usize, y: usize, c: [u8; 3]| rgb[(y * size + x) * 3..][..3].copy_from_slice(&c);
+    for face in mesh.faces.iter().filter(|f| f.uvs.len() == f.verts.len() && f.uvs.len() > 2) {
+        let color = mesh.materials.get(face.mat_id as usize).map_or([0.35, 0.45, 0.60, 1.0], |m| m.color);
+        let fill = [0, 1, 2].map(|i| (color[i].clamp(0.0, 1.0) * 200.0) as u8 + 30);
+        let points: Vec<[f64; 2]> = face.uvs.iter().map(|&uv| to_px(uv)).collect();
+        let top = points.iter().map(|p| p[1]).fold(f64::INFINITY, f64::min).floor().max(0.0) as usize;
+        let bottom = points.iter().map(|p| p[1]).fold(f64::NEG_INFINITY, f64::max).ceil().max(0.0) as usize;
+        for y in top..bottom.min(size) {
+            // Whole polygon by scanline, half open, so neighbours never count a pixel twice.
+            let cy = y as f64 + 0.5;
+            let mut crossings: Vec<f64> = (0..points.len())
+                .filter_map(|k| {
+                    let (a, b) = (points[k], points[(k + 1) % points.len()]);
+                    ((a[1] <= cy) != (b[1] <= cy)).then(|| a[0] + (cy - a[1]) / (b[1] - a[1]) * (b[0] - a[0]))
+                })
+                .collect();
+            crossings.sort_by(f64::total_cmp);
+            for span in crossings.chunks_exact(2) {
+                let from = (span[0] - 0.5).ceil().max(0.0) as usize;
+                let to = (span[1] - 0.5).ceil().max(0.0) as usize;
+                for x in from..to.min(size) {
+                    let n = &mut covered[y * size + x];
+                    *n = n.saturating_add(1);
+                    put(&mut rgb, x, y, if *n > 1 { [220, 50, 50] } else { fill });
+                }
+            }
+        }
+    }
+    for face in mesh.faces.iter().filter(|f| f.uvs.len() == f.verts.len()) {
+        for k in 0..face.uvs.len() {
+            let (a, b) = (to_px(face.uvs[k]), to_px(face.uvs[(k + 1) % face.uvs.len()]));
+            let steps = (b[0] - a[0]).abs().max((b[1] - a[1]).abs()).min(size as f64 * 4.0) as usize + 1;
+            for i in 0..=steps {
+                let t = i as f64 / steps as f64;
+                let (x, y) = (a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t);
+                if (0.0..=size as f64).contains(&x) && (0.0..=size as f64).contains(&y) {
+                    put(&mut rgb, (x as usize).min(size - 1), (y as usize).min(size - 1), [235, 235, 235]);
+                }
+            }
+        }
+    }
+    encode_png(&Framebuffer { w: size, h: size, rgb, alpha: Vec::new(), zbuf: Vec::new() })
 }
 
 /// Render a named view (`quad`, `front`, `back`, `right`, `left`, `top`, `iso`) to a PNG file.

@@ -103,7 +103,7 @@ fn tools_schema() -> Value {
                     "part": { "type": "string" },
                     "scene": { "type": "boolean", "description": "All parts." },
                     "size": { "type": "integer" },
-                    "view": { "type": "string", "enum": ["quad", "front", "back", "right", "left", "top", "iso"] }
+                    "view": { "type": "string", "enum": ["quad", "front", "back", "right", "left", "top", "iso", "uv"] }
                 },
                 "required": ["code"]
             }
@@ -258,7 +258,7 @@ fn export_options<'a>(args: &'a Value, paths: &[String]) -> Result<ExportOptions
             return Err(format!("ERR: 'size' must be a non-negative 32-bit integer, got {size}"));
         }
         if !matches!(view.to_ascii_lowercase().as_str(),
-            "quad" | "all" | "front" | "f" | "back" | "b" | "right" | "r" | "left" | "l" | "top" | "t" | "iso" | "hero"
+            "quad" | "all" | "front" | "f" | "back" | "b" | "right" | "r" | "left" | "l" | "top" | "t" | "iso" | "hero" | "uv"
         ) {
             return Err("ERR: 'view' must name a preview angle: quad, front, back, right, left, top, or iso".into());
         }
@@ -1723,7 +1723,7 @@ p4 = cyl(0.5, 1, at=(12, 0, 0))";
         assert!(eval_tool["inputSchema"]["properties"]["out"]["description"].as_str().is_some());
         assert_eq!(
             eval_tool["inputSchema"]["properties"]["view"]["enum"],
-            json!(["quad", "front", "back", "right", "left", "top", "iso"])
+            json!(["quad", "front", "back", "right", "left", "top", "iso", "uv"])
         );
 
         let tmp_dir = std::env::temp_dir().join(format!("sculta-mcp-ax-{}", std::process::id()));

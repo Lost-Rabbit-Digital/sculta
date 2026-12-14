@@ -37,6 +37,7 @@ pub mod spatial;
 pub mod step_brep;
 pub mod units;
 pub mod uv;
+pub mod uv_place;
 pub mod uv_policy;
 
 pub use analytic::{AnalyticSurface, SurfaceRef, MIN_ANALYTIC_CURVED_SEGS};
