@@ -628,6 +628,9 @@ fn max_call_positional(name: &str) -> Option<usize> {
         "clearance" | "section" => 2,
         "features" | "facts" => 1,
         "checkpoint" | "rollback" | "del" | "remove" | "units" | "unit" => 1,
+        "bone" => 4,
+        "bind" => 2,
+        "pose" | "key" => return None,
         "undo" => 0,
         "box" => 3,
         "cyl" | "cylinder" | "prism" => 4,
@@ -772,6 +775,10 @@ const CALL_NAMES: &[&str] = &[
     "del",
     "remove",
     "group",
+    "bone",
+    "bind",
+    "pose",
+    "key",
     "inst",
     "instance",
     "between",
@@ -949,6 +956,9 @@ fn allowed_call_kwargs(name: &str) -> Option<&'static [&'static str]> {
             "name",
         ],
         "units" | "unit" => &["name", "unit"],
+        "bone" => &["name", "parent", "head", "tail"],
+        "bind" => &["part", "bones", "bone"],
+        "pose" | "key" => &[],
         "undo" => &[],
         "box" => &["sx", "x", "w", "width", "sy", "y", "d", "depth", "sz", "z", "h", "height", "rot", "rotate", "at", "center", "z0"],
         "cyl" | "cylinder" | "prism" => &["r", "radius", "h", "height", "len", "length", "segs", "segments", "sides", "axis", "rot", "rotate", "at", "center", "z0"],
@@ -2485,6 +2495,125 @@ impl<'a> Parser<'a> {
                     .as_str(&ctx)?;
                 self.scene.unit =
                     sculta_core::Unit::parse(name).map_err(|e| format!("{ctx}: {e}"))?;
+                return Ok(Val::Bool(true));
+            }
+            "bone" => {
+                let text = |i: usize, key: &str| -> Result<String, String> {
+                    pos.get(i)
+                        .or_else(|| kw.get(key))
+                        .ok_or(format!("{ctx}: bone(name, parent, head, tail) is missing '{key}'"))?
+                        .as_str(&ctx)
+                        .map(str::to_string)
+                };
+                let point = |i: usize, key: &str| -> Result<Vec3, String> {
+                    pos.get(i)
+                        .or_else(|| kw.get(key))
+                        .ok_or(format!("{ctx}: bone(name, parent, head, tail) is missing '{key}'"))?
+                        .as_vec3(&ctx)
+                };
+                let bone = sculta_core::rig::Bone {
+                    name: text(0, "name")?,
+                    parent: text(1, "parent")?,
+                    head: point(2, "head")?.to_array(),
+                    tail: point(3, "tail")?.to_array(),
+                };
+                if bone.name.is_empty() {
+                    return Err(format!("{ctx}: bone name is empty"));
+                }
+                if self.scene.rig.bone(&bone.name).is_some() {
+                    return Err(format!("{ctx}: bone '{}' is already defined", bone.name));
+                }
+                if !bone.parent.is_empty() && self.scene.rig.bone(&bone.parent).is_none() {
+                    return Err(format!(
+                        "{ctx}: parent '{}' of bone '{}' must be defined first",
+                        bone.parent, bone.name
+                    ));
+                }
+                self.scene.rig.bones.push(bone);
+                return Ok(Val::Bool(true));
+            }
+            "bind" => {
+                let part = pos
+                    .first()
+                    .or_else(|| kw.get("part"))
+                    .ok_or(format!("{ctx}: bind(part, bone) is missing the part name"))?
+                    .as_str(&ctx)?
+                    .to_string();
+                let bones = pos
+                    .get(1)
+                    .or_else(|| kw.get("bones"))
+                    .or_else(|| kw.get("bone"))
+                    .ok_or(format!("{ctx}: bind(part, bone) is missing the bone (or a list of bones)"))?;
+                let names: Vec<String> = match bones {
+                    Val::List(items) => items
+                        .iter()
+                        .map(|v| v.as_str(&ctx).map(str::to_string))
+                        .collect::<Result<_, _>>()?,
+                    one => vec![one.as_str(&ctx)?.to_string()],
+                };
+                for n in &names {
+                    if self.scene.rig.bone(n).is_none() {
+                        return Err(format!("{ctx}: unknown bone '{n}' (define it with bone(...) first)"));
+                    }
+                }
+                let bind = if names.len() == 1 {
+                    sculta_core::rig::Bind::One(names[0].clone())
+                } else {
+                    sculta_core::rig::Bind::Many(names)
+                };
+                self.scene.rig.bind.insert(part, bind);
+                return Ok(Val::Bool(true));
+            }
+            // pose("name", "Bone", (rx,ry,rz), ...) stores a named pose.
+            // key("clip", time, "Bone", (rx,ry,rz), ...) adds keys to a clip at `time`.
+            "pose" | "key" => {
+                let is_key = name == "key";
+                let label = pos
+                    .first()
+                    .ok_or(format!("{ctx}: {name}(\"name\", ...) needs a name first"))?
+                    .as_str(&ctx)?
+                    .to_string();
+                let mut rest = &pos[1..];
+                let time = if is_key {
+                    let t = rest
+                        .first()
+                        .ok_or(format!("{ctx}: key(\"clip\", time, \"Bone\", (rx,ry,rz), ...) needs a time"))?
+                        .as_num(&ctx)?;
+                    rest = &rest[1..];
+                    t
+                } else {
+                    0.0
+                };
+                if rest.is_empty() || rest.len() % 2 != 0 || !kw.is_empty() {
+                    return Err(format!(
+                        "{ctx}: give pairs of \"Bone\", (rx, ry, rz) or (rx, ry, rz, ox, oy, oz) after the {}",
+                        if is_key { "time" } else { "name" }
+                    ));
+                }
+                for pair in rest.chunks(2) {
+                    let bone = pair[0].as_str(&ctx)?.to_string();
+                    if self.scene.rig.bone(&bone).is_none() {
+                        return Err(format!("{ctx}: unknown bone '{bone}' (define it with bone(...) first)"));
+                    }
+                    let values: Vec<f64> = match &pair[1] {
+                        Val::List(v) if v.len() == 3 || v.len() == 6 => {
+                            v.iter().map(|x| x.as_num(&ctx)).collect::<Result<_, _>>()?
+                        }
+                        _ => {
+                            return Err(format!(
+                                "{ctx}: expected (rx, ry, rz) degrees, optionally followed by (ox, oy, oz)"
+                            ))
+                        }
+                    };
+                    if is_key {
+                        let mut k = vec![time];
+                        k.extend(&values);
+                        let clip = self.scene.rig.anims.entry(label.clone()).or_default();
+                        clip.tracks.entry(bone).or_default().push(k);
+                    } else {
+                        self.scene.rig.poses.entry(label.clone()).or_default().insert(bone, values);
+                    }
+                }
                 return Ok(Val::Bool(true));
             }
             "undo" => {

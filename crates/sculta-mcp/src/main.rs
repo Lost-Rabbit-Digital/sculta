@@ -39,6 +39,8 @@ struct ExportOptions<'a> {
     is_scene: bool,
     size: usize,
     view: &'a str,
+    /// Comma list of rig poses or clips to draw instead of the rest pose, and clip frame count.
+    pose: Option<(&'a str, Option<usize>)>,
 }
 
 struct ToolCallResult {
@@ -103,7 +105,9 @@ fn tools_schema() -> Value {
                     "part": { "type": "string" },
                     "scene": { "type": "boolean", "description": "All parts." },
                     "size": { "type": "integer" },
-                    "view": { "type": "string", "enum": ["quad", "front", "back", "right", "left", "top", "iso"] }
+                    "view": { "type": "string", "enum": ["quad", "front", "back", "right", "left", "top", "iso"] },
+                    "pose": { "type": "string", "description": "PNG of rig pose/clip, comma list = sheet." },
+                    "frames": { "type": "integer", "description": "Clip frames." }
                 },
                 "required": ["code"]
             }
@@ -116,7 +120,7 @@ fn tools_schema() -> Value {
                 "properties": {
                     "topic": {
                         "type": "string",
-                        "enum": ["deform", "curves", "uv", "normals", "remesh", "scene"],
+                        "enum": ["deform", "curves", "uv", "normals", "remesh", "scene", "rig"],
                         "description": "Spec topic."
                     },
                     "part": { "type": "string" },
@@ -147,7 +151,9 @@ fn tools_schema() -> Value {
                     "part": { "type": "string" },
                     "scene": { "type": "boolean", "description": "All parts." },
                     "size": { "type": "integer", "description": "PNG px." },
-                    "view": { "type": "string", "description": "quad|front|back|right|left|top|iso" }
+                    "view": { "type": "string", "description": "quad|front|back|right|left|top|iso" },
+                    "pose": { "type": "string", "description": "Rig pose/clip, comma list = sheet." },
+                    "frames": { "type": "integer", "description": "Clip frames." }
                 }
             }
         }
@@ -263,7 +269,13 @@ fn export_options<'a>(args: &'a Value, paths: &[String]) -> Result<ExportOptions
             return Err("ERR: 'view' must name a preview angle: quad, front, back, right, left, top, or iso".into());
         }
     }
-    Ok(ExportOptions { part, is_scene, size: size as usize, view })
+    let frames = opt_arg(args, "frames", "an integer", |v| v.as_u64().filter(|n| (1..=64).contains(n)))?
+        .map(|n| n as usize);
+    let pose = opt_str(args, "pose")?.map(|p| (p, frames));
+    if pose.is_none() && frames.is_some() {
+        return Err("ERR: 'frames' needs 'pose' (a clip name)".into());
+    }
+    Ok(ExportOptions { part, is_scene, size: size as usize, view, pose })
 }
 
 fn png_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
@@ -282,6 +294,7 @@ fn export_single_path(
     is_scene: bool,
     size: usize,
     view: &str,
+    pose: Option<(&str, Option<usize>)>,
 ) -> Result<(String, Option<Vec<u8>>), String> {
     let path = PathBuf::from(p);
     if let Some(parent) = path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
@@ -293,6 +306,25 @@ fn export_single_path(
         .map(|s| s.to_lowercase())
         .unwrap_or_default();
 
+    if let (Some((spec, frames)), "png") = (pose, ext.as_str()) {
+        let t0 = Instant::now();
+        let req = sculta_core::rig::PoseRequest {
+            poses: spec.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect(),
+            frames,
+            ..Default::default()
+        };
+        let (bytes, notes) =
+            sculta_core::rig::render_posed_png(scene, &scene.rig.clone(), &req, size, view, None)
+                .map_err(|e| format!("ERR: {e}"))?;
+        std::fs::write(&path, &bytes).map_err(|e| format!("ERR: {e}"))?;
+        scene.mark_rendered();
+        let mut msg = format!("OK rendered posed '{spec}' {view} preview '{p}' [{:.2}ms]", t0.elapsed().as_secs_f64() * 1000.0);
+        for n in notes {
+            msg.push('\n');
+            msg.push_str(&n);
+        }
+        return Ok((msg, Some(bytes)));
+    }
     if is_scene {
         if ext == "png" {
             let t0 = Instant::now();
@@ -442,10 +474,10 @@ fn export_paths(
     mut lines: Vec<String>,
 ) -> Result<ToolOk, String> {
     let after_eval = !lines.is_empty();
-    let ExportOptions { part, is_scene, size, view } = options;
+    let ExportOptions { part, is_scene, size, view, pose } = options;
     let mut pngs = Vec::new();
     for p in paths {
-        match export_single_path(scene, p, part, is_scene, size, view) {
+        match export_single_path(scene, p, part, is_scene, size, view, pose) {
             Ok((msg, maybe_png)) => {
                 lines.push(msg);
                 if let Some(bytes) = maybe_png {
@@ -475,10 +507,10 @@ fn export_paths(
 
 /// The argument names of each tool, as in `tools_schema()` (a test keeps the two equal).
 const TOOL_ARGUMENTS: &[(&str, &[&str])] = &[
-    ("eval", &["code", "out", "part", "scene", "size", "strict", "view"]),
+    ("eval", &["code", "frames", "out", "part", "pose", "scene", "size", "strict", "view"]),
     ("inspect", &["lint", "part", "topic"]),
     ("tx", &["action", "tag"]),
-    ("export", &["part", "path", "paths", "scene", "size", "view"]),
+    ("export", &["frames", "part", "path", "paths", "pose", "scene", "size", "view"]),
 ];
 
 /// Refuse an argument the tool does not declare, so a typo (`stirct`) or an option the tool
@@ -1046,7 +1078,7 @@ mod tests {
         let topic_prop = &inspect["inputSchema"]["properties"]["topic"];
         assert_eq!(
             topic_prop["enum"],
-            json!(["deform", "curves", "uv", "normals", "remesh", "scene"])
+            json!(["deform", "curves", "uv", "normals", "remesh", "scene", "rig"])
         );
         assert!(topic_prop["description"].as_str().is_some());
 

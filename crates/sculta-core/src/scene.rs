@@ -223,6 +223,8 @@ pub struct Scene {
     pub assets: BTreeMap<String, Vec<u8>>,
     pub query_notes: Vec<String>,
     pub eval_warnings: Vec<String>,
+    /// Bones, part bindings, poses and clips from `bone(...)`, `bind(...)`, `pose(...)` and `key(...)`.
+    pub rig: crate::rig::Rig,
 }
 
 impl Default for Scene {
@@ -269,6 +271,7 @@ impl Scene {
             assets: BTreeMap::new(),
             query_notes: Vec::new(),
             eval_warnings: Vec::new(),
+            rig: crate::rig::Rig::default(),
         }
     }
 

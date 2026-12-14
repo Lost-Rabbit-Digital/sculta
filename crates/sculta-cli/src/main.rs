@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process;
 
 mod camera;
+mod pose;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -26,15 +27,16 @@ fn write_stdout_line(line: &str) -> bool {
 }
 
 const SCRIPT_OPTIONS: &str = "[--dialect|-d pipe|compact] [--unit|-u UNIT] [--strict|--no-strict] [--no-fs] [--allow-import-dir|--fs-root DIR] [--json] [--critique] [--profile general|mechanical|print] [--raw-box] [--contact-tolerance LEN] [--report-disjoint] [--scene] [--pivot origin|center|base] [--smooth DEG]";
+const POSE_OPTIONS: &str = "[--rig rig.json] [--pose NAME|FILE[,..]] [--time T[,..] | --frames N] [--cols N]";
 const PREVIEW_OPTIONS: &str = "[--size PX] [--view quad|front|back|right|left|top|iso]";
 
 fn command_usage(cmd: &str) -> Option<String> {
     let options = match cmd {
         "eval" | "lint" => format!(
-            "{SCRIPT_OPTIONS} [--out|-o FILE] [--render PNG] [--draw SVG] {PREVIEW_OPTIONS} [file|-]"
+            "{SCRIPT_OPTIONS} [--out|-o FILE] [--render PNG] [--draw SVG] {PREVIEW_OPTIONS} {POSE_OPTIONS} [file|-]"
         ),
         "render" => format!(
-            "{SCRIPT_OPTIONS} (--out|-o|--render) PNG [--draw SVG] [{PREVIEW_OPTIONS} | --camera FILE] [file|-]"
+            "{SCRIPT_OPTIONS} (--out|-o|--render) PNG [--draw SVG] [{PREVIEW_OPTIONS} | --camera FILE] {POSE_OPTIONS} [file|-]"
         ),
         "draw" => format!(
             "{SCRIPT_OPTIONS} (--out|-o|--draw) SVG [--render PNG] {PREVIEW_OPTIONS} [file|-]"
@@ -67,6 +69,13 @@ fn print_help() {
            --size PX             Preview PNG size in pixels (default: 512)\n\
            --camera FILE         Render one JSON camera frame (eye, target, up, width, height,\n\
                                  and ortho_height or fov_y_degrees)\n\
+           --rig FILE            Rig JSON (bones, bind, poses, anims); replaces any rig defined in the script\n\
+           --pose NAME|FILE[,..] Render posed: `rest`, a pose or clip from the rig, or a pose JSON file\n\
+                                 ({{\"Bone\": [rx,ry,rz]}} degrees). Needs a PNG output; shows ALL parts.\n\
+                                 Several poses or times make a contact sheet in one PNG\n\
+           --time T[,T..]        Seconds to sample a clip at (default 0)\n\
+           --frames N            Sample the clip at N evenly spaced times, first to last key\n\
+           --cols N              Contact sheet columns (default: up to 4); a sheet uses one --view (default front)\n\
            --draw SVG            Emit 3-view orthographic blueprint SVG (combine with --scene for full assembly)\n\
            --unit, -u UNIT       Model unit: m|cm|mm|um|in|ft (default: m)\n\
            --strict/--no-strict  Enforce watertight manifold geometry and reject perturbed Boolean results (default: --strict)\n\
@@ -80,7 +89,8 @@ fn print_help() {
          \n\
          EXAMPLES:\n\
            sculta eval --scene --out scene.glb --render preview.png scene.sculta\n\
-           sculta spec --topic deform     # also: curves, uv, remesh, scene\n\
+           sculta render --pose wave --frames 4 --view front -o sheet.png figure.sculta\n\
+           sculta spec --topic deform     # also: curves, uv, remesh, scene, rig\n\
          \n\
          EXIT CODES:\n\
            0  Success\n\
@@ -165,7 +175,7 @@ fn main() {
                     }
                     "--topic" | "-t" => {
                         if option_value(&args, i).is_none() {
-                            eprintln!("ERR: --topic requires value (deform|curves|uv|remesh|scene)");
+                            eprintln!("ERR: --topic requires value (deform|curves|uv|remesh|scene|rig)");
                             process::exit(2);
                         }
                         topic = Some(args[i + 1].clone());
@@ -359,6 +369,7 @@ fn main() {
     let mut render_size: usize = 512;
     let mut render_view: String = "quad".into();
     let mut camera_path = None;
+    let mut pose_opts = pose::PoseOptions::default();
     let mut preset_option = false;
     let mut in_file: Option<String> = None;
     let mut options_ended = false;
@@ -438,6 +449,55 @@ fn main() {
                     eprintln!("ERR: --camera requires a JSON file");
                     process::exit(2)
                 })));
+                i += 2;
+            }
+            "--rig" | "--pose" | "--time" | "--frames" | "--cols" if is_lint_cmd || is_draw_cmd => {
+                eprintln!("ERR: {} applies to `sculta render` and `sculta eval`", args[i]);
+                process::exit(2);
+            }
+            "--rig" => {
+                let Some(v) = option_value(&args, i) else {
+                    eprintln!("ERR: --rig requires a JSON file");
+                    process::exit(2);
+                };
+                pose_opts.rig = Some(PathBuf::from(v));
+                i += 2;
+            }
+            "--pose" => {
+                let Some(v) = option_value(&args, i) else {
+                    eprintln!("ERR: --pose requires a pose or clip name, a pose JSON file, or a comma list");
+                    process::exit(2);
+                };
+                pose_opts.poses.extend(v.split(',').map(|p| p.trim().to_string()).filter(|p| !p.is_empty()));
+                i += 2;
+            }
+            "--time" => {
+                let Some(v) = option_value(&args, i) else {
+                    eprintln!("ERR: --time requires seconds (or a comma list)");
+                    process::exit(2);
+                };
+                for t in v.split(',') {
+                    match t.trim().parse::<f64>() {
+                        Ok(t) if t.is_finite() => pose_opts.times.push(t),
+                        _ => {
+                            eprintln!("ERR: invalid --time '{t}': expected a number of seconds");
+                            process::exit(2);
+                        }
+                    }
+                }
+                i += 2;
+            }
+            "--frames" | "--cols" => {
+                let n = option_value(&args, i).and_then(|v| v.parse::<usize>().ok()).filter(|n| (1..=64).contains(n));
+                let Some(n) = n else {
+                    eprintln!("ERR: {} requires an integer from 1 to 64", args[i]);
+                    process::exit(2);
+                };
+                if args[i] == "--frames" {
+                    pose_opts.frames = Some(n);
+                } else {
+                    pose_opts.cols = Some(n);
+                }
                 i += 2;
             }
             "--size" => {
@@ -573,6 +633,17 @@ fn main() {
         eprintln!("ERR: --camera supplies both view and image dimensions");
         process::exit(2)
     }
+    if pose_opts.is_set() {
+        let has_png = out_paths.iter().chain(render_path.iter()).any(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("png")));
+        if !has_png {
+            eprintln!("ERR: --pose/--rig/--time/--frames/--cols draw a PNG: add --render preview.png (or --out preview.png)");
+            process::exit(2);
+        }
+        if pose_opts.poses.is_empty() && (pose_opts.frames.is_some() || !pose_opts.times.is_empty()) {
+            eprintln!("ERR: --time and --frames need --pose <clip>");
+            process::exit(2);
+        }
+    }
     if is_draw_cmd && draw_path.is_none() {
         eprintln!("ERR: `sculta draw` requires `--out blueprint.svg`");
         process::exit(2);
@@ -621,7 +692,7 @@ fn main() {
         Ok(mut obs) => {
             let total_objs = scene.part_names().len() + scene.total_instance_count();
             let wrote_any = !out_paths.is_empty() || render_path.is_some() || draw_path.is_some();
-            if !export_scene && wrote_any && total_objs > 1 {
+            if !export_scene && wrote_any && total_objs > 1 && !(pose_opts.is_set() && out_paths.is_empty() && draw_path.is_none()) {
                 let last = scene.last_part_name().unwrap_or("last");
                 let note = format!(
                     "scene has {total_objs} objects, but exported/rendered only the last part ('{last}') because --scene was not set. Pass --scene to export/render all {total_objs} objects together."
@@ -663,7 +734,20 @@ fn main() {
             }
             for out in out_paths.iter().chain(render_path.iter()) {
                 if out.extension().is_some_and(|e| e.eq_ignore_ascii_case("png")) {
-                    let res = if let Some(ref path) = camera_path {
+                    let posed = if pose_opts.is_set() {
+                        Some(pose::render(&scene, &pose_opts, out, render_size, &render_view, camera_path.as_deref()))
+                    } else {
+                        None
+                    };
+                    let res = if let Some(posed) = posed {
+                        posed.map(|legend| {
+                            if !as_json {
+                                for line in legend {
+                                    write_stdout_line(&line);
+                                }
+                            }
+                        })
+                    } else if let Some(ref path) = camera_path {
                         camera::render(&scene, export_scene, path, out)
                     } else if export_scene {
                         scene.render_preview_scene_view(out, render_size, &render_view)

@@ -2491,3 +2491,64 @@ mod camera_tests {
     }
 
 }
+
+/// Camera axes of a single named view (`front|back|right|left|top|iso`).
+fn single_view_cam(view: &str) -> Result<(&'static str, OrthoCam), String> {
+    let (label, dir, up) = match view.to_ascii_lowercase().as_str() {
+        "front" | "f" => ("FRONT", Vec3::new(0.0, 1.0, 0.0), Vec3::Z),
+        "back" | "b" => ("BACK", Vec3::new(0.0, -1.0, 0.0), Vec3::Z),
+        "right" | "r" => ("RIGHT", Vec3::new(-1.0, 0.0, 0.0), Vec3::Z),
+        "left" | "l" => ("LEFT", Vec3::new(1.0, 0.0, 0.0), Vec3::Z),
+        "top" | "t" => ("TOP", Vec3::new(0.0, 0.0, -1.0), Vec3::Y),
+        "iso" | "hero" => ("ISO", Vec3::new(-1.0, 1.0, -0.78), Vec3::Z),
+        other => {
+            return Err(format!(
+                "a contact sheet needs one view (front|back|right|left|top|iso), got '{other}'"
+            ))
+        }
+    };
+    Ok((label, OrthoCam::from_dir(dir, up)))
+}
+
+/// Lay `frames` out in a grid (`cols` per row, left to right, then down) and render them in one
+/// PNG from one named view. Every cell shares one scale and one framing, so a moving figure keeps
+/// its size and place from cell to cell. `cell_px` is the width of one cell.
+pub fn render_sheet_png_bytes(
+    frames: &[PolyMesh],
+    cols: usize,
+    view: &str,
+    cell_px: usize,
+) -> Result<Vec<u8>, String> {
+    if frames.is_empty() {
+        return Err("contact sheet has no frames".into());
+    }
+    let (_, cam) = single_view_cam(view)?;
+    let cols = cols.clamp(1, frames.len());
+    let rows = frames.len().div_ceil(cols);
+    let (mut u0, mut u1, mut v0, mut v1) =
+        (f64::INFINITY, f64::NEG_INFINITY, f64::INFINITY, f64::NEG_INFINITY);
+    for m in frames {
+        if m.verts.is_empty() {
+            return Err("cannot render empty mesh".into());
+        }
+        let (a, b, c, d, _, _) = project_view_bounds(&m.verts, &cam);
+        (u0, u1, v0, v1) = (u0.min(a), u1.max(b), v0.min(c), v1.max(d));
+    }
+    let pitch_u = (u1 - u0).max(1e-9) * 1.12;
+    let pitch_v = (v1 - v0).max(1e-9) * 1.12;
+    let mut all: Option<PolyMesh> = None;
+    for (i, m) in frames.iter().enumerate() {
+        let (col, row) = ((i % cols) as f64, (i / cols) as f64);
+        let moved = crate::rig::translated(m, cam.right * (col * pitch_u) - cam.up * (row * pitch_v));
+        match &mut all {
+            None => all = Some(moved),
+            Some(acc) => acc.append_mesh(&moved),
+        }
+    }
+    let cell_px = cell_px.clamp(64, 2048 / cols);
+    let width = cell_px * cols;
+    let height = ((cell_px as f64 * rows as f64 * pitch_v / pitch_u).round() as usize).clamp(64, 2048);
+    let vp = (0, 0, width as i32, height as i32);
+    let options = PreviewOptions { hide_labels: true, ..PreviewOptions::default() };
+    render_framebuffer(&all.expect("non-empty"), width, height, &[("", cam, vp)], options, None)
+}

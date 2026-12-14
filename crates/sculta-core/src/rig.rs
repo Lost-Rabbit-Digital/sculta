@@ -1,0 +1,511 @@
+//! Native rig posing: bones, part binding, named poses, animation clips and forward kinematics.
+//!
+//! The JSON form is the same spec `tools/lrd/rig_model.py` reads (extra keys such as `springs` are
+//! ignored) plus an optional `poses` map. Everything is in Sculta's Z-up model coordinates.
+//!
+//! A pose maps a bone to `[rx, ry, rz]` degrees (Euler XYZ, `Rz*Ry*Rx`, the same as `rot(...)`),
+//! optionally followed by `[ox, oy, oz]` to offset the bone. Rotations turn the bone about its
+//! `head` using the model's own axes, so `[0, 0, 90]` is a quarter turn about Z whatever the
+//! bone's direction. A child follows its parent: `W(child) = W(parent) * D(child)`.
+
+use crate::instancing::Trs;
+use crate::math::Vec3;
+use crate::mesh::PolyMesh;
+use crate::scene::Scene;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Bone {
+    pub name: String,
+    #[serde(default)]
+    pub parent: String,
+    pub head: [f64; 3],
+    pub tail: [f64; 3],
+}
+
+/// A part follows one bone rigidly, or bends smoothly along several.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(untagged)]
+pub enum Bind {
+    One(String),
+    Many(Vec<String>),
+}
+
+impl Bind {
+    pub fn bones(&self) -> &[String] {
+        match self {
+            Bind::One(b) => std::slice::from_ref(b),
+            Bind::Many(v) => v,
+        }
+    }
+}
+
+/// Keys are `[time, rx, ry, rz]` or `[time, rx, ry, rz, ox, oy, oz]`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct Clip {
+    #[serde(default)]
+    pub length: Option<f64>,
+    #[serde(default)]
+    pub tracks: BTreeMap<String, Vec<Vec<f64>>>,
+}
+
+impl Clip {
+    /// Declared length, or the last key time.
+    pub fn duration(&self) -> f64 {
+        self.length.unwrap_or_else(|| {
+            self.tracks.values().flatten().filter_map(|k| k.first().copied()).fold(0.0, f64::max)
+        })
+    }
+}
+
+/// Rotation degrees and offset per bone. Bones left out stay at rest.
+pub type Pose = BTreeMap<String, [f64; 6]>;
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct Rig {
+    #[serde(default)]
+    pub bones: Vec<Bone>,
+    #[serde(default)]
+    pub bind: BTreeMap<String, Bind>,
+    #[serde(default)]
+    pub poses: BTreeMap<String, BTreeMap<String, Vec<f64>>>,
+    #[serde(default)]
+    pub anims: BTreeMap<String, Clip>,
+}
+
+/// `p' = r * p + t`
+#[derive(Clone, Copy)]
+struct Affine {
+    r: [[f64; 3]; 3],
+    t: Vec3,
+}
+
+const IDENT: Affine = Affine {
+    r: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+    t: Vec3 { x: 0.0, y: 0.0, z: 0.0 },
+};
+
+fn mat_mul(a: &[[f64; 3]; 3], b: &[[f64; 3]; 3]) -> [[f64; 3]; 3] {
+    let mut o = [[0.0; 3]; 3];
+    for (i, row) in o.iter_mut().enumerate() {
+        for (j, v) in row.iter_mut().enumerate() {
+            *v = (0..3).map(|k| a[i][k] * b[k][j]).sum();
+        }
+    }
+    o
+}
+
+impl Affine {
+    fn apply(&self, p: Vec3) -> Vec3 {
+        p.mul_mat3(&self.r) + self.t
+    }
+    fn then_local(&self, local: &Affine) -> Affine {
+        Affine { r: mat_mul(&self.r, &local.r), t: local.t.mul_mat3(&self.r) + self.t }
+    }
+}
+
+fn pose_entry(values: &[f64], ctx: &str) -> Result<[f64; 6], String> {
+    if (values.len() != 3 && values.len() != 6) || values.iter().any(|v| !v.is_finite()) {
+        return Err(format!("{ctx}: expected [rx, ry, rz] or [rx, ry, rz, ox, oy, oz] degrees/units"));
+    }
+    let mut out = [0.0; 6];
+    out[..values.len()].copy_from_slice(values);
+    Ok(out)
+}
+
+fn segment_distance(p: Vec3, a: Vec3, b: Vec3) -> f64 {
+    let ab = b - a;
+    let t = ((p - a).dot(ab) / ab.len_sq().max(1e-9)).clamp(0.0, 1.0);
+    (p - (a + ab * t)).len()
+}
+
+impl Rig {
+    pub fn is_empty(&self) -> bool {
+        self.bones.is_empty()
+    }
+
+    pub fn from_json(text: &str) -> Result<Self, String> {
+        let rig: Rig = serde_json::from_str(text).map_err(|e| format!("rig JSON: {e}"))?;
+        rig.validate()?;
+        Ok(rig)
+    }
+
+    pub fn bone(&self, name: &str) -> Option<&Bone> {
+        self.bones.iter().find(|b| b.name == name)
+    }
+
+    /// Checks names, parents (no cycles), bindings and stored poses and clips.
+    pub fn validate(&self) -> Result<(), String> {
+        let mut seen = BTreeSet::new();
+        for b in &self.bones {
+            if !seen.insert(b.name.as_str()) {
+                return Err(format!("rig: duplicate bone '{}'", b.name));
+            }
+            let all = b.head.iter().chain(&b.tail);
+            if all.into_iter().any(|v| !v.is_finite()) {
+                return Err(format!("rig: bone '{}' has a non-finite head or tail", b.name));
+            }
+        }
+        for b in &self.bones {
+            if !b.parent.is_empty() && !seen.contains(b.parent.as_str()) {
+                return Err(format!("rig: bone '{}' has unknown parent '{}'", b.name, b.parent));
+            }
+            let (mut cur, mut hops) = (b, 0);
+            while !cur.parent.is_empty() {
+                cur = self.bone(&cur.parent).expect("parents checked above");
+                hops += 1;
+                if hops > self.bones.len() {
+                    return Err(format!("rig: bone '{}' is in a parent cycle", b.name));
+                }
+            }
+        }
+        for (part, bind) in &self.bind {
+            if bind.bones().is_empty() {
+                return Err(format!("rig: part '{part}' is bound to no bone"));
+            }
+            for bone in bind.bones() {
+                if !seen.contains(bone.as_str()) {
+                    return Err(format!("rig: part '{part}' is bound to unknown bone '{bone}'"));
+                }
+            }
+        }
+        for (name, pose) in &self.poses {
+            for (bone, v) in pose {
+                if !seen.contains(bone.as_str()) {
+                    return Err(format!("rig: pose '{name}' names unknown bone '{bone}'"));
+                }
+                pose_entry(v, &format!("rig: pose '{name}' bone '{bone}'"))?;
+            }
+        }
+        for (name, clip) in &self.anims {
+            for (bone, keys) in &clip.tracks {
+                if !seen.contains(bone.as_str()) {
+                    return Err(format!("rig: clip '{name}' animates unknown bone '{bone}'"));
+                }
+                for k in keys {
+                    if k.len() != 4 && k.len() != 7 {
+                        return Err(format!(
+                            "rig: clip '{name}' bone '{bone}': a key is [t, rx, ry, rz] or [t, rx, ry, rz, ox, oy, oz]"
+                        ));
+                    }
+                    pose_entry(&k[1..], &format!("rig: clip '{name}' bone '{bone}'"))?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Names of poses and clips, for error messages.
+    pub fn pose_names(&self) -> Vec<String> {
+        let mut names = vec!["rest".to_string()];
+        names.extend(self.poses.keys().cloned());
+        names.extend(self.anims.keys().map(|a| format!("{a} (clip)")));
+        names
+    }
+
+    /// `rest`, a stored pose, or a stored clip sampled at `time` (seconds).
+    pub fn pose_named(&self, name: &str, time: f64) -> Result<Pose, String> {
+        if name == "rest" {
+            return Ok(Pose::new());
+        }
+        if let Some(p) = self.poses.get(name) {
+            return p
+                .iter()
+                .map(|(b, v)| Ok((b.clone(), pose_entry(v, &format!("pose '{name}' bone '{b}'"))?)))
+                .collect();
+        }
+        if let Some(clip) = self.anims.get(name) {
+            return Ok(Self::sample(clip, time));
+        }
+        Err(format!("unknown pose or clip '{name}' (have: {})", self.pose_names().join(", ")))
+    }
+
+    /// Linear interpolation of each track, held before the first key and after the last.
+    pub fn sample(clip: &Clip, time: f64) -> Pose {
+        let mut pose = Pose::new();
+        for (bone, keys) in &clip.tracks {
+            let mut keys: Vec<[f64; 7]> = keys
+                .iter()
+                .filter(|k| k.len() == 4 || k.len() == 7)
+                .map(|k| {
+                    let mut a = [0.0; 7];
+                    a[..k.len()].copy_from_slice(k);
+                    a
+                })
+                .collect();
+            keys.sort_by(|a, b| a[0].total_cmp(&b[0]));
+            let (Some(first), Some(last)) = (keys.first(), keys.last()) else { continue };
+            let v = if time <= first[0] {
+                *first
+            } else if time >= last[0] {
+                *last
+            } else {
+                let i = keys.iter().rposition(|k| k[0] <= time).unwrap_or(0);
+                let (a, b) = (keys[i], keys[(i + 1).min(keys.len() - 1)]);
+                let f = if b[0] > a[0] { (time - a[0]) / (b[0] - a[0]) } else { 0.0 };
+                let mut o = [0.0; 7];
+                for j in 0..7 {
+                    o[j] = a[j] + (b[j] - a[j]) * f;
+                }
+                o
+            };
+            pose.insert(bone.clone(), [v[1], v[2], v[3], v[4], v[5], v[6]]);
+        }
+        pose
+    }
+
+    /// Pose delta of every bone, parents first.
+    fn world_transforms(&self, pose: &Pose) -> Result<Vec<Affine>, String> {
+        for bone in pose.keys() {
+            if self.bone(bone).is_none() {
+                return Err(format!("pose names unknown bone '{bone}'"));
+            }
+        }
+        let mut out: Vec<Option<Affine>> = vec![None; self.bones.len()];
+        fn solve(rig: &Rig, pose: &Pose, i: usize, out: &mut Vec<Option<Affine>>) -> Affine {
+            if let Some(a) = out[i] {
+                return a;
+            }
+            let b = &rig.bones[i];
+            let parent = if b.parent.is_empty() {
+                IDENT
+            } else {
+                let pi = rig.bones.iter().position(|x| x.name == b.parent).expect("validated");
+                solve(rig, pose, pi, out)
+            };
+            let p = pose.get(&b.name).copied().unwrap_or([0.0; 6]);
+            let r = Vec3::euler_xyz_deg_matrix(p[0], p[1], p[2]);
+            let head = Vec3::from_array(b.head);
+            let t = head + Vec3::new(p[3], p[4], p[5]) - head.mul_mat3(&r);
+            let w = parent.then_local(&Affine { r, t });
+            out[i] = Some(w);
+            w
+        }
+        for i in 0..self.bones.len() {
+            solve(self, pose, i, &mut out);
+        }
+        Ok(out.into_iter().map(|a| a.expect("solved")).collect())
+    }
+
+    /// World position of each bone's head and tail under `pose`: `(name, head, tail)`.
+    pub fn posed_bones(&self, pose: &Pose) -> Result<Vec<(String, Vec3, Vec3)>, String> {
+        let w = self.world_transforms(pose)?;
+        Ok(self
+            .bones
+            .iter()
+            .zip(&w)
+            .map(|(b, a)| (b.name.clone(), a.apply(Vec3::from_array(b.head)), a.apply(Vec3::from_array(b.tail))))
+            .collect())
+    }
+
+    /// The whole scene as one mesh with every bound part moved by `pose`. Parts nobody binds
+    /// stay where they are; their names come back so the caller can say so.
+    pub fn posed_mesh(&self, scene: &Scene, pose: &Pose) -> Result<(PolyMesh, Vec<String>), String> {
+        self.validate()?;
+        let world = self.world_transforms(pose)?;
+        let index: BTreeMap<&str, usize> =
+            self.bones.iter().enumerate().map(|(i, b)| (b.name.as_str(), i)).collect();
+        let mut out: Option<PolyMesh> = None;
+        let mut unbound = Vec::new();
+        let mut seen = BTreeSet::new();
+        for node in scene.placed_nodes() {
+            let mut mesh = node.world_mesh().into_owned();
+            // An instance binds through its own name, else the part it was spawned from.
+            if let Some(bind) = self.bind.get(node.name) {
+                seen.insert(node.name.to_string());
+                let bones = bind.bones();
+                if bones.len() == 1 {
+                    let a = world[index[bones[0].as_str()]];
+                    for v in &mut mesh.verts {
+                        *v = a.apply(*v);
+                    }
+                } else {
+                    let segs: Vec<(usize, Vec3, Vec3)> = bones
+                        .iter()
+                        .map(|n| {
+                            let i = index[n.as_str()];
+                            (i, Vec3::from_array(self.bones[i].head), Vec3::from_array(self.bones[i].tail))
+                        })
+                        .collect();
+                    for v in &mut mesh.verts {
+                        let mut near: Vec<(f64, usize)> =
+                            segs.iter().map(|&(i, h, t)| (segment_distance(*v, h, t), i)).collect();
+                        near.sort_by(|a, b| a.0.total_cmp(&b.0));
+                        near.truncate(2);
+                        let w: Vec<f64> = near.iter().map(|(d, _)| 1.0 / d.max(1e-4).powi(4)).collect();
+                        let total: f64 = w.iter().sum();
+                        let mut p = Vec3::new(0.0, 0.0, 0.0);
+                        for ((_, i), wi) in near.iter().zip(&w) {
+                            p += world[*i].apply(*v) * (wi / total);
+                        }
+                        *v = p;
+                    }
+                }
+            } else {
+                unbound.push(node.name.to_string());
+            }
+            match &mut out {
+                None => out = Some(mesh),
+                Some(acc) => acc.append_mesh(&mesh),
+            }
+        }
+        if let Some(missing) = self.bind.keys().find(|p| !seen.contains(*p)) {
+            return Err(format!("rig binds part '{missing}', which is not in the scene"));
+        }
+        Ok((out.ok_or("scene has no parts to pose")?, unbound))
+    }
+}
+
+/// What to draw: each pose (or clip) at each time becomes one cell.
+#[derive(Debug, Clone, Default)]
+pub struct PoseRequest {
+    /// Names of poses or clips in the rig; empty means `rest`.
+    pub poses: Vec<String>,
+    pub times: Vec<f64>,
+    /// Evenly spaced samples from the start of a clip to its end.
+    pub frames: Option<usize>,
+    pub cols: Option<usize>,
+}
+
+/// Render the rigged scene as a PNG: one view for one cell, a contact sheet for several.
+/// `size` is the image width. Returns the PNG and notes for the caller to show.
+pub fn render_posed_png(
+    scene: &Scene,
+    rig: &Rig,
+    req: &PoseRequest,
+    size: usize,
+    view: &str,
+    camera: Option<&crate::render::Camera>,
+) -> Result<(Vec<u8>, Vec<String>), String> {
+    use crate::render::{render_camera_png_bytes, render_sheet_png_bytes, render_view_png_bytes};
+    if rig.is_empty() {
+        return Err("no rig: define bones with bone(...) in the script or pass a rig JSON".into());
+    }
+    rig.validate()?;
+    let poses = if req.poses.is_empty() { vec!["rest".to_string()] } else { req.poses.clone() };
+    let mut cells: Vec<(String, Pose)> = Vec::new();
+    for spec in &poses {
+        let times: Vec<f64> = match (req.frames, req.times.as_slice()) {
+            (Some(_), [_, ..]) => return Err("use time or frames, not both".into()),
+            (Some(n), []) => {
+                let length = rig
+                    .anims
+                    .get(spec)
+                    .map(Clip::duration)
+                    .ok_or_else(|| format!("frames needs an animation clip, but '{spec}' is not one"))?;
+                (0..n).map(|i| if n < 2 { 0.0 } else { length * i as f64 / (n - 1) as f64 }).collect()
+            }
+            (None, []) => vec![0.0],
+            (None, t) => t.to_vec(),
+        };
+        for t in times {
+            let label = if rig.anims.contains_key(spec) { format!("{spec}@{t:.3}s") } else { spec.clone() };
+            cells.push((label, rig.pose_named(spec, t)?));
+        }
+    }
+    let mut meshes = Vec::with_capacity(cells.len());
+    let mut unbound = Vec::new();
+    for (_, pose) in &cells {
+        let (mesh, missing) = rig.posed_mesh(scene, pose)?;
+        unbound = missing;
+        meshes.push(mesh);
+    }
+    let mut notes = Vec::new();
+    if !unbound.is_empty() {
+        notes.push(format!("note: parts with no bind() stay fixed: {}", unbound.join(", ")));
+    }
+    let bytes = if meshes.len() == 1 {
+        match camera {
+            Some(cam) => render_camera_png_bytes(&meshes[0], cam)?,
+            None => render_view_png_bytes(&meshes[0], size, view)?,
+        }
+    } else {
+        if camera.is_some() {
+            return Err("a camera frame cannot be combined with a contact sheet (several poses or times); use a view".into());
+        }
+        let cols = req.cols.unwrap_or(meshes.len().min(4)).clamp(1, meshes.len());
+        // The view is one cell; a quad request falls back to front.
+        let sheet_view = if view.eq_ignore_ascii_case("quad") { "front" } else { view };
+        notes.push(format!(
+            "sheet: {} cells, {cols} per row (left to right, then down): {}",
+            meshes.len(),
+            cells.iter().enumerate().map(|(i, c)| format!("{}={}", i + 1, c.0)).collect::<Vec<_>>().join(" ")
+        ));
+        render_sheet_png_bytes(&meshes, cols, sheet_view, size / cols)?
+    };
+    Ok((bytes, notes))
+}
+
+/// Translate a mesh copy; used to lay frames out in a contact sheet.
+pub fn translated(mesh: &PolyMesh, delta: Vec3) -> PolyMesh {
+    Trs::from_translation(delta).transform_mesh(mesh)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn arm() -> Rig {
+        Rig::from_json(
+            r#"{"bones":[
+                {"name":"Shoulder","parent":"","head":[0,0,0],"tail":[1,0,0]},
+                {"name":"Elbow","parent":"Shoulder","head":[1,0,0],"tail":[2,0,0]}],
+              "bind":{"upper":"Shoulder","lower":"Elbow"},
+              "poses":{"up":{"Shoulder":[0,0,90]}},
+              "anims":{"wave":{"length":1,"tracks":{"Elbow":[[0,0,0,0],[1,0,0,90]]}}},
+              "springs":[]}"#,
+        )
+        .unwrap()
+    }
+
+    fn close(a: Vec3, b: [f64; 3]) -> bool {
+        (a - Vec3::from_array(b)).len() < 1e-9
+    }
+
+    #[test]
+    fn rest_pose_keeps_every_bone_in_place() {
+        let rig = arm();
+        let bones = rig.posed_bones(&Pose::new()).unwrap();
+        assert!(close(bones[1].1, [1.0, 0.0, 0.0]) && close(bones[1].2, [2.0, 0.0, 0.0]));
+    }
+
+    #[test]
+    fn child_follows_parent_rotation() {
+        let rig = arm();
+        let pose = rig.pose_named("up", 0.0).unwrap();
+        let bones = rig.posed_bones(&pose).unwrap();
+        assert!(close(bones[0].2, [0.0, 1.0, 0.0]));
+        assert!(close(bones[1].1, [0.0, 1.0, 0.0]));
+        assert!(close(bones[1].2, [0.0, 2.0, 0.0]));
+    }
+
+    #[test]
+    fn child_rotates_about_its_own_head_after_the_parent_moves() {
+        let rig = arm();
+        let mut pose = rig.pose_named("up", 0.0).unwrap();
+        pose.insert("Elbow".into(), [0.0, 0.0, 90.0, 0.0, 0.0, 0.0]);
+        let bones = rig.posed_bones(&pose).unwrap();
+        // Parent turns the forearm to +Y, the elbow's own 90 degrees then points it at -X.
+        assert!(close(bones[1].1, [0.0, 1.0, 0.0]));
+        assert!(close(bones[1].2, [-1.0, 1.0, 0.0]));
+    }
+
+    #[test]
+    fn clip_is_interpolated_and_held_outside_its_keys() {
+        let rig = arm();
+        assert_eq!(rig.pose_named("wave", 0.5).unwrap()["Elbow"][2], 45.0);
+        assert_eq!(rig.pose_named("wave", -3.0).unwrap()["Elbow"][2], 0.0);
+        assert_eq!(rig.pose_named("wave", 9.0).unwrap()["Elbow"][2], 90.0);
+    }
+
+    #[test]
+    fn bad_specs_are_rejected_with_a_reason() {
+        let cyc = r#"{"bones":[{"name":"a","parent":"b","head":[0,0,0],"tail":[1,0,0]},
+                              {"name":"b","parent":"a","head":[0,0,0],"tail":[1,0,0]}]}"#;
+        assert!(Rig::from_json(cyc).unwrap_err().contains("cycle"));
+        let unknown = r#"{"bones":[{"name":"a","head":[0,0,0],"tail":[1,0,0]}],"bind":{"p":"zz"}}"#;
+        assert!(Rig::from_json(unknown).unwrap_err().contains("unknown bone 'zz'"));
+        assert!(arm().pose_named("nope", 0.0).unwrap_err().contains("wave (clip)"));
+    }
+}

@@ -251,7 +251,16 @@ pub fn spec_topic(topic: &str) -> Result<&'static str, String> {
              - Pass `scene: true` to MCP `export` (or `--scene` in `sculta eval` / `sculta render` / `sculta draw`) to export ALL named parts & instances together (`.glb`/`.blend` hierarchy, `.obj` `o <name>` groups, multi-`<object>` `.3mf`, multi-solid `.step`, combined `.stl`, and full-scene `.png`/`.svg` previews). Without `--scene`, only the last-modified part exports.\n\
              - Prefix temporary/helper meshes with `_` (e.g. `_bar = ...`) so they stay local and do not appear in `scene.parts` or `scene: true` exports; remove an existing named part or instance set with `del(\"name\")`."
         ),
-        other => Err(format!("unknown spec topic '{other}' (valid: deform, curves, uv, remesh, scene)")),
+        "rig" | "pose" => Ok(
+            "Sculta-Pipe // Rig, Pose & Clips (preview only; the exported GLB stays the rest pose):\n\
+             - `bone(\"Name\", \"Parent\", (hx,hy,hz), (tx,ty,tz))` — parent \"\" for the root; define parents first. Z-up model coordinates.\n\
+             - `bind(\"part\", \"Bone\")` rigid, or `bind(\"part\", [\"A\",\"B\"])` smooth skin to the two nearest bones. Unbound parts stay fixed.\n\
+             - `pose(\"name\", \"Bone\", (rx,ry,rz), ...)` — degrees, Euler XYZ like `rot()`, about the bone head on the model's own axes; a child follows its parent. A 6-tuple adds an (ox,oy,oz) offset.\n\
+             - `key(\"clip\", t, \"Bone\", (rx,ry,rz), ...)` — one key per call; keys are linearly interpolated and held outside the first/last key.\n\
+             - CLI: `sculta render --pose NAME|FILE[,..] [--time T[,..] | --frames N] [--cols N] [--view V | --camera FILE] [--rig rig.json] -o out.png script.sculta`; several poses/times make one contact sheet. MCP: `eval`/`export` `pose` + `frames` with a .png path.\n\
+             - `--rig` takes the same JSON as tools/lrd/rig_model.py (bones, bind, anims) plus optional `poses`; `rest` is always a valid pose."
+        ),
+        other => Err(format!("unknown spec topic '{other}' (valid: deform, curves, uv, remesh, scene, rig)")),
     }
 }
 

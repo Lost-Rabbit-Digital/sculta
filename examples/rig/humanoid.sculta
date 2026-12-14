@@ -1,0 +1,43 @@
+# A small posable humanoid: hips, spine, two arms with elbows. Z up, facing -Y, arms hanging down.
+# Render: sculta render --pose wave --frames 4 --view front -o wave.png examples/rig/humanoid.sculta
+units("m")
+
+# --- parts (one per movable thing) ---
+_skin = (0.86, 0.70, 0.58)
+_cloth = (0.25, 0.42, 0.72)
+pelvis = box(0.34, 0.20, 0.18, at=(0, 0, 0.95)) | mat("trousers", color=(0.2, 0.22, 0.3))
+legs = box(0.34, 0.20, 0.86, at=(0, 0, 0.43)) | mat("legs", color=(0.2, 0.22, 0.3))
+torso = box(0.40, 0.22, 0.46, at=(0, 0, 1.27)) | mat("shirt", color=_cloth)
+head = sphere(0.12) | move(0, 0, 1.64) | mat("skin", color=_skin)
+upper_arm_r = box(0.10, 0.10, 0.30, at=(-0.26, 0, 1.25)) | mat("sleeve", color=_cloth)
+forearm_r = box(0.09, 0.09, 0.28, at=(-0.26, 0, 0.96)) | mat("skin", color=_skin)
+upper_arm_l = box(0.10, 0.10, 0.30, at=(0.26, 0, 1.25)) | mat("sleeve", color=_cloth)
+forearm_l = box(0.09, 0.09, 0.28, at=(0.26, 0, 0.96)) | mat("skin", color=_skin)
+
+# --- skeleton: bone(name, parent, head, tail); a parent must come first ---
+bone("Hips",      "",         (0, 0, 0.95),     (0, 0, 1.05))
+bone("Spine",     "Hips",     (0, 0, 1.05),     (0, 0, 1.50))
+bone("ShoulderR", "Spine",    (-0.26, 0, 1.40), (-0.26, 0, 1.10))
+bone("ElbowR",    "ShoulderR",(-0.26, 0, 1.10), (-0.26, 0, 0.82))
+bone("ShoulderL", "Spine",    (0.26, 0, 1.40),  (0.26, 0, 1.10))
+bone("ElbowL",    "ShoulderL",(0.26, 0, 1.10),  (0.26, 0, 0.82))
+
+# --- binding: a part follows one bone rigidly, or a list of bones smoothly ---
+bind("pelvis", "Hips")
+bind("legs", "Hips")
+bind("torso", "Spine")
+bind("head", "Spine")
+bind("upper_arm_r", "ShoulderR")
+bind("forearm_r", "ElbowR")
+bind("upper_arm_l", "ShoulderL")
+bind("forearm_l", "ElbowL")
+
+# --- poses: pose(name, bone, (rx, ry, rz) degrees, ...) ---
+pose("cheer", "ShoulderR", (0, 160, 0), "ShoulderL", (0, -160, 0), "ElbowR", (0, 15, 0), "ElbowL", (0, -15, 0))
+pose("bow", "Spine", (35, 0, 0), "ShoulderR", (0, 10, 0), "ShoulderL", (0, -10, 0))
+
+# --- clip: key(clip, time, bone, (rx, ry, rz), ...) ---
+key("wave", 0.0, "ShoulderR", (0, 120, 0), "ElbowR", (0, 0, 0))
+key("wave", 0.5, "ShoulderR", (0, 120, 0), "ElbowR", (0, 55, 0))
+key("wave", 1.0, "ShoulderR", (0, 120, 0), "ElbowR", (0, -10, 0))
+key("wave", 1.5, "ShoulderR", (0, 120, 0), "ElbowR", (0, 55, 0))
