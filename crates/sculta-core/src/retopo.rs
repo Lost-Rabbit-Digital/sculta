@@ -633,6 +633,24 @@ pub fn retopo(mesh: &PolyMesh, opts: &RetopoOptions) -> Result<(PolyMesh, Retopo
     }
     let creases: Vec<(Vec3, Vec3)> = work.features.iter().map(|&(a, b)| (work.pos[a], work.pos[b])).collect();
     let (short, long) = (target * 0.8, target * 4.0 / 3.0);
+    // Curvature below `crease` (shallow ribs, a rounded edge) is not a feature line, but an
+    // even mesh would step straight over it. When meeting the face budget, edges are dropped
+    // flattest first (weighted by how far the source turns between their ends), so ribs keep
+    // vertices along their crests.
+    let source_normals: Vec<Vec3> = source.iter().map(|t| normal(t[0], t[1], t[2]).normalized()).collect();
+    // Source normal under each vertex, valid until `relax` moves vertices (then cleared).
+    let normal_cache: std::cell::RefCell<Vec<Option<Vec3>>> = std::cell::RefCell::new(Vec::new());
+    let turn = |work: &Work, (a, b): Edge| -> f64 {
+        let mut cache = normal_cache.borrow_mut();
+        if cache.len() < work.pos.len() {
+            cache.resize(work.pos.len(), None);
+        }
+        let mut n = |v: usize| {
+            *cache[v].get_or_insert_with(|| source_normals[surface.closest_where(work.pos[v], |_| true).2])
+        };
+        n(a).dot(n(b)).clamp(-1.0, 1.0).acos().to_degrees()
+    };
+    const MAX_TURN: f64 = 9.0;
     for _ in 0..opts.iterations {
         for _pass in 0..16 {
             let too_long: Vec<Edge> = work.by_length(true).into_iter().take_while(|&e| work.length(e) > long).collect();
@@ -654,13 +672,18 @@ pub fn retopo(mesh: &PolyMesh, opts: &RetopoOptions) -> Result<(PolyMesh, Retopo
             work.flip(e);
         }
         work.relax(&surface, &creases);
+        normal_cache.borrow_mut().clear();
     }
     // Meet the budget: drop the shortest edges until there is no more than asked.
     for _pass in 0..8 {
         if work.live <= opts.faces {
             break;
         }
-        for (a, b) in work.by_length(false) {
+        // Flat stretches give up their edges before curved ones.
+        let mut order: Vec<(f64, Edge)> =
+            work.edges().into_iter().map(|e| (work.length(e) * (1.0 + turn(&work, e) / (2.0 * MAX_TURN)), e)).collect();
+        order.sort_by(|x, y| x.0.total_cmp(&y.0));
+        for (_, (a, b)) in order {
             if work.live <= opts.faces {
                 break;
             }
@@ -672,6 +695,7 @@ pub fn retopo(mesh: &PolyMesh, opts: &RetopoOptions) -> Result<(PolyMesh, Retopo
             work.flip(e);
         }
         work.relax(&surface, &creases);
+        normal_cache.borrow_mut().clear();
     }
 
     // Distances both ways: the new surface from the old, and detail the new one lost.
