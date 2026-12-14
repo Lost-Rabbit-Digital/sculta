@@ -109,6 +109,43 @@ impl Affine {
     }
 }
 
+fn transpose(m: &[[f64; 3]; 3]) -> [[f64; 3]; 3] {
+    std::array::from_fn(|i| std::array::from_fn(|j| m[j][i]))
+}
+
+/// The smallest rotation turning unit vector `from` onto unit vector `to`.
+fn shortest_arc(from: Vec3, to: Vec3) -> [[f64; 3]; 3] {
+    let cos = from.dot(to).clamp(-1.0, 1.0);
+    let cross = from.cross(to);
+    let (axis, sin) = if cross.len() > 1e-12 {
+        (cross.normalized(), cross.len())
+    } else if cos > 0.0 {
+        return IDENT.r;
+    } else {
+        // Opposite directions: any axis across `from` will do.
+        let other = if from.x.abs() < 0.9 { Vec3::new(1.0, 0.0, 0.0) } else { Vec3::new(0.0, 1.0, 0.0) };
+        (from.cross(other).normalized(), 0.0)
+    };
+    let (x, y, z, k) = (axis.x, axis.y, axis.z, 1.0 - cos);
+    [
+        [cos + x * x * k, x * y * k - z * sin, x * z * k + y * sin],
+        [y * x * k + z * sin, cos + y * y * k, y * z * k - x * sin],
+        [z * x * k - y * sin, z * y * k + x * sin, cos + z * z * k],
+    ]
+}
+
+/// Inverse of `Vec3::euler_xyz_deg_matrix` (`Rz*Ry*Rx`).
+fn euler_xyz_deg(m: &[[f64; 3]; 3]) -> [f64; 3] {
+    let sin_y = (-m[2][0]).clamp(-1.0, 1.0);
+    let (x, z) = if sin_y.abs() < 1.0 - 1e-9 {
+        (m[2][1].atan2(m[2][2]), m[1][0].atan2(m[0][0]))
+    } else {
+        // Only x - z (or x + z) is defined here, so put all of it in x.
+        ((-m[1][2]).atan2(m[1][1]), 0.0)
+    };
+    [x.to_degrees(), sin_y.asin().to_degrees(), z.to_degrees()]
+}
+
 fn pose_entry(values: &[f64], ctx: &str) -> Result<[f64; 6], String> {
     if (values.len() != 3 && values.len() != 6) || values.iter().any(|v| !v.is_finite()) {
         return Err(format!("{ctx}: expected [rx, ry, rz] or [rx, ry, rz, ox, oy, oz] degrees/units"));
@@ -294,6 +331,132 @@ impl Rig {
             pose.insert(bone.clone(), [v[1], v[2], v[3], v[4], v[5], v[6]]);
         }
         pose
+    }
+
+    /// Two-bone inverse kinematics: the rotations that put `end`'s tail on `target`, turning `end`
+    /// (the forearm or shin) and its parent. `bend` is the direction the elbow or knee should
+    /// point; a limb that is already bent at rest keeps its own side without it. Ancestors are
+    /// taken as `pose` has them, and the target is in model coordinates.
+    ///
+    /// Returns `(upper bone, angles)` and `(end bone, angles)` as Euler XYZ degrees.
+    pub fn solve_reach(
+        &self,
+        pose: &Pose,
+        end: &str,
+        target: [f64; 3],
+        bend: Option<[f64; 3]>,
+    ) -> Result<[(String, [f64; 3]); 2], String> {
+        let lower = self.bone(end).ok_or_else(|| format!("unknown bone '{end}'"))?;
+        let upper = self
+            .bone(&lower.parent)
+            .ok_or_else(|| format!("reach needs a two-bone limb: '{end}' has no parent bone"))?;
+        let (root, joint, tip) = (
+            Vec3::from_array(upper.head),
+            Vec3::from_array(lower.head),
+            Vec3::from_array(lower.tail),
+        );
+        let (a, b) = (joint - root, tip - joint);
+        let (la, lb) = (a.len(), b.len());
+        if la < 1e-9 || lb < 1e-9 {
+            return Err(format!("reach: '{end}' or its parent has no length"));
+        }
+        // Undo what the bones above the limb already do, then solve as if the limb hung at rest.
+        let mut above = pose.clone();
+        above.remove(&upper.name);
+        above.remove(&lower.name);
+        let frame = match self.bones.iter().position(|x| x.name == upper.parent) {
+            Some(i) => self.world_transforms(&above)?[i],
+            None => IDENT,
+        };
+        let back = transpose(&frame.r);
+        let goal = (Vec3::from_array(target) - frame.t).mul_mat3(&back);
+        let to = goal - root;
+        let dist = to.len();
+        let (shortest, longest) = ((la - lb).abs(), la + lb);
+        let slack = longest * 1e-6;
+        if dist > longest + slack || dist < shortest - slack || dist < 1e-9 {
+            return Err(format!(
+                "reach: target is {dist:.4} from the head of '{}', but the limb reaches {shortest:.4} to {longest:.4}",
+                upper.name
+            ));
+        }
+        let dist = dist.clamp(shortest.max(1e-9), longest);
+        let along = to * (1.0 / to.len());
+
+        let side = |v: Vec3, axis: Vec3| v - axis * v.dot(axis);
+        let wanted = match bend {
+            Some(v) => Vec3::from_array(v).mul_mat3(&back),
+            None => {
+                let line = (tip - root).normalized();
+                let elbow = side(a, line);
+                if elbow.len() < la * 1e-3 {
+                    return Err(format!("reach: '{end}' is straight at rest, so say which way it bends: bend=(x,y,z)"));
+                }
+                elbow
+            }
+        };
+        let pole = side(wanted, along);
+        if pole.len() < 1e-9 {
+            return Err("reach: 'bend' points along the line to the target; give a sideways direction".into());
+        }
+        let pole = pole.normalized();
+        let cos = ((la * la + dist * dist - lb * lb) / (2.0 * la * dist)).clamp(-1.0, 1.0);
+        let elbow = (along * cos + pole * (1.0 - cos * cos).sqrt()) * la;
+        let first = shortest_arc(a.normalized(), elbow.normalized());
+        let forearm = (along * dist - elbow).mul_mat3(&transpose(&first));
+        let second = shortest_arc(b.normalized(), forearm.normalized());
+        Ok([
+            (upper.name.clone(), euler_xyz_deg(&first)),
+            (lower.name.clone(), euler_xyz_deg(&second)),
+        ])
+    }
+
+    /// `solve_reach` stored in the named pose.
+    pub fn reach_pose(
+        &mut self,
+        name: &str,
+        end: &str,
+        target: [f64; 3],
+        bend: Option<[f64; 3]>,
+    ) -> Result<(), String> {
+        let current = if self.poses.contains_key(name) { self.pose_named(name, 0.0)? } else { Pose::new() };
+        let solved = self.solve_reach(&current, end, target, bend)?;
+        let pose = self.poses.entry(name.to_string()).or_default();
+        for (bone, angles) in solved {
+            pose.insert(bone, angles.to_vec());
+        }
+        Ok(())
+    }
+
+    /// `solve_reach` stored as keys of a clip at `time`. The target is met at the key; between
+    /// keys the angles are interpolated, so add keys where a hand or foot must stay put.
+    pub fn reach_key(
+        &mut self,
+        clip: &str,
+        time: f64,
+        end: &str,
+        target: [f64; 3],
+        bend: Option<[f64; 3]>,
+    ) -> Result<(), String> {
+        let current = self.anims.get(clip).map(|c| Self::sample(c, time)).unwrap_or_default();
+        let solved = self.solve_reach(&current, end, target, bend)?;
+        let tracks = &mut self.anims.entry(clip.to_string()).or_default().tracks;
+        for (bone, mut angles) in solved {
+            let keys = tracks.entry(bone).or_default();
+            // Stay near the key before, so interpolation does not spin the long way round.
+            let previous = keys
+                .iter()
+                .filter(|k| k.len() >= 4 && k[0] < time)
+                .max_by(|x, y| x[0].total_cmp(&y[0]));
+            if let Some(previous) = previous {
+                for (angle, last) in angles.iter_mut().zip(&previous[1..4]) {
+                    *angle += ((last - *angle) / 360.0).round() * 360.0;
+                }
+            }
+            keys.retain(|k| k.first() != Some(&time));
+            keys.push(vec![time, angles[0], angles[1], angles[2]]);
+        }
+        Ok(())
     }
 
     /// Pose delta of every bone, parents first.
@@ -491,6 +654,10 @@ mod tests {
         (a - Vec3::from_array(b)).len() < 1e-9
     }
 
+    fn close_to(a: Vec3, b: [f64; 3], tolerance: f64) -> bool {
+        (a - Vec3::from_array(b)).len() < tolerance
+    }
+
     #[test]
     fn rest_pose_keeps_every_bone_in_place() {
         let rig = arm();
@@ -525,6 +692,34 @@ mod tests {
         assert_eq!(rig.pose_named("wave", 0.5).unwrap()["Elbow"][2], 45.0);
         assert_eq!(rig.pose_named("wave", -3.0).unwrap()["Elbow"][2], 0.0);
         assert_eq!(rig.pose_named("wave", 9.0).unwrap()["Elbow"][2], 90.0);
+    }
+
+    #[test]
+    fn reach_puts_the_hand_on_the_target_with_the_elbow_on_the_bend_side() {
+        let mut rig = arm();
+        for (target, bend) in [([1.2, 0.8, 0.0], [0.0, 0.0, 1.0]), ([-0.5, 0.0, -1.4], [0.0, 1.0, 0.0]), ([0.0, -1.99, 0.0], [1.0, 0.0, 0.0])] {
+            rig.reach_pose("p", "Elbow", target, Some(bend)).unwrap();
+            let bones = rig.posed_bones(&rig.pose_named("p", 0.0).unwrap()).unwrap();
+            assert!(close_to(bones[1].2, target, 1e-6), "{target:?}: {:?}", bones[1].2);
+            assert!(bones[1].1.dot(Vec3::from_array(bend)) > 0.0, "elbow {:?} against {bend:?}", bones[1].1);
+        }
+    }
+
+    #[test]
+    fn reach_follows_a_posed_ancestor_and_reports_what_it_cannot_do() {
+        let mut rig = Rig::from_json(
+            r#"{"bones":[{"name":"Spine","head":[0,0,0],"tail":[0,0,1]},
+                {"name":"Upper","parent":"Spine","head":[0,0,1],"tail":[1,0,1]},
+                {"name":"Lower","parent":"Upper","head":[1,0,1],"tail":[2,0,1]}],
+              "poses":{"bow":{"Spine":[30,0,0]}}}"#,
+        )
+        .unwrap();
+        rig.reach_pose("bow", "Lower", [1.0, -0.5, 0.5], Some([0.0, 0.0, -1.0])).unwrap();
+        let bones = rig.posed_bones(&rig.pose_named("bow", 0.0).unwrap()).unwrap();
+        assert!(close_to(bones[2].2, [1.0, -0.5, 0.5], 1e-6));
+        assert!(rig.reach_pose("far", "Lower", [9.0, 0.0, 0.0], Some([0.0, 0.0, 1.0])).unwrap_err().contains("reaches"));
+        assert!(rig.reach_pose("straight", "Lower", [1.0, 0.0, 1.5], None).unwrap_err().contains("bend"));
+        assert!(rig.reach_pose("root", "Spine", [0.0, 0.0, 0.5], None).unwrap_err().contains("two-bone"));
     }
 
     #[test]

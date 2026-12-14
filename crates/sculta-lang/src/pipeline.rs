@@ -632,6 +632,8 @@ fn max_call_positional(name: &str) -> Option<usize> {
         "bind" => 2,
         "spring" => 6,
         "pose" | "key" => return None,
+        "reach" => 4,
+        "reach_key" => 5,
         "undo" => 0,
         "box" => 3,
         "cyl" | "cylinder" | "prism" => 4,
@@ -781,6 +783,8 @@ const CALL_NAMES: &[&str] = &[
     "spring",
     "pose",
     "key",
+    "reach",
+    "reach_key",
     "inst",
     "instance",
     "between",
@@ -962,6 +966,8 @@ fn allowed_call_kwargs(name: &str) -> Option<&'static [&'static str]> {
         "bind" => &["part", "bones", "bone"],
         "spring" => &["root", "end", "stiffness", "drag", "gravity", "end_length"],
         "pose" | "key" => &[],
+        "reach" => &["pose", "bone", "target", "bend"],
+        "reach_key" => &["clip", "time", "bone", "target", "bend"],
         "undo" => &[],
         "box" => &["sx", "x", "w", "width", "sy", "y", "d", "depth", "sz", "z", "h", "height", "rot", "rotate", "at", "center", "z0"],
         "cyl" | "cylinder" | "prism" => &["r", "radius", "h", "height", "len", "length", "segs", "segments", "sides", "axis", "rot", "rotate", "at", "center", "z0"],
@@ -2588,6 +2594,36 @@ impl<'a> Parser<'a> {
                     }
                 }
                 self.scene.rig.add_spring(ends[0], ends[1], &settings);
+                return Ok(Val::Bool(true));
+            }
+            // reach("pose", "ElbowR", (x,y,z), bend=(..)) and reach_key("clip", t, ...) solve a limb.
+            "reach" | "reach_key" => {
+                let is_key = name == "reach_key";
+                let usage = if is_key {
+                    "reach_key(clip, time, bone, target, bend=)"
+                } else {
+                    "reach(pose, bone, target, bend=)"
+                };
+                let arg = |i: usize, key: &str| {
+                    pos.get(i)
+                        .or_else(|| kw.get(key))
+                        .ok_or(format!("{ctx}: {usage} is missing '{key}'"))
+                };
+                let skip = usize::from(is_key);
+                let label = arg(0, if is_key { "clip" } else { "pose" })?.as_str(&ctx)?.to_string();
+                let bone = arg(1 + skip, "bone")?.as_str(&ctx)?.to_string();
+                let target = arg(2 + skip, "target")?.as_vec3(&ctx)?.to_array();
+                let bend = match pos.get(3 + skip).or_else(|| kw.get("bend")) {
+                    Some(v) => Some(v.as_vec3(&ctx)?.to_array()),
+                    None => None,
+                };
+                let solved = if is_key {
+                    let time = arg(1, "time")?.as_num(&ctx)?;
+                    self.scene.rig.reach_key(&label, time, &bone, target, bend)
+                } else {
+                    self.scene.rig.reach_pose(&label, &bone, target, bend)
+                };
+                solved.map_err(|e| format!("{ctx}: {e}"))?;
                 return Ok(Val::Bool(true));
             }
             // pose("name", "Bone", (rx,ry,rz), ...) stores a named pose.
