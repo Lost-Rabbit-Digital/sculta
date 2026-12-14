@@ -235,6 +235,7 @@ pub fn spec_topic(topic: &str) -> Result<&'static str, String> {
         ),
         "remesh" => Ok(
             "Sculta-Pipe // Remesh, Bisect & Import:\n\
+             - `retopo(faces=2000, iterations=6, crease=40, quads=false, loops=[(x,y,z,nx,ny,nz)])` — rebuild to a triangle budget with even triangles on the original surface; sharp and material edges stay; UVs, vertex colours and requested loops are kept. Reports deviation.\n\
              - `remesh(voxel_size=0.0)` — Surface Nets voxel remesh (0 = auto diag/28; heals dirty/multi-shell meshes to watertight)\n\
              - `bisect(normal=(0,0,1), offset=0.0, clear_inner=false)` — plane cut with a planar cap unless an existing opening survives\n\
              - `load(\"path.glb|obj|stl\")` — import external 3D asset (or uploaded key in sculta-server)\n\

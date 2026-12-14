@@ -677,6 +677,7 @@ fn max_pipe_positional(op_name: &str) -> Option<usize> {
         "flat" => 0,
         "pivot" => 1,
         "smooth" | "unwrap" | "uv" => 2,
+        "retopo" => 1,
         "tangents" => 3,
         "decal_anchor" | "anchor" => 6,
         "vcolor" | "bake_color" => 1,
@@ -839,6 +840,7 @@ const PIPE_OP_NAMES: &[&str] = &[
     "deform",
     "unwrap",
     "uv",
+    "retopo",
     "tangents",
     "decal_anchor",
     "anchor",
@@ -1030,6 +1032,7 @@ fn allowed_pipe_kwargs(op_name: &str) -> Option<&'static [&'static str]> {
             "multiply",
         ],
         "remesh" => &["voxel_size", "size"],
+        "retopo" => &["faces", "iterations", "crease", "quads", "loops"],
         "bisect" => &["normal", "offset", "clear_inner"],
         "group" => &["path", "name", "pivot"],
         _ => return None,
@@ -2760,7 +2763,7 @@ impl<'a> Parser<'a> {
             | "rotate" | "scale" | "align_z0" | "align" | "on" | "place_on" | "mirror"
             | "pattern_linear" | "pattern_radial" | "array" | "radial" | "mat" | "material"
             | "color" | "decimate" | "lod" | "smooth" | "flat" | "solidify" | "deform"
-            | "unwrap" | "uv" | "tangents" | "decal_anchor" | "anchor" | "vcolor"
+            | "unwrap" | "uv" | "retopo" | "tangents" | "decal_anchor" | "anchor" | "vcolor"
             | "bake_color" | "remesh" | "bisect" | "pivot" => {
                 if pos.is_empty() {
                     return Err(format!("{ctx}: requires target mesh as first argument (or use `mesh | {name}(...)`)"));
@@ -4155,6 +4158,41 @@ impl<'a> Parser<'a> {
                     stats.inverted_tris
                 ));
                 Ok(mesh)
+            }
+            "retopo" => {
+                let mut opts = sculta_core::retopo::RetopoOptions::default();
+                if let Some(v) = kw.get("faces").or_else(|| pos.first()) {
+                    opts.faces = whole_count(v.as_num(&ctx)?, &ctx)?;
+                }
+                if let Some(v) = kw.get("iterations") {
+                    opts.iterations = whole_count(v.as_num(&ctx)?, &ctx)?;
+                }
+                if let Some(v) = kw.get("crease") {
+                    opts.crease_deg = v.as_num(&ctx)?;
+                }
+                if let Some(v) = kw.get("quads") {
+                    opts.quads = v.as_bool(&ctx)?;
+                }
+                if let Some(v) = kw.get("loops") {
+                    let shape = || format!("{ctx}: loops is a list of (x, y, z, nx, ny, nz): a point on the loop and the direction through it");
+                    let Val::List(items) = v else { return Err(shape()) };
+                    for item in items {
+                        let Val::List(numbers) = item else { return Err(shape()) };
+                        let n: Vec<f64> = numbers.iter().map(|x| x.as_num(&ctx)).collect::<Result<_, _>>()?;
+                        let [x, y, z, nx, ny, nz] = n[..] else { return Err(shape()) };
+                        opts.loops.push((Vec3::new(x, y, z), Vec3::new(nx, ny, nz)));
+                    }
+                }
+                let (out, report) = sculta_core::retopo::retopo(&mesh, &opts).map_err(|e| format!("{ctx}: {e}"))?;
+                self.scene.push_note(format!(
+                    "retopo: {} -> {} triangles ({} quads), deviation max={:.4} mean={:.5}",
+                    report.source_triangles,
+                    report.triangles,
+                    report.quads,
+                    report.max_deviation,
+                    report.mean_deviation
+                ));
+                Ok(out)
             }
             "tangents" => {
                 let mode_s = kw
