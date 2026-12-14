@@ -969,8 +969,8 @@ fn allowed_call_kwargs(name: &str) -> Option<&'static [&'static str]> {
         "weight" => &["part", "bone", "center", "radius", "strength", "hardness"],
         "spring" => &["root", "end", "stiffness", "drag", "gravity", "end_length"],
         "pose" | "key" => &[],
-        "reach" => &["pose", "bone", "target", "bend"],
-        "reach_key" => &["clip", "time", "bone", "target", "bend"],
+        "reach" => &["pose", "bone", "target", "bend", "chain"],
+        "reach_key" => &["clip", "time", "bone", "target", "bend", "chain"],
         "undo" => &[],
         "box" => &["sx", "x", "w", "width", "sy", "y", "d", "depth", "sz", "z", "h", "height", "rot", "rotate", "at", "center", "z0"],
         "cyl" | "cylinder" | "prism" => &["r", "radius", "h", "height", "len", "length", "segs", "segments", "sides", "axis", "rot", "rotate", "at", "center", "z0"],
@@ -2663,11 +2663,12 @@ impl<'a> Parser<'a> {
                     Some(v) => Some(v.as_vec3(&ctx)?.to_array()),
                     None => None,
                 };
+                let chain = kw.get("chain").map(|v| whole_count(v.as_num(&ctx)?, &ctx)).transpose()?.unwrap_or(2);
                 let solved = if is_key {
                     let time = arg(1, "time")?.as_num(&ctx)?;
-                    self.scene.rig.reach_key(&label, time, &bone, target, bend)
+                    self.scene.rig.reach_key(&label, time, &bone, target, bend, chain)
                 } else {
-                    self.scene.rig.reach_pose(&label, &bone, target, bend)
+                    self.scene.rig.reach_pose(&label, &bone, target, bend, chain)
                 };
                 solved.map_err(|e| format!("{ctx}: {e}"))?;
                 return Ok(Val::Bool(true));

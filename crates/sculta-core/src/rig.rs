@@ -1,6 +1,6 @@
 //! Native rig posing: bones, part binding, named poses, animation clips and forward kinematics.
 //!
-//! The JSON form is the same spec `tools/lrd/rig_model.py` reads (extra keys such as `springs` are
+//! The JSON form holds the same data (extra keys are
 //! ignored) plus an optional `poses` map. Everything is in Sculta's Z-up model coordinates.
 //!
 //! A pose maps a bone to `[rx, ry, rz]` degrees (Euler XYZ, `Rz*Ry*Rx`, the same as `rot(...)`),
@@ -13,6 +13,7 @@ use crate::math::Vec3;
 use crate::mesh::{Material, PolyMesh};
 use crate::scene::Scene;
 use serde::{Deserialize, Serialize};
+use std::f64::consts::PI;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -108,7 +109,7 @@ pub struct Rig {
     #[serde(default)]
     pub anims: BTreeMap<String, Clip>,
     /// Spring-bone settings (`root`, `end`, `stiffness`, ...). glTF cannot carry them, so a rigged
-    /// export writes them beside the model for `tools/lrd/springs.gd`.
+    /// export writes them beside the model for the engine to simulate.
     #[serde(default)]
     pub springs: Vec<serde_json::Value>,
     /// Per-part overrides of how a smooth bind shares weight.
@@ -497,7 +498,11 @@ impl Rig {
         end: &str,
         target: [f64; 3],
         bend: Option<[f64; 3]>,
-    ) -> Result<[(String, [f64; 3]); 2], String> {
+        chain: usize,
+    ) -> Result<Vec<(String, [f64; 3])>, String> {
+        if chain != 2 {
+            return self.solve_chain(pose, end, target, bend, chain);
+        }
         let lower = self.bone(end).ok_or_else(|| format!("unknown bone '{end}'"))?;
         let upper = self
             .bone(&lower.parent)
@@ -557,10 +562,99 @@ impl Rig {
         let first = shortest_arc(a.normalized(), elbow.normalized());
         let forearm = (along * dist - elbow).mul_mat3(&transpose(&first));
         let second = shortest_arc(b.normalized(), forearm.normalized());
-        Ok([
+        Ok(vec![
             (upper.name.clone(), euler_xyz_deg(&first)),
             (lower.name.clone(), euler_xyz_deg(&second)),
         ])
+    }
+
+    /// Longer limbs (tails, tentacles, spines): `end` and its `count - 1` ancestors, solved by
+    /// FABRIK. `bend` says which way the middle arches.
+    fn solve_chain(
+        &self,
+        pose: &Pose,
+        end: &str,
+        target: [f64; 3],
+        bend: Option<[f64; 3]>,
+        count: usize,
+    ) -> Result<Vec<(String, [f64; 3])>, String> {
+        if !(3..=32).contains(&count) {
+            return Err("reach: chain is 2 to 32 bones".into());
+        }
+        let mut bones = vec![self.bone(end).ok_or_else(|| format!("unknown bone '{end}'"))?];
+        while bones.len() < count {
+            let child = bones[bones.len() - 1];
+            bones.push(self.bone(&child.parent).ok_or_else(|| format!("reach: '{end}' has fewer than {count} bones above it"))?);
+        }
+        bones.reverse();
+        let mut rest: Vec<Vec3> = bones.iter().map(|b| Vec3::from_array(b.head)).collect();
+        rest.push(Vec3::from_array(bones[count - 1].tail));
+        let lengths: Vec<f64> = rest.windows(2).map(|w| (w[1] - w[0]).len()).collect();
+        if lengths.iter().any(|&l| l < 1e-9) {
+            return Err(format!("reach: a bone in the chain of '{end}' has no length"));
+        }
+
+        let mut above = pose.clone();
+        for b in &bones {
+            above.remove(&b.name);
+        }
+        let frame = match self.bones.iter().position(|x| x.name == bones[0].parent) {
+            Some(i) => self.world_transforms(&above)?[i],
+            None => IDENT,
+        };
+        let back = transpose(&frame.r);
+        let goal = (Vec3::from_array(target) - frame.t).mul_mat3(&back);
+        let root = rest[0];
+        let total: f64 = lengths.iter().sum();
+        let longest_one = lengths.iter().copied().fold(0.0, f64::max);
+        let shortest = (2.0 * longest_one - total).max(0.0);
+        let dist = (goal - root).len();
+        if dist > total * (1.0 + 1e-6) || dist < shortest - total * 1e-6 {
+            return Err(format!(
+                "reach: target is {dist:.4} from the head of '{}', but the chain reaches {shortest:.4} to {total:.4}",
+                bones[0].name
+            ));
+        }
+
+        let mut points = rest.clone();
+        if let Some(v) = bend {
+            let side = Vec3::from_array(v).mul_mat3(&back).normalized();
+            for (i, p) in points.iter_mut().enumerate().skip(1) {
+                *p += side * (total * 0.25 * (PI * i as f64 / count as f64).sin());
+            }
+        }
+        let toward = |from: Vec3, to: Vec3, length: f64| {
+            let d = to - from;
+            let d = if d.len() < 1e-12 { Vec3::new(0.0, 0.0, 1.0) } else { d.normalized() };
+            from + d * length
+        };
+        for _ in 0..200 {
+            points[count] = goal;
+            for i in (0..count).rev() {
+                points[i] = toward(points[i + 1], points[i], lengths[i]);
+            }
+            points[0] = root;
+            for i in 0..count {
+                points[i + 1] = toward(points[i], points[i + 1], lengths[i]);
+            }
+            if (points[count] - goal).len() < total * 1e-6 {
+                break;
+            }
+        }
+        if (points[count] - goal).len() > total * 0.01 {
+            return Err("reach: could not bend the chain onto the target; give bend= a sideways direction".into());
+        }
+
+        // Each bone's turn is relative to what the ones above it already did.
+        let mut turned = IDENT.r;
+        let mut out = Vec::with_capacity(count);
+        for i in 0..count {
+            let want = (points[i + 1] - points[i]).mul_mat3(&transpose(&turned));
+            let local = shortest_arc((rest[i + 1] - rest[i]).normalized(), want.normalized());
+            turned = mat_mul(&turned, &local);
+            out.push((bones[i].name.clone(), euler_xyz_deg(&local)));
+        }
+        Ok(out)
     }
 
     /// `solve_reach` stored in the named pose.
@@ -570,9 +664,10 @@ impl Rig {
         end: &str,
         target: [f64; 3],
         bend: Option<[f64; 3]>,
+        chain: usize,
     ) -> Result<(), String> {
         let current = if self.poses.contains_key(name) { self.pose_named(name, 0.0)? } else { Pose::new() };
-        let solved = self.solve_reach(&current, end, target, bend)?;
+        let solved = self.solve_reach(&current, end, target, bend, chain)?;
         let pose = self.poses.entry(name.to_string()).or_default();
         for (bone, angles) in solved {
             pose.insert(bone, angles.to_vec());
@@ -589,9 +684,10 @@ impl Rig {
         end: &str,
         target: [f64; 3],
         bend: Option<[f64; 3]>,
+        chain: usize,
     ) -> Result<(), String> {
         let current = self.anims.get(clip).map(|c| Self::sample(c, time)).unwrap_or_default();
-        let solved = self.solve_reach(&current, end, target, bend)?;
+        let solved = self.solve_reach(&current, end, target, bend, chain)?;
         let tracks = &mut self.anims.entry(clip.to_string()).or_default().tracks;
         for (bone, mut angles) in solved {
             let keys = tracks.entry(bone).or_default();
@@ -858,7 +954,7 @@ mod tests {
     fn reach_puts_the_hand_on_the_target_with_the_elbow_on_the_bend_side() {
         let mut rig = arm();
         for (target, bend) in [([1.2, 0.8, 0.0], [0.0, 0.0, 1.0]), ([-0.5, 0.0, -1.4], [0.0, 1.0, 0.0]), ([0.0, -1.99, 0.0], [1.0, 0.0, 0.0])] {
-            rig.reach_pose("p", "Elbow", target, Some(bend)).unwrap();
+            rig.reach_pose("p", "Elbow", target, Some(bend), 2).unwrap();
             let bones = rig.posed_bones(&rig.pose_named("p", 0.0).unwrap()).unwrap();
             assert!(close_to(bones[1].2, target, 1e-6), "{target:?}: {:?}", bones[1].2);
             assert!(bones[1].1.dot(Vec3::from_array(bend)) > 0.0, "elbow {:?} against {bend:?}", bones[1].1);
@@ -874,12 +970,12 @@ mod tests {
               "poses":{"bow":{"Spine":[30,0,0]}}}"#,
         )
         .unwrap();
-        rig.reach_pose("bow", "Lower", [1.0, -0.5, 0.5], Some([0.0, 0.0, -1.0])).unwrap();
+        rig.reach_pose("bow", "Lower", [1.0, -0.5, 0.5], Some([0.0, 0.0, -1.0]), 2).unwrap();
         let bones = rig.posed_bones(&rig.pose_named("bow", 0.0).unwrap()).unwrap();
         assert!(close_to(bones[2].2, [1.0, -0.5, 0.5], 1e-6));
-        assert!(rig.reach_pose("far", "Lower", [9.0, 0.0, 0.0], Some([0.0, 0.0, 1.0])).unwrap_err().contains("reaches"));
-        assert!(rig.reach_pose("straight", "Lower", [1.0, 0.0, 1.5], None).unwrap_err().contains("bend"));
-        assert!(rig.reach_pose("root", "Spine", [0.0, 0.0, 0.5], None).unwrap_err().contains("two-bone"));
+        assert!(rig.reach_pose("far", "Lower", [9.0, 0.0, 0.0], Some([0.0, 0.0, 1.0]), 2).unwrap_err().contains("reaches"));
+        assert!(rig.reach_pose("straight", "Lower", [1.0, 0.0, 1.5], None, 2).unwrap_err().contains("bend"));
+        assert!(rig.reach_pose("root", "Spine", [0.0, 0.0, 0.5], None, 2).unwrap_err().contains("two-bone"));
     }
 
     #[test]

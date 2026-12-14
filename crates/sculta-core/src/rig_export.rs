@@ -16,7 +16,7 @@ use serde_json::{json, Value};
 use std::path::Path;
 use std::sync::Arc;
 
-/// Clip samples per second, matching `tools/lrd/rig_model.py`.
+/// Clip samples per second.
 const FPS: f64 = 30.0;
 /// Longest clip that is written, so a stray key time cannot allocate without bound.
 const MAX_CLIP_SECONDS: f64 = 600.0;
@@ -102,7 +102,6 @@ fn rigged(scene: &Scene, rig: &Rig) -> Result<RiggedGlb, String> {
     let unit = scene.unit;
     let glb = crate::export::write_scene_glb_bytes_with_options(&nodes, unit, options)?;
     let glb = crate::export_opts::add_glb_provenance(&glb, unit, &[])?;
-    let glb = scene.add_markers_glb(glb, true)?;
     let glb = scene.mark_approximate_glb(glb)?;
 
     let (mut json, mut bin) = split_glb(&glb)?;
