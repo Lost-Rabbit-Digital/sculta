@@ -612,6 +612,19 @@ pub fn make_revolve_with_warning(
 /// Sweep a circular tube along a 3D polyline using twist-free parallel transport frames and miter
 /// joints (see `add_sweep_rings`).
 pub fn make_tube(points: &[Vec3], radius: f64, ring_segs: usize, closed: bool, op_id: u32) -> Result<PolyMesh, String> {
+    make_tube_overlapping(points, radius, ring_segs, closed, false, op_id)
+}
+
+/// [`make_tube`] that can be told to let the tube pass through itself (`overlap`), for rope coils
+/// and lashings whose ends cross. The default refuses such a path.
+pub fn make_tube_overlapping(
+    points: &[Vec3],
+    radius: f64,
+    ring_segs: usize,
+    closed: bool,
+    overlap: bool,
+    op_id: u32,
+) -> Result<PolyMesh, String> {
     if !radius.is_finite() || radius <= 1e-9 {
         return Err(format!("tube requires radius > 0 (got {radius})"));
     }
@@ -685,9 +698,9 @@ pub fn make_tube(points: &[Vec3], radius: f64, ring_segs: usize, closed: bool, o
         None
     };
     m.ensure_outward_winding();
-    if crate::boolean::has_self_intersections(&m) {
+    if !overlap && crate::boolean::has_self_intersections(&m) {
         return Err(format!(
-            "tube: sweep self-intersects (the path folds back or turns tighter than radius {radius} allows; widen the turn or reduce r)"
+            "tube: sweep self-intersects (the path folds back or turns tighter than radius {radius} allows; widen the turn or reduce r, or pass overlap=true to build it anyway)"
         ));
     }
     // Tag each straight cylindrical tube segment (exact even across mitered elbow joints!) and planar caps.

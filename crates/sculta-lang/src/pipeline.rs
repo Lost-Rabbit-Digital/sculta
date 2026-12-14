@@ -408,14 +408,19 @@ fn mesh_list(items: Vec<Val>, ctx: &str) -> Result<Vec<PolyMesh>, String> {
             items.len()
         ));
     }
-    items
-        .into_iter()
-        .enumerate()
-        .map(|(i, v)| match v {
-            Val::Mesh(m) => Ok(Arc::unwrap_or_clone(m)),
-            _ => Err(format!("{ctx}: expected mesh or list of meshes (item {i} is not a mesh)")),
-        })
-        .collect()
+    let mut out = Vec::with_capacity(items.len());
+    for (i, v) in items.into_iter().enumerate() {
+        match v {
+            Val::Mesh(m) => out.push(Arc::unwrap_or_clone(m)),
+            // Lists inside lists (nested comprehensions) flatten.
+            Val::List(inner) if !inner.is_empty() => out.extend(mesh_list(inner, ctx)?),
+            _ => return Err(format!("{ctx}: expected mesh or list of meshes (item {i} is not a mesh)")),
+        }
+        if out.len() > MAX_BATCH_POINTS {
+            return Err(format!("{ctx}: list of meshes exceeds limit ({MAX_BATCH_POINTS})"));
+        }
+    }
+    Ok(out)
 }
 // Keep repeated string joins bounded across loops and macro calls in one evaluation.
 const MAX_JOIN_BYTES: usize = 16 * 1024 * 1024;
@@ -958,7 +963,7 @@ fn allowed_call_kwargs(name: &str) -> Option<&'static [&'static str]> {
         "torus" => &["R", "major", "r", "minor", "segs", "segments", "rings", "rot", "rotate", "at", "center", "z0"],
         "revolve" => &["profile", "points", "pts", "segs", "segments", "rot", "rotate", "at", "center", "z0"],
         "arc_tube" => &["center", "at", "rx", "r_x", "rz", "r_z", "start", "start_deg", "a0", "end", "end_deg", "a1", "r", "tube_r", "radius", "segs", "segments", "arc_segs", "rot", "rotate", "z0"],
-        "tube" => &["points", "pts", "r", "radius", "segs", "segments", "closed", "rot", "rotate", "at", "center", "z0"],
+        "tube" => &["points", "pts", "r", "radius", "segs", "segments", "closed", "overlap", "rot", "rotate", "at", "center", "z0"],
         "extrude2d" => &["points", "pts", "z0", "z1", "holes", "rot", "rotate", "at", "center"],
         "pipe" | "hollow_cyl" => &["r_out", "ro", "outer", "r", "r_in", "ri", "inner", "h", "height", "len", "length", "segs", "segments", "axis", "rot", "rotate", "at", "center", "z0"],
         "loft" => &["sections", "profiles", "segs", "segments", "thickness", "t", "wall", "align", "exact", "rot", "rotate", "at", "center", "z0"],
@@ -1855,6 +1860,32 @@ impl<'a> Parser<'a> {
         if body_start == for_pos {
             return Err(format!("{ctx}: missing expression before 'for'"));
         }
+        self.parse_comp_clause(body_start, for_pos, for_pos, line)
+    }
+
+    /// The position just past the `]` that closes the comprehension being parsed.
+    fn comp_end(&self, ctx: &str) -> Result<usize, String> {
+        let mut depth = 0usize;
+        for (k, (tok, _)) in self.toks.iter().enumerate().skip(self.pos) {
+            match tok {
+                Tok::LParen | Tok::LBracket => depth += 1,
+                Tok::RBracket if depth == 0 => return Ok(k + 1),
+                Tok::RParen | Tok::RBracket => depth = depth.saturating_sub(1),
+                _ => {}
+            }
+        }
+        Err(format!("{ctx}: missing ']'"))
+    }
+
+    /// One `for targets in items` clause at `for_pos`; the body is `body_start..body_end`.
+    fn parse_comp_clause(
+        &mut self,
+        body_start: usize,
+        body_end: usize,
+        for_pos: usize,
+        line: usize,
+    ) -> Result<Val, String> {
+        let ctx = format!("line {line}: list comprehension");
         self.pos = for_pos + 1; // past 'for'
         let (var_names, unpack) = self.parse_comp_targets(&ctx)?;
         match self.bump() {
@@ -1872,14 +1903,19 @@ impl<'a> Parser<'a> {
         {
             self.bump(); // "range"
             let (r_pos, r_kw) = self.parse_call_args()?;
-            self.expect(&Tok::RBracket)?;
             pipe_expr::expand_range(r_pos, r_kw, MAX_COMP_ITERS, &ctx)?
         } else {
             let iter_val = self.parse_pipe()?;
-            self.expect(&Tok::RBracket)?;
             pipe_expr::expect_comp_list(iter_val, MAX_COMP_ITERS, &ctx)?
         };
-        let after_bracket = self.pos;
+        let next_for = matches!(self.peek(), Tok::Ident(s) if s == "for").then_some(self.pos);
+        let after_bracket = match next_for {
+            Some(_) => self.comp_end(&ctx)?,
+            None => {
+                self.expect(&Tok::RBracket)?;
+                self.pos
+            }
+        };
 
         let prev_vars: Vec<(String, Option<Val>)> = var_names
             .iter()
@@ -1903,9 +1939,20 @@ impl<'a> Parser<'a> {
                         self.vars.insert(name.clone(), v);
                     }
                 }
+                if let Some(inner) = next_for {
+                    // A later clause sees this one's variables; its results join one flat list.
+                    let Val::List(values) = self.parse_comp_clause(body_start, body_end, inner, line)? else {
+                        unreachable!("a clause returns a list");
+                    };
+                    out.extend(values);
+                    if out.len() > MAX_COMP_ITERS {
+                        return Err(format!("{ctx}: more than {MAX_COMP_ITERS} results"));
+                    }
+                    continue;
+                }
                 self.pos = body_start;
                 let item_val = self.parse_pipe()?;
-                if self.pos != for_pos {
+                if self.pos != body_end {
                     return Err(format!(
                         "line {}: unexpected {} before 'for' in list comprehension",
                         self.line(),
@@ -2934,7 +2981,8 @@ impl<'a> Parser<'a> {
                     .map(|v| v.as_bool(&ctx))
                     .transpose()?
                     .unwrap_or(false);
-                sculta_core::primitives::make_tube(&pts, r, segs, closed, op_id)
+                let overlap = kw.get("overlap").map(|v| v.as_bool(&ctx)).transpose()?.unwrap_or(false);
+                sculta_core::primitives::make_tube_overlapping(&pts, r, segs, closed, overlap, op_id)
                     .map_err(|e| format!("{ctx}: {e}"))?
             }
             "extrude2d" => {
