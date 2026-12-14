@@ -1024,7 +1024,7 @@ fn allowed_pipe_kwargs(op_name: &str) -> Option<&'static [&'static str]> {
         "deform" => &[
             "mode", "axis", "path", "corners", "angle", "factor", "subdivs",
         ],
-        "unwrap" | "uv" => &["angle", "margin"],
+        "unwrap" | "uv" => &["angle", "margin", "seams", "islands"],
         "uv_project" => &["rect", "faces", "project", "axis", "rotate", "flip", "fit"],
         "tangents" => &["mode", "origin", "at", "axis"],
         "decal_anchor" | "anchor" => &["name", "size", "at", "origin", "normal", "up", "mode"],
@@ -4148,8 +4148,51 @@ impl<'a> Parser<'a> {
                     .map(|v| v.as_num(&ctx))
                     .transpose()?
                     .unwrap_or(0.01) as f32;
-                let stats = sculta_core::uv::unwrap_lscm(&mut mesh, angle, margin)
-                    .map_err(|e| format!("{ctx}: {e}"))?;
+                let stats = if kw.contains_key("seams") || kw.contains_key("islands") {
+                    // Which side of each seam plane, and which island, a face belongs to.
+                    let mut groups = vec![0u64; mesh.faces.len()];
+                    if let Some(v) = kw.get("seams") {
+                        let shape = || format!("{ctx}: seams is a list of up to 32 planes (x, y, z, nx, ny, nz)");
+                        let Val::List(items) = v else { return Err(shape()) };
+                        if items.len() > 32 {
+                            return Err(shape());
+                        }
+                        for (bit, item) in items.iter().enumerate() {
+                            let Val::List(numbers) = item else { return Err(shape()) };
+                            let n: Vec<f64> = numbers.iter().map(|x| x.as_num(&ctx)).collect::<Result<_, _>>()?;
+                            let [x, y, z, nx, ny, nz] = n[..] else { return Err(shape()) };
+                            let (point, across) = (Vec3::new(x, y, z), Vec3::new(nx, ny, nz));
+                            for (fi, group) in groups.iter_mut().enumerate() {
+                                if (mesh.face_centroid(fi) - point).dot(across) > 0.0 {
+                                    *group |= 1 << bit;
+                                }
+                            }
+                        }
+                    }
+                    if let Some(v) = kw.get("islands") {
+                        let Val::List(items) = v else {
+                            return Err(format!("{ctx}: islands is a list of face selectors"));
+                        };
+                        // The first selector that takes a face wins.
+                        for (i, item) in items.iter().enumerate().rev() {
+                            let selector = item.as_str(&ctx)?;
+                            let faces = FaceSelector::parse_simple(selector)
+                                .map_err(|e| format!("{ctx}: {e}"))?
+                                .select(&mesh);
+                            if faces.is_empty() {
+                                return Err(format!("{ctx}: island '{selector}' selects nothing"));
+                            }
+                            for f in faces {
+                                groups[f] = (groups[f] & 0xFFFF_FFFF) | ((i as u64 + 1) << 32);
+                            }
+                        }
+                    }
+                    let cut = kw.contains_key("angle") || !pos.is_empty();
+                    sculta_core::uv::unwrap_seams(&mut mesh, &groups, cut.then_some(angle), margin)
+                } else {
+                    sculta_core::uv::unwrap_lscm(&mut mesh, angle, margin)
+                }
+                .map_err(|e| format!("{ctx}: {e}"))?;
                 self.scene.push_note(format!(
                     "uv: charts={} util={:.1}% stretch={:.3} inv={}",
                     stats.charts,

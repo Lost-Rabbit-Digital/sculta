@@ -1414,7 +1414,46 @@ pub fn unwrap_lscm(mesh: &mut PolyMesh, angle_deg: f64, margin: f32) -> Result<U
         prep.total_area,
         &prep.adj,
     );
-    unwrap_lscm_inner(mesh, &prep, angle_deg, margin, UV_POLICY_ARMS[arm], None)
+    unwrap_lscm_inner(mesh, &prep, angle_deg, margin, UV_POLICY_ARMS[arm], None, None)
+}
+
+/// Unwrap with seams the caller chose: an edge is cut where the faces beside it have different
+/// `groups` values, and, with `angle_deg`, where they fold more than that. Nothing else is cut or
+/// merged, except where a chart cannot be flattened without folding over.
+pub fn unwrap_seams(mesh: &mut PolyMesh, groups: &[u64], angle_deg: Option<f64>, margin: f32) -> Result<UvStats, String> {
+    if mesh.faces.is_empty() || mesh.verts.is_empty() {
+        return Err("unwrap: empty mesh".into());
+    }
+    if groups.len() != mesh.faces.len() {
+        return Err("unwrap: one group per face".into());
+    }
+    let prep = UvMeshPrep::new(mesh);
+    let sharp = angle_deg.map(|a| a.clamp(0.0, 180.0).to_radians().cos());
+    let mut seen = vec![false; mesh.faces.len()];
+    let mut charts = Vec::new();
+    for start in 0..mesh.faces.len() {
+        if seen[start] {
+            continue;
+        }
+        seen[start] = true;
+        let mut chart = vec![start];
+        let mut i = 0;
+        while i < chart.len() {
+            let face = chart[i];
+            for &next in &prep.face_nbrs[face] {
+                let folded = sharp.is_some_and(|cos| prep.face_n[face].dot(prep.face_n[next]) < cos);
+                if !seen[next] && groups[next] == groups[face] && !folded {
+                    seen[next] = true;
+                    chart.push(next);
+                }
+            }
+            i += 1;
+        }
+        charts.push(chart);
+    }
+    // No splitting for tidiness: only the chosen seams.
+    let policy = UvPolicy { split_fill_thresh: 0.0, target_max_side_mult: 1e9, ..UV_POLICY_ARMS[0] };
+    unwrap_lscm_inner(mesh, &prep, angle_deg.unwrap_or(45.0), margin, policy, None, Some(charts))
 }
 
 /// Unwrap `mesh` with an explicit `UvPolicy` (used by `unwrap_lscm` and offline policy evaluation).
@@ -1428,7 +1467,7 @@ pub fn unwrap_lscm_with_policy(
         return Err("unwrap: empty mesh".into());
     }
     let prep = UvMeshPrep::new(mesh);
-    unwrap_lscm_inner(mesh, &prep, angle_deg, margin, policy, None)
+    unwrap_lscm_inner(mesh, &prep, angle_deg, margin, policy, None, None)
 }
 
 /// Collect exact 28-cut ground-truth split groups across Pass 1 concave charts on `mesh`
@@ -1445,7 +1484,7 @@ pub fn collect_split_oracle_groups(
     let mut clone = mesh.clone();
     let prep = UvMeshPrep::new(&clone);
     let mut groups = Vec::new();
-    let _ = unwrap_lscm_inner(&mut clone, &prep, angle_deg, margin, policy, Some(&mut groups));
+    let _ = unwrap_lscm_inner(&mut clone, &prep, angle_deg, margin, policy, Some(&mut groups), None);
     groups
 }
 
@@ -1456,8 +1495,10 @@ fn unwrap_lscm_inner(
     margin: f32,
     policy: UvPolicy,
     mut oracle_out: Option<&mut Vec<SplitOracleGroup>>,
+    given: Option<Vec<Vec<usize>>>,
 ) -> Result<UvStats, String> {
-    let chart_face_lists = segment_charts(mesh, prep, angle_deg, policy.seed_dot_min, policy.absorb_small);
+    let chart_face_lists =
+        given.unwrap_or_else(|| segment_charts(mesh, prep, angle_deg, policy.seed_dot_min, policy.absorb_small));
     let face_nbrs = &prep.face_nbrs;
     let total_mesh_area = prep.total_area;
 

@@ -50,3 +50,11 @@ fn a_cylinder_wraps_once_and_bad_input_is_an_error() {
         assert!(eval_script_typed(&mut scene, Dialect::Pipe, bad).is_err(), "{bad}");
     }
 }
+
+#[test]
+fn end_caps_do_not_shrink_a_cylinder_wrap() {
+    let faces = placed(uvs(r#"a = cyl(0.5, 2, segs=8) | uv_project(project="cylinder")"#));
+    let sides: Vec<_> = faces.iter().filter(|f| f.len() == 4).cloned().collect();
+    assert_eq!(bounds(&sides), [0.0, 0.0, 1.0, 1.0]);
+    assert_eq!(bounds(&faces), [0.0, 0.0, 1.0, 1.0]);
+}

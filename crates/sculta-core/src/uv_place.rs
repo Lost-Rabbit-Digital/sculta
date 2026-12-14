@@ -157,7 +157,10 @@ pub fn place_uvs(mesh: &mut PolyMesh, faces: &[usize], place: &Placement) -> Res
 
     let mut lo = [f64::INFINITY; 2];
     let mut hi = [f64::NEG_INFINITY; 2];
-    for c in groups.iter().flat_map(|g| &g.1) {
+    // End caps have no sensible angle around a cylinder, so they do not set the range there.
+    let cap = |f: usize| place.projection == Projection::Cylinder && mesh.face_normal(f).dot(pole).abs() > 0.9;
+    let only_caps = faces.iter().all(|&f| cap(f));
+    for c in groups.iter().filter(|g| only_caps || !cap(g.0)).flat_map(|g| &g.1) {
         for i in 0..2 {
             lo[i] = lo[i].min(c[i]);
             hi[i] = hi[i].max(c[i]);
@@ -179,8 +182,8 @@ pub fn place_uvs(mesh: &mut PolyMesh, faces: &[usize], place: &Placement) -> Res
         mesh.faces[f].uvs = coords
             .iter()
             .map(|c| {
-                let mut s = (c[0] - lo[0]) / span[0];
-                let mut t = (c[1] - lo[1]) / span[1];
+                let mut s = ((c[0] - lo[0]) / span[0]).clamp(0.0, 1.0);
+                let mut t = ((c[1] - lo[1]) / span[1]).clamp(0.0, 1.0);
                 for _ in 0..place.turns % 4 {
                     (s, t) = (1.0 - t, s);
                 }
