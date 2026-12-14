@@ -126,6 +126,10 @@ fn springs_file_takes_end_length_from_the_end_bone() {
     let length = |i: usize| springs[i]["end_length"].as_f64().expect("end_length");
     assert!((length(0) - 0.3).abs() < 1e-9, "{springs}");
     assert!((length(1) - 0.02).abs() < 1e-9, "{springs}");
+    // Bones run along Sculta +Y, which is Godot -Z; joints have no rest rotation, so that axis
+    // is what springs.gd must aim the extended end along.
+    assert_eq!(springs[0]["end_axis"], "-Z", "{springs}");
+    assert_eq!(springs[1]["end_axis"], "-Z", "{springs}");
     let _ = std::fs::remove_file(path);
     let _ = std::fs::remove_file(side);
 }

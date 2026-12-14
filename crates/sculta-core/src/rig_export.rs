@@ -79,7 +79,10 @@ impl Scene {
 }
 
 /// The rig's springs, with a missing `end_length` taken from the end bone, in metres. Without it
-/// the last joint would swing on a stub instead of the length that was modelled.
+/// the last joint would swing on a stub instead of the length that was modelled. Each also gets
+/// `end_axis`, the joint axis (Godot Y-up) nearest to head -> tail of the end bone: joints carry
+/// no rest rotation, so Godot's default "from parent" direction would point the extended end
+/// along the parent link instead of along the bone, and the chain would swing off its rest pose.
 fn springs_with_end_length(rig: &Rig, k: f64) -> Vec<Value> {
     let mut springs = rig.springs.clone();
     for spring in &mut springs {
@@ -87,9 +90,23 @@ fn springs_with_end_length(rig: &Rig, k: f64) -> Vec<Value> {
         if let (Some(bone), Some(map)) = (end, spring.as_object_mut()) {
             let length = (Vec3::from_array(bone.tail) - Vec3::from_array(bone.head)).len() * k;
             map.entry("end_length").or_insert_with(|| length.into());
+            map.entry("end_axis").or_insert_with(|| end_axis(yup(std::array::from_fn(|i| bone.tail[i] - bone.head[i]))).into());
         }
     }
     springs
+}
+
+/// "+X", "-Y" ... : the axis `d` points along most.
+fn end_axis(d: [f64; 3]) -> &'static str {
+    let i = (0..3).max_by(|&a, &b| d[a].abs().total_cmp(&d[b].abs())).unwrap_or(1);
+    match (i, d[i] < 0.0) {
+        (0, false) => "+X",
+        (0, true) => "-X",
+        (1, false) => "+Y",
+        (1, true) => "-Y",
+        (_, false) => "+Z",
+        (_, true) => "-Z",
+    }
 }
 
 fn rigged(scene: &Scene, rig: &Rig) -> Result<RiggedGlb, String> {
