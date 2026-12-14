@@ -6,7 +6,7 @@ use sculta_lang::{eval_script_typed, Dialect};
 fn uvs(script: &str) -> Vec<Vec<[f32; 2]>> {
     let mut scene = Scene::new();
     eval_script_typed(&mut scene, Dialect::Pipe, script).expect("script evaluates");
-    scene.get_part("a").unwrap().faces.iter().map(|f| f.uvs.clone()).collect()
+    scene.get_part("a").expect("part a").faces.iter().map(|f| f.uvs.clone()).collect()
 }
 
 fn bounds(faces: &[Vec<[f32; 2]>]) -> [f32; 4] {

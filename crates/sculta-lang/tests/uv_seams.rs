@@ -12,7 +12,7 @@ fn run(script: &str) -> Scene {
 /// Number of UV islands: faces joined where an edge has the same UVs on both sides.
 fn charts(script: &str) -> usize {
     let scene = run(script);
-    let mesh = scene.get_part("a").unwrap();
+    let mesh = scene.get_part("a").expect("part a");
     let key = |f: usize, k: usize| {
         let face = &mesh.faces[f];
         (face.verts[k], (face.uvs[k][0] * 1e5).round() as i64, (face.uvs[k][1] * 1e5).round() as i64)
@@ -25,8 +25,8 @@ fn charts(script: &str) -> usize {
         i
     }
     let mut seen = std::collections::BTreeMap::new();
-    for f in 0..mesh.faces.len() {
-        let n = mesh.faces[f].verts.len();
+    for (f, face) in mesh.faces.iter().enumerate() {
+        let n = face.verts.len();
         for k in 0..n {
             let (a, b) = (key(f, k), key(f, (k + 1) % n));
             if let Some(&g) = seen.get(&(a.min(b), a.max(b))) {
