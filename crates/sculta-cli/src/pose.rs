@@ -56,6 +56,19 @@ fn read_pose_file(path: &Path, rig: &Rig) -> Result<Pose, SceneError> {
     Ok(pose)
 }
 
+fn load_rig(scene: &Scene, opts: &PoseOptions) -> Result<Rig, SceneError> {
+    let Some(path) = &opts.rig else {
+        return Ok(scene.rig.clone());
+    };
+    let text = fs::read_to_string(path).map_err(|e| err(format!("read {}: {e}", path.display())))?;
+    Rig::from_json(&text).map_err(err)
+}
+
+/// Write the skinned `.glb` and its spring-bone sidecar. Returns notes for the caller to print.
+pub fn export_rigged(scene: &Scene, opts: &PoseOptions, glb: &Path) -> Result<Vec<String>, SceneError> {
+    scene.export_rigged_glb_path(&load_rig(scene, opts)?, glb)
+}
+
 /// Render the posed scene. Returns a line per note for the caller to print.
 pub fn render(
     scene: &Scene,
@@ -65,12 +78,7 @@ pub fn render(
     view: &str,
     camera: Option<&Path>,
 ) -> Result<Vec<String>, SceneError> {
-    let mut rig = scene.rig.clone();
-    if let Some(path) = &opts.rig {
-        let text =
-            fs::read_to_string(path).map_err(|e| err(format!("read {}: {e}", path.display())))?;
-        rig = Rig::from_json(&text).map_err(err)?;
-    }
+    let mut rig = load_rig(scene, opts)?;
     // A pose file joins the rig's poses under the name it was given.
     for spec in &opts.poses {
         let known = spec == "rest" || rig.poses.contains_key(spec) || rig.anims.contains_key(spec);

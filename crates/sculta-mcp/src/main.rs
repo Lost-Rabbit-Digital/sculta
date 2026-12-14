@@ -41,6 +41,7 @@ struct ExportOptions<'a> {
     view: &'a str,
     /// Comma list of rig poses or clips to draw instead of the rest pose, and clip frame count.
     pose: Option<(&'a str, Option<usize>)>,
+    rigged: bool,
 }
 
 struct ToolCallResult {
@@ -153,7 +154,8 @@ fn tools_schema() -> Value {
                     "size": { "type": "integer", "description": "PNG px." },
                     "view": { "type": "string", "description": "quad|front|back|right|left|top|iso" },
                     "pose": { "type": "string", "description": "Rig pose/clip, comma list = sheet." },
-                    "frames": { "type": "integer", "description": "Clip frames." }
+                    "frames": { "type": "integer", "description": "Clip frames." },
+                    "rigged": { "type": "boolean", "description": ".glb with skeleton and clips." }
                 }
             }
         }
@@ -275,7 +277,14 @@ fn export_options<'a>(args: &'a Value, paths: &[String]) -> Result<ExportOptions
     if pose.is_none() && frames.is_some() {
         return Err("ERR: 'frames' needs 'pose' (a clip name)".into());
     }
-    Ok(ExportOptions { part, is_scene, size: size as usize, view, pose })
+    let rigged = opt_bool(args, "rigged")?.unwrap_or(false);
+    if rigged {
+        let has_ext = |p: &String, want: &str| Path::new(p).extension().is_some_and(|e| e.eq_ignore_ascii_case(want));
+        if part.is_some() || !paths.iter().any(|p| has_ext(p, "glb")) {
+            return Err("ERR: 'rigged' writes a skinned .glb of all parts: give a .glb path and no 'part'".into());
+        }
+    }
+    Ok(ExportOptions { part, is_scene, size: size as usize, view, pose, rigged })
 }
 
 fn png_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
@@ -285,6 +294,17 @@ fn png_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
         return Some((w, h));
     }
     None
+}
+
+fn export_rigged_path(scene: &Scene, p: &str) -> Result<(String, Option<Vec<u8>>), String> {
+    let path = PathBuf::from(p);
+    if let Some(parent) = path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent).map_err(|e| format!("ERR: {e}"))?;
+    }
+    let notes = scene
+        .export_rigged_glb_path(&scene.rig, &path)
+        .map_err(|e| format!("ERR: {e}"))?;
+    Ok((format!("OK {}", notes.join("\n")), None))
 }
 
 fn export_single_path(
@@ -474,10 +494,16 @@ fn export_paths(
     mut lines: Vec<String>,
 ) -> Result<ToolOk, String> {
     let after_eval = !lines.is_empty();
-    let ExportOptions { part, is_scene, size, view, pose } = options;
+    let ExportOptions { part, is_scene, size, view, pose, rigged } = options;
     let mut pngs = Vec::new();
     for p in paths {
-        match export_single_path(scene, p, part, is_scene, size, view, pose) {
+        let is_glb = Path::new(p).extension().is_some_and(|e| e.eq_ignore_ascii_case("glb"));
+        let result = if rigged && is_glb {
+            export_rigged_path(scene, p)
+        } else {
+            export_single_path(scene, p, part, is_scene, size, view, pose)
+        };
+        match result {
             Ok((msg, maybe_png)) => {
                 lines.push(msg);
                 if let Some(bytes) = maybe_png {
@@ -510,7 +536,7 @@ const TOOL_ARGUMENTS: &[(&str, &[&str])] = &[
     ("eval", &["code", "frames", "out", "part", "pose", "scene", "size", "strict", "view"]),
     ("inspect", &["lint", "part", "topic"]),
     ("tx", &["action", "tag"]),
-    ("export", &["frames", "part", "path", "paths", "pose", "scene", "size", "view"]),
+    ("export", &["frames", "part", "path", "paths", "pose", "rigged", "scene", "size", "view"]),
 ];
 
 /// Refuse an argument the tool does not declare, so a typo (`stirct`) or an option the tool
@@ -1205,7 +1231,7 @@ mod tests {
         assert!(r.is_error, "{}", r.text);
         assert_eq!(
             r.text,
-            "ERR: export: unknown argument 'camera' (valid: frames, part, path, paths, pose, scene, size, view)"
+            "ERR: export: unknown argument 'camera' (valid: frames, part, path, paths, pose, rigged, scene, size, view)"
         );
         assert!(!cam.exists());
 

@@ -825,7 +825,7 @@ impl Scene {
 
     // The flag belongs to the scene history. Attaching it to a node would
     // wrongly imply that we know which individual parts were affected.
-    fn mark_approximate_glb(&self, bytes: Vec<u8>) -> Result<Vec<u8>, String> {
+    pub(crate) fn mark_approximate_glb(&self, bytes: Vec<u8>) -> Result<Vec<u8>, String> {
         if !self.boolean_approximate {
             return Ok(bytes);
         }
@@ -836,7 +836,7 @@ impl Scene {
 
     /// Per-node glTF `extras`: the part's validity and size (in model units), its export pivot, and any
     /// attached local OBB `decal_anchors`, so downstream renderers and QA steps can consume them directly.
-    fn node_extras(
+    pub(crate) fn node_extras(
         &self,
         local_mesh: &PolyMesh,
         inv: &MeshInvariants,

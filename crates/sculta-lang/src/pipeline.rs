@@ -630,6 +630,7 @@ fn max_call_positional(name: &str) -> Option<usize> {
         "checkpoint" | "rollback" | "del" | "remove" | "units" | "unit" => 1,
         "bone" => 4,
         "bind" => 2,
+        "spring" => 6,
         "pose" | "key" => return None,
         "undo" => 0,
         "box" => 3,
@@ -777,6 +778,7 @@ const CALL_NAMES: &[&str] = &[
     "group",
     "bone",
     "bind",
+    "spring",
     "pose",
     "key",
     "inst",
@@ -958,6 +960,7 @@ fn allowed_call_kwargs(name: &str) -> Option<&'static [&'static str]> {
         "units" | "unit" => &["name", "unit"],
         "bone" => &["name", "parent", "head", "tail"],
         "bind" => &["part", "bones", "bone"],
+        "spring" => &["root", "end", "stiffness", "drag", "gravity", "end_length"],
         "pose" | "key" => &[],
         "undo" => &[],
         "box" => &["sx", "x", "w", "width", "sy", "y", "d", "depth", "sz", "z", "h", "height", "rot", "rotate", "at", "center", "z0"],
@@ -2562,6 +2565,29 @@ impl<'a> Parser<'a> {
                     sculta_core::rig::Bind::Many(names)
                 };
                 self.scene.rig.bind.insert(part, bind);
+                return Ok(Val::Bool(true));
+            }
+            // spring("root", "end", stiffness, drag, gravity, end_length) marks a spring-bone chain.
+            "spring" => {
+                let mut ends = [""; 2];
+                for (i, key) in ["root", "end"].into_iter().enumerate() {
+                    let bone = pos
+                        .get(i)
+                        .or_else(|| kw.get(key))
+                        .ok_or(format!("{ctx}: spring(root, end) is missing '{key}'"))?
+                        .as_str(&ctx)?;
+                    if self.scene.rig.bone(bone).is_none() {
+                        return Err(format!("{ctx}: unknown bone '{bone}' (define it with bone(...) first)"));
+                    }
+                    ends[i] = bone;
+                }
+                let mut settings = Vec::new();
+                for (i, key) in ["stiffness", "drag", "gravity", "end_length"].into_iter().enumerate() {
+                    if let Some(v) = pos.get(i + 2).or_else(|| kw.get(key)) {
+                        settings.push((key, v.as_num(&ctx)?));
+                    }
+                }
+                self.scene.rig.add_spring(ends[0], ends[1], &settings);
                 return Ok(Val::Bool(true));
             }
             // pose("name", "Bone", (rx,ry,rz), ...) stores a named pose.

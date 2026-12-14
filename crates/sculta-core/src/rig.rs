@@ -72,6 +72,10 @@ pub struct Rig {
     pub poses: BTreeMap<String, BTreeMap<String, Vec<f64>>>,
     #[serde(default)]
     pub anims: BTreeMap<String, Clip>,
+    /// Spring-bone settings (`root`, `end`, `stiffness`, ...). glTF cannot carry them, so a rigged
+    /// export writes them beside the model for `tools/lrd/springs.gd`.
+    #[serde(default)]
+    pub springs: Vec<serde_json::Value>,
 }
 
 /// `p' = r * p + t`
@@ -193,7 +197,44 @@ impl Rig {
                 }
             }
         }
+        for spring in &self.springs {
+            for key in ["root", "end"] {
+                let bone = spring.get(key).and_then(|v| v.as_str()).unwrap_or_default();
+                if !seen.contains(bone) {
+                    return Err(format!("rig: spring '{key}' names unknown bone '{bone}'"));
+                }
+            }
+        }
         Ok(())
+    }
+
+    /// Skin weights of a model-space point for a part bound to `bones`: up to two
+    /// `(index into self.bones, weight)` pairs, nearest bones first.
+    pub(crate) fn skin_weights(&self, bones: &[String], p: Vec3) -> Vec<(usize, f64)> {
+        let mut near: Vec<(f64, usize)> = bones
+            .iter()
+            .filter_map(|n| self.bones.iter().position(|b| &b.name == n))
+            .map(|i| {
+                let b = &self.bones[i];
+                (segment_distance(p, Vec3::from_array(b.head), Vec3::from_array(b.tail)), i)
+            })
+            .collect();
+        near.sort_by(|a, b| a.0.total_cmp(&b.0));
+        near.truncate(2);
+        let w: Vec<f64> = near.iter().map(|(d, _)| 1.0 / d.max(1e-4).powi(4)).collect();
+        let total: f64 = w.iter().sum();
+        near.iter().zip(w).map(|(&(_, i), wi)| (i, wi / total)).collect()
+    }
+
+    /// Add a spring-bone chain; `settings` are `(name, value)` pairs such as `("drag", 0.3)`.
+    pub fn add_spring(&mut self, root: &str, end: &str, settings: &[(&str, f64)]) {
+        let mut spring = serde_json::Map::new();
+        spring.insert("root".into(), root.into());
+        spring.insert("end".into(), end.into());
+        for &(key, value) in settings {
+            spring.insert(key.into(), value.into());
+        }
+        self.springs.push(spring.into());
     }
 
     /// Names of poses and clips, for error messages.
@@ -321,23 +362,10 @@ impl Rig {
                         *v = a.apply(*v);
                     }
                 } else {
-                    let segs: Vec<(usize, Vec3, Vec3)> = bones
-                        .iter()
-                        .map(|n| {
-                            let i = index[n.as_str()];
-                            (i, Vec3::from_array(self.bones[i].head), Vec3::from_array(self.bones[i].tail))
-                        })
-                        .collect();
                     for v in &mut mesh.verts {
-                        let mut near: Vec<(f64, usize)> =
-                            segs.iter().map(|&(i, h, t)| (segment_distance(*v, h, t), i)).collect();
-                        near.sort_by(|a, b| a.0.total_cmp(&b.0));
-                        near.truncate(2);
-                        let w: Vec<f64> = near.iter().map(|(d, _)| 1.0 / d.max(1e-4).powi(4)).collect();
-                        let total: f64 = w.iter().sum();
                         let mut p = Vec3::new(0.0, 0.0, 0.0);
-                        for ((_, i), wi) in near.iter().zip(&w) {
-                            p += world[*i].apply(*v) * (wi / total);
+                        for (i, weight) in self.skin_weights(bones, *v) {
+                            p += world[i].apply(*v) * weight;
                         }
                         *v = p;
                     }

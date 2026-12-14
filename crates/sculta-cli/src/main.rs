@@ -69,6 +69,8 @@ fn print_help() {
            --size PX             Preview PNG size in pixels (default: 512)\n\
            --camera FILE         Render one JSON camera frame (eye, target, up, width, height,\n\
                                  and ortho_height or fov_y_degrees)\n\
+           --rigged              Write a skinned .glb with skeleton and animation clips (needs a rig;\n\
+                                 implies --scene; spring bones go to <out>.springs.json)\n\
            --rig FILE            Rig JSON (bones, bind, poses, anims); replaces any rig defined in the script\n\
            --pose NAME|FILE[,..] Render posed: `rest`, a pose or clip from the rig, or a pose JSON file\n\
                                  ({{\"Bone\": [rx,ry,rz]}} degrees). Needs a PNG output; shows ALL parts.\n\
@@ -371,6 +373,7 @@ fn main() {
     let mut camera_path = None;
     let mut pose_opts = pose::PoseOptions::default();
     let mut preset_option = false;
+    let mut rigged = false;
     let mut in_file: Option<String> = None;
     let mut options_ended = false;
 
@@ -594,6 +597,15 @@ fn main() {
                 export_scene = true;
                 i += 1;
             }
+            "--rigged" => {
+                if is_lint_cmd || is_draw_cmd {
+                    eprintln!("ERR: --rigged applies to `sculta eval`");
+                    process::exit(2);
+                }
+                rigged = true;
+                export_scene = true;
+                i += 1;
+            }
             "--pivot" => {
                 if option_value(&args, i).is_none() {
                     eprintln!("ERR: --pivot requires value (origin|center|base)");
@@ -633,7 +645,21 @@ fn main() {
         eprintln!("ERR: --camera supplies both view and image dimensions");
         process::exit(2)
     }
-    if pose_opts.is_set() {
+    if rigged {
+        let is_glb = |p: &PathBuf| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("glb"));
+        let is_png = |p: &PathBuf| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("png"));
+        if !out_paths.iter().any(is_glb) || out_paths.iter().any(|p| !is_glb(p) && !is_png(p)) {
+            eprintln!("ERR: --rigged writes a skinned .glb: use --out model.glb (a .png preview may be added)");
+            process::exit(2);
+        }
+    }
+    // `--rig` alone also feeds a rigged export; the other pose options only draw.
+    let draws_pose = !pose_opts.poses.is_empty()
+        || !pose_opts.times.is_empty()
+        || pose_opts.frames.is_some()
+        || pose_opts.cols.is_some()
+        || (pose_opts.rig.is_some() && !rigged);
+    if draws_pose {
         let has_png = out_paths.iter().chain(render_path.iter()).any(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("png")));
         if !has_png {
             eprintln!("ERR: --pose/--rig/--time/--frames/--cols draw a PNG: add --render preview.png (or --out preview.png)");
@@ -734,7 +760,7 @@ fn main() {
             }
             for out in out_paths.iter().chain(render_path.iter()) {
                 if out.extension().is_some_and(|e| e.eq_ignore_ascii_case("png")) {
-                    let posed = if pose_opts.is_set() {
+                    let posed = if draws_pose {
                         Some(pose::render(&scene, &pose_opts, out, render_size, &render_view, camera_path.as_deref()))
                     } else {
                         None
@@ -756,6 +782,15 @@ fn main() {
                     };
                     if let Err(e) = res {
                         fail_output(format!("render failed: {e}"));
+                    }
+                } else if rigged {
+                    match pose::export_rigged(&scene, &pose_opts, out) {
+                        Ok(notes) => {
+                            for note in notes {
+                                eprintln!("NOTE: {note}");
+                            }
+                        }
+                        Err(e) => fail_output(format!("rigged export failed: {e}")),
                     }
                 } else if export_scene {
                     if let Err(e) = scene.export_scene_path(out) {
