@@ -12,7 +12,7 @@ fn run(script: &str) -> (Scene, Vec<String>) {
 
 /// Every edge used exactly twice, once in each direction.
 fn assert_closed(scene: &Scene, part: &str) {
-    let mesh = scene.get_part(part).unwrap();
+    let mesh = scene.get_part(part).expect("part exists");
     let mut edges: BTreeMap<(usize, usize), i32> = BTreeMap::new();
     let mut uses: BTreeMap<(usize, usize), u32> = BTreeMap::new();
     for face in &mesh.faces {
@@ -26,7 +26,7 @@ fn assert_closed(scene: &Scene, part: &str) {
 }
 
 fn triangles(scene: &Scene, part: &str) -> usize {
-    scene.get_part(part).unwrap().faces.iter().map(|f| f.verts.len() - 2).sum()
+    scene.get_part(part).expect("part exists").faces.iter().map(|f| f.verts.len() - 2).sum()
 }
 
 #[test]
