@@ -10,7 +10,7 @@
 
 use crate::instancing::Trs;
 use crate::math::Vec3;
-use crate::mesh::PolyMesh;
+use crate::mesh::{Material, PolyMesh};
 use crate::scene::Scene;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -62,6 +62,41 @@ impl Clip {
 /// Rotation degrees and offset per bone. Bones left out stay at rest.
 pub type Pose = BTreeMap<String, [f64; 6]>;
 
+/// How a part bound to several bones shares them out.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Skin {
+    /// Exponent of `1 / distance`: higher keeps each vertex closer to one bone.
+    pub falloff: f64,
+    /// Bones per vertex, 1 to 4.
+    pub influences: usize,
+}
+
+impl Default for Skin {
+    fn default() -> Self {
+        Self { falloff: 4.0, influences: 2 }
+    }
+}
+
+/// A spherical weight brush: vertices of `part` near `center` move their weight to `bone`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Brush {
+    pub part: String,
+    pub bone: String,
+    pub center: [f64; 3],
+    pub radius: f64,
+    /// How much of the weight moves at the centre, 0 to 1.
+    #[serde(default = "full")]
+    pub strength: f64,
+    /// Share of the radius that gets full strength before fading out, 0 to 1.
+    #[serde(default)]
+    pub hardness: f64,
+}
+
+fn full() -> f64 {
+    1.0
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct Rig {
     #[serde(default)]
@@ -76,6 +111,12 @@ pub struct Rig {
     /// export writes them beside the model for `tools/lrd/springs.gd`.
     #[serde(default)]
     pub springs: Vec<serde_json::Value>,
+    /// Per-part overrides of how a smooth bind shares weight.
+    #[serde(default)]
+    pub skin: BTreeMap<String, Skin>,
+    /// Weight brushes, applied in order after the automatic weights.
+    #[serde(default)]
+    pub weights: Vec<Brush>,
 }
 
 /// `p' = r * p + t`
@@ -234,6 +275,23 @@ impl Rig {
                 }
             }
         }
+        for (part, skin) in &self.skin {
+            if !(skin.falloff.is_finite() && skin.falloff > 0.0) || !(1..=4).contains(&skin.influences) {
+                return Err(format!("rig: skin of '{part}' needs falloff > 0 and 1 to 4 influences"));
+            }
+        }
+        for brush in &self.weights {
+            if !seen.contains(brush.bone.as_str()) {
+                return Err(format!("rig: weight brush on '{}' names unknown bone '{}'", brush.part, brush.bone));
+            }
+            let numbers = brush.center.iter().chain([&brush.radius, &brush.strength, &brush.hardness]);
+            if numbers.into_iter().any(|v| !v.is_finite()) || brush.radius <= 0.0 {
+                return Err(format!("rig: weight brush on '{}' needs finite numbers and radius > 0", brush.part));
+            }
+            if !self.bind.contains_key(&brush.part) {
+                return Err(format!("rig: weight brush on '{}', which has no bind()", brush.part));
+            }
+        }
         for spring in &self.springs {
             for key in ["root", "end"] {
                 let bone = spring.get(key).and_then(|v| v.as_str()).unwrap_or_default();
@@ -245,22 +303,116 @@ impl Rig {
         Ok(())
     }
 
-    /// Skin weights of a model-space point for a part bound to `bones`: up to two
-    /// `(index into self.bones, weight)` pairs, nearest bones first.
-    pub(crate) fn skin_weights(&self, bones: &[String], p: Vec3) -> Vec<(usize, f64)> {
-        let mut near: Vec<(f64, usize)> = bones
+    /// Skin weights of a model-space point of `part`: up to four `(index into self.bones,
+    /// weight)` pairs summing to one, or none when the part is not bound.
+    pub(crate) fn skin_weights(&self, part: &str, p: Vec3) -> Vec<(usize, f64)> {
+        let Some(bind) = self.bind.get(part) else { return Vec::new() };
+        let skin = self.skin.get(part).copied().unwrap_or_default();
+        let index = |name: &str| self.bones.iter().position(|b| b.name == name);
+        let mut near: Vec<(f64, usize)> = bind
+            .bones()
             .iter()
-            .filter_map(|n| self.bones.iter().position(|b| &b.name == n))
+            .filter_map(|n| index(n))
             .map(|i| {
                 let b = &self.bones[i];
                 (segment_distance(p, Vec3::from_array(b.head), Vec3::from_array(b.tail)), i)
             })
             .collect();
         near.sort_by(|a, b| a.0.total_cmp(&b.0));
-        near.truncate(2);
-        let w: Vec<f64> = near.iter().map(|(d, _)| 1.0 / d.max(1e-4).powi(4)).collect();
+        near.truncate(skin.influences.clamp(1, 4));
+        let closest = near.first().map_or(1.0, |n| n.0.max(1e-4));
+        // Relative to the closest bone, so a steep falloff cannot underflow to nothing.
+        let w: Vec<f64> = near.iter().map(|(d, _)| (closest / d.max(1e-4)).powf(skin.falloff)).collect();
         let total: f64 = w.iter().sum();
-        near.iter().zip(w).map(|(&(_, i), wi)| (i, wi / total)).collect()
+        let mut out: Vec<(usize, f64)> = near.iter().zip(w).map(|(&(_, i), wi)| (i, wi / total)).collect();
+
+        for brush in self.weights.iter().filter(|b| b.part == part) {
+            let Some(bone) = index(&brush.bone) else { continue };
+            let reach = (p - Vec3::from_array(brush.center)).len() / brush.radius;
+            if reach >= 1.0 {
+                continue;
+            }
+            let hard = brush.hardness.clamp(0.0, 0.999);
+            let fade = ((1.0 - reach) / (1.0 - hard)).min(1.0);
+            let amount = brush.strength.clamp(0.0, 1.0) * fade * fade * (3.0 - 2.0 * fade);
+            for (_, weight) in &mut out {
+                *weight *= 1.0 - amount;
+            }
+            match out.iter_mut().find(|(i, _)| *i == bone) {
+                Some((_, weight)) => *weight += amount,
+                None => out.push((bone, amount)),
+            }
+        }
+        out.retain(|(_, w)| *w > 1e-6);
+        out.sort_by(|a, b| b.1.total_cmp(&a.1));
+        out.truncate(4);
+        let total: f64 = out.iter().map(|(_, w)| w).sum();
+        for (_, weight) in &mut out {
+            *weight /= total;
+        }
+        out
+    }
+
+    /// The scene coloured by skin weight, one colour per bone, for checking a bind. Unbound
+    /// parts are grey. Returns the bone colours as a legend.
+    pub fn weight_mesh(&self, scene: &Scene) -> Result<(PolyMesh, String), String> {
+        self.validate()?;
+        const PALETTE: [(&str, [f32; 3]); 8] = [
+            ("red", [0.90, 0.20, 0.20]),
+            ("green", [0.20, 0.75, 0.25]),
+            ("blue", [0.20, 0.40, 0.95]),
+            ("yellow", [0.95, 0.85, 0.15]),
+            ("magenta", [0.85, 0.25, 0.85]),
+            ("cyan", [0.15, 0.85, 0.85]),
+            ("orange", [0.95, 0.55, 0.10]),
+            ("white", [0.95, 0.95, 0.95]),
+        ];
+        let mut out: Option<PolyMesh> = None;
+        for node in scene.placed_nodes() {
+            let mut mesh = node.world_mesh().into_owned();
+            let colors: Vec<[f32; 3]> = mesh
+                .verts
+                .iter()
+                .map(|&v| {
+                    let weights = self.skin_weights(node.name, v);
+                    if weights.is_empty() {
+                        return [0.45; 3];
+                    }
+                    std::array::from_fn(|c| {
+                        weights.iter().map(|&(i, w)| PALETTE[i % PALETTE.len()].1[c] * w as f32).sum()
+                    })
+                })
+                .collect();
+            let mut materials: Vec<Material> = Vec::new();
+            let mut seen: BTreeMap<[u8; 3], u16> = BTreeMap::new();
+            for face in &mut mesh.faces {
+                let n = face.verts.len().max(1) as f32;
+                let mean: [f32; 3] =
+                    std::array::from_fn(|c| face.verts.iter().map(|&v| colors[v][c]).sum::<f32>() / n);
+                // Coarse steps keep the material list short.
+                let key = mean.map(|c| (c * 24.0).round() as u8);
+                face.mat_id = *seen.entry(key).or_insert_with(|| {
+                    let mut material = Material::default();
+                    material.name = format!("w{}", materials.len());
+                    material.color = [mean[0], mean[1], mean[2], 1.0];
+                    materials.push(material);
+                    (materials.len() - 1) as u16
+                });
+            }
+            mesh.materials = materials;
+            match &mut out {
+                None => out = Some(mesh),
+                Some(acc) => acc.append_mesh(&mesh),
+            }
+        }
+        let legend = self
+            .bones
+            .iter()
+            .enumerate()
+            .map(|(i, b)| format!("{}={}", b.name, PALETTE[i % PALETTE.len()].0))
+            .collect::<Vec<_>>()
+            .join(" ");
+        Ok((out.ok_or("scene has no parts")?, format!("weights: {legend}")))
     }
 
     /// Add a spring-bone chain; `settings` are `(name, value)` pairs such as `("drag", 0.3)`.
@@ -519,7 +671,7 @@ impl Rig {
             if let Some(bind) = self.bind.get(node.name) {
                 seen.insert(node.name.to_string());
                 let bones = bind.bones();
-                if bones.len() == 1 {
+                if bones.len() == 1 && !self.weights.iter().any(|b| b.part == node.name) {
                     let a = world[index[bones[0].as_str()]];
                     for v in &mut mesh.verts {
                         *v = a.apply(*v);
@@ -527,7 +679,7 @@ impl Rig {
                 } else {
                     for v in &mut mesh.verts {
                         let mut p = Vec3::new(0.0, 0.0, 0.0);
-                        for (i, weight) in self.skin_weights(bones, *v) {
+                        for (i, weight) in self.skin_weights(node.name, *v) {
                             p += world[i].apply(*v) * weight;
                         }
                         *v = p;
@@ -574,6 +726,14 @@ pub fn render_posed_png(
         return Err("no rig: define bones with bone(...) in the script or pass a rig JSON".into());
     }
     rig.validate()?;
+    if req.poses == ["weights"] && !rig.poses.contains_key("weights") && !rig.anims.contains_key("weights") {
+        let (mesh, legend) = rig.weight_mesh(scene)?;
+        let bytes = match camera {
+            Some(cam) => render_camera_png_bytes(&mesh, cam)?,
+            None => render_view_png_bytes(&mesh, size, view)?,
+        };
+        return Ok((bytes, vec![legend]));
+    }
     let poses = if req.poses.is_empty() { vec!["rest".to_string()] } else { req.poses.clone() };
     let mut cells: Vec<(String, Pose)> = Vec::new();
     for spec in &poses {
@@ -720,6 +880,30 @@ mod tests {
         assert!(rig.reach_pose("far", "Lower", [9.0, 0.0, 0.0], Some([0.0, 0.0, 1.0])).unwrap_err().contains("reaches"));
         assert!(rig.reach_pose("straight", "Lower", [1.0, 0.0, 1.5], None).unwrap_err().contains("bend"));
         assert!(rig.reach_pose("root", "Spine", [0.0, 0.0, 0.5], None).unwrap_err().contains("two-bone"));
+    }
+
+    #[test]
+    fn brushes_and_skin_settings_change_the_weights() {
+        let mut rig = arm();
+        rig.bind.insert("limb".into(), Bind::Many(vec!["Shoulder".into(), "Elbow".into()]));
+        let at = Vec3::new(0.8, 0.3, 0.0);
+        let weight = |rig: &Rig, bone: usize| {
+            rig.skin_weights("limb", at).iter().find(|w| w.0 == bone).map_or(0.0, |w| w.1)
+        };
+        let auto = weight(&rig, 0);
+        assert!(auto > 0.5 && auto < 1.0, "{auto}");
+        rig.skin.insert("limb".into(), Skin { falloff: 40.0, influences: 2 });
+        assert!(weight(&rig, 0) > auto);
+        rig.skin.insert("limb".into(), Skin { falloff: 4.0, influences: 1 });
+        assert_eq!(weight(&rig, 0), 1.0);
+        rig.weights.push(Brush { part: "limb".into(), bone: "Elbow".into(), center: [0.8, 0.3, 0.0], radius: 0.5, strength: 1.0, hardness: 0.0 });
+        assert_eq!(weight(&rig, 1), 1.0);
+        rig.weights[0].strength = 0.25;
+        assert!((weight(&rig, 1) - 0.25).abs() < 1e-9);
+        rig.weights[0].center = [5.0, 0.0, 0.0];
+        assert_eq!(weight(&rig, 0), 1.0);
+        rig.weights[0].bone = "zz".into();
+        assert!(rig.validate().unwrap_err().contains("unknown bone 'zz'"));
     }
 
     #[test]

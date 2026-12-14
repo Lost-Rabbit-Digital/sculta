@@ -630,6 +630,7 @@ fn max_call_positional(name: &str) -> Option<usize> {
         "checkpoint" | "rollback" | "del" | "remove" | "units" | "unit" => 1,
         "bone" => 4,
         "bind" => 2,
+        "weight" => 6,
         "spring" => 6,
         "pose" | "key" => return None,
         "reach" => 4,
@@ -780,6 +781,7 @@ const CALL_NAMES: &[&str] = &[
     "group",
     "bone",
     "bind",
+    "weight",
     "spring",
     "pose",
     "key",
@@ -963,7 +965,8 @@ fn allowed_call_kwargs(name: &str) -> Option<&'static [&'static str]> {
         ],
         "units" | "unit" => &["name", "unit"],
         "bone" => &["name", "parent", "head", "tail"],
-        "bind" => &["part", "bones", "bone"],
+        "bind" => &["part", "bones", "bone", "falloff", "influences"],
+        "weight" => &["part", "bone", "center", "radius", "strength", "hardness"],
         "spring" => &["root", "end", "stiffness", "drag", "gravity", "end_length"],
         "pose" | "key" => &[],
         "reach" => &["pose", "bone", "target", "bend"],
@@ -2570,7 +2573,50 @@ impl<'a> Parser<'a> {
                 } else {
                     sculta_core::rig::Bind::Many(names)
                 };
+                if kw.contains_key("falloff") || kw.contains_key("influences") {
+                    let mut skin = sculta_core::rig::Skin::default();
+                    if let Some(v) = kw.get("falloff") {
+                        skin.falloff = v.as_num(&ctx)?;
+                    }
+                    if let Some(v) = kw.get("influences") {
+                        skin.influences = v.as_num(&ctx)?.clamp(0.0, 9.0) as usize;
+                    }
+                    if !(skin.falloff > 0.0) || !(1..=4).contains(&skin.influences) {
+                        return Err(format!("{ctx}: falloff must be above 0 and influences 1 to 4"));
+                    }
+                    self.scene.rig.skin.insert(part.clone(), skin);
+                }
                 self.scene.rig.bind.insert(part, bind);
+                return Ok(Val::Bool(true));
+            }
+            // weight("part", "Bone", center, radius, strength=, hardness=) paints a bind.
+            "weight" => {
+                let arg = |i: usize, key: &str| {
+                    pos.get(i)
+                        .or_else(|| kw.get(key))
+                        .ok_or(format!("{ctx}: weight(part, bone, center, radius) is missing '{key}'"))
+                };
+                let optional = |i: usize, key: &str, default: f64| -> Result<f64, String> {
+                    pos.get(i).or_else(|| kw.get(key)).map_or(Ok(default), |v| v.as_num(&ctx))
+                };
+                let brush = sculta_core::rig::Brush {
+                    part: arg(0, "part")?.as_str(&ctx)?.to_string(),
+                    bone: arg(1, "bone")?.as_str(&ctx)?.to_string(),
+                    center: arg(2, "center")?.as_vec3(&ctx)?.to_array(),
+                    radius: arg(3, "radius")?.as_num(&ctx)?,
+                    strength: optional(4, "strength", 1.0)?,
+                    hardness: optional(5, "hardness", 0.0)?,
+                };
+                if self.scene.rig.bone(&brush.bone).is_none() {
+                    return Err(format!("{ctx}: unknown bone '{}' (define it with bone(...) first)", brush.bone));
+                }
+                if !self.scene.rig.bind.contains_key(&brush.part) {
+                    return Err(format!("{ctx}: bind('{}', ...) before painting it", brush.part));
+                }
+                if !(brush.radius > 0.0) {
+                    return Err(format!("{ctx}: radius must be above 0"));
+                }
+                self.scene.rig.weights.push(brush);
                 return Ok(Val::Bool(true));
             }
             // spring("root", "end", stiffness, drag, gravity, end_length) marks a spring-bone chain.

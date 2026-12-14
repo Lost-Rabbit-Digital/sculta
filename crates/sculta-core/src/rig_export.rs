@@ -247,10 +247,10 @@ fn add_skin(
     );
 
     for name in parts {
-        let Some(bind) = rig.bind.get(name) else {
+        if !rig.bind.contains_key(name) {
             unbound.push(name.clone());
             continue;
-        };
+        }
         // Part nodes precede the joints; a marker or group node can share the name but has no mesh.
         let node = (0..first)
             .find(|&n| json["nodes"][n]["name"] == name.as_str() && !json["nodes"][n]["mesh"].is_null() && json["nodes"][n]["skin"].is_null());
@@ -270,7 +270,7 @@ fn add_skin(
                 let model = Vec3::new(x / k, -z / k, y / k);
                 let mut j = [0u16; 4];
                 let mut w = [0.0f64; 4];
-                for (slot, (bone, weight)) in rig.skin_weights(bind.bones(), model).into_iter().enumerate() {
+                for (slot, (bone, weight)) in rig.skin_weights(name, model).into_iter().enumerate() {
                     // glTF wants joint 0 wherever the weight is zero.
                     if weight as f32 > 0.0 {
                         j[slot] = bone as u16;
