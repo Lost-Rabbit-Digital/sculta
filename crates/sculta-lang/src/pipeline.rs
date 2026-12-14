@@ -2581,7 +2581,7 @@ impl<'a> Parser<'a> {
                     if let Some(v) = kw.get("influences") {
                         skin.influences = v.as_num(&ctx)?.clamp(0.0, 9.0) as usize;
                     }
-                    if !(skin.falloff > 0.0) || !(1..=4).contains(&skin.influences) {
+                    if skin.falloff.is_nan() || skin.falloff <= 0.0 || !(1..=4).contains(&skin.influences) {
                         return Err(format!("{ctx}: falloff must be above 0 and influences 1 to 4"));
                     }
                     self.scene.rig.skin.insert(part.clone(), skin);
@@ -2613,7 +2613,7 @@ impl<'a> Parser<'a> {
                 if !self.scene.rig.bind.contains_key(&brush.part) {
                     return Err(format!("{ctx}: bind('{}', ...) before painting it", brush.part));
                 }
-                if !(brush.radius > 0.0) {
+                if brush.radius.is_nan() || brush.radius <= 0.0 {
                     return Err(format!("{ctx}: radius must be above 0"));
                 }
                 self.scene.rig.weights.push(brush);

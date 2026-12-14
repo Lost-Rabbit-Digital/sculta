@@ -1,5 +1,7 @@
 //! `eval --rigged`: the skinned `.glb`, and the promise that the ordinary export does not change.
 
+#![allow(clippy::unwrap_used, reason = "test helpers outside #[test] functions unwrap too")]
+
 use sculta_core::Scene;
 use sculta_lang::{eval_script_typed, Dialect};
 use serde_json::Value;

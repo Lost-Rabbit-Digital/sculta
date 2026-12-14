@@ -58,7 +58,7 @@ fn read_pose_file(path: &Path, rig: &Rig) -> Result<Pose, SceneError> {
 
 fn load_rig(scene: &Scene, opts: &PoseOptions) -> Result<Rig, SceneError> {
     let Some(path) = &opts.rig else {
-        return Ok(scene.rig.clone());
+        return Ok((*scene.rig).clone());
     };
     let text = fs::read_to_string(path).map_err(|e| err(format!("read {}: {e}", path.display())))?;
     Rig::from_json(&text).map_err(err)

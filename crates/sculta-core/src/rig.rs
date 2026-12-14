@@ -393,9 +393,11 @@ impl Rig {
                 // Coarse steps keep the material list short.
                 let key = mean.map(|c| (c * 24.0).round() as u8);
                 face.mat_id = *seen.entry(key).or_insert_with(|| {
-                    let mut material = Material::default();
-                    material.name = format!("w{}", materials.len());
-                    material.color = [mean[0], mean[1], mean[2], 1.0];
+                    let material = Material {
+                        name: format!("w{}", materials.len()),
+                        color: [mean[0], mean[1], mean[2], 1.0],
+                        ..Material::default()
+                    };
                     materials.push(material);
                     (materials.len() - 1) as u16
                 });

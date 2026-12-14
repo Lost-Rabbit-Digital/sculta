@@ -159,7 +159,6 @@ fn push(json: &mut Value, key: &str, value: Value) -> usize {
 }
 
 /// Append `data` to the buffer and return the index of a new accessor over it.
-#[allow(clippy::too_many_arguments)]
 fn accessor(
     json: &mut Value,
     bin: &mut Vec<u8>,

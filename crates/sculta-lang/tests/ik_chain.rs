@@ -30,7 +30,7 @@ fn a_five_bone_tail_lands_its_tip_on_the_target() {
         for m in turns.iter().rev() {
             bone = apply(m, bone);
         }
-        tip = tip + bone;
+        tip += bone;
     }
     assert!((tip - Vec3::new(0.3, 0.1, 0.4)).len() < 1e-4, "{tip:?}");
 }

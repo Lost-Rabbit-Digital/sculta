@@ -1,3 +1,5 @@
+#![allow(clippy::unwrap_used, reason = "test helpers outside #[test] functions unwrap too")]
+
 use std::path::PathBuf;
 use std::process::Command;
 
