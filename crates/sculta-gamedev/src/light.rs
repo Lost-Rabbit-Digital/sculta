@@ -258,8 +258,8 @@ impl Tracer<'_> {
                 }
             }
             let k = self.opts.sun_strength / PI * lit / sun_dirs.len() as f64;
-            for c in 0..3 {
-                out[c] += self.opts.sun_color[c] * k;
+            for (o, s) in out.iter_mut().zip(self.opts.sun_color) {
+                *o += s * k;
             }
         }
         for light in &self.opts.lights {
@@ -284,8 +284,8 @@ impl Tracer<'_> {
             let metres = (dist * self.meters).max(0.05);
             let rays = sun_dirs.len().min(SUN_RAYS as usize) as f64;
             let k = light.power * cos / (4.0 * PI * PI * metres * metres) * seen as f64 / rays;
-            for c in 0..3 {
-                out[c] += light.color[c] * k;
+            for (o, l) in out.iter_mut().zip(light.color) {
+                *o += l * k;
             }
         }
         out
@@ -314,8 +314,8 @@ impl Tracer<'_> {
             }
             match self.bvh.first_hit(origin, dir, 0.0, self.far) {
                 None => {
-                    for c in 0..3 {
-                        bounce[c] += self.sky[c];
+                    for (o, s) in bounce.iter_mut().zip(self.sky) {
+                        *o += s;
                     }
                 }
                 Some((dist, tri)) => {
@@ -566,7 +566,7 @@ fn bake_merged(
         let bumps = paints[(face.mat_id as usize).min(paints.len() - 1)]
             .bumps
             .as_ref()
-            .and_then(|map| uv_axes(p, source).map(|axes| (map, axes)));
+            .zip(uv_axes(p, source));
         let (x0, x1) = span(uv.map(|c| c.0));
         let (y0, y1) = span(uv.map(|c| c.1));
         for y in y0..=y1 {

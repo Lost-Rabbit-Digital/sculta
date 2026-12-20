@@ -110,3 +110,12 @@ fn a_requested_loop_is_an_unbroken_ring_of_edges() {
     }
     assert!(ring.len() >= 8 && ring.values().all(|&n| n == 2), "{ring:?}");
 }
+
+#[test]
+fn a_thin_walled_cup_stays_closed_without_folding_through_itself() {
+    // 1 cm walls: the inner and outer rims and floors are closer than an edge, so a vertex must stay on
+    // its own side of the wall (the evaluation rejects a self-intersecting result).
+    let (scene, _) = run("a = cyl(0.5, 1, segs=96, z0=0) | shell(0.01) | retopo(faces=3000)");
+    assert_closed(&scene, "a");
+    assert!(triangles(&scene, "a") <= 3000);
+}

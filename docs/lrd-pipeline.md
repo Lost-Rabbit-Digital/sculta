@@ -72,6 +72,12 @@ largest and mean distance from the source. `loops=[(x,y,z, nx,ny,nz), ...]` runs
 point across a direction, for a joint that has to bend. Very thin features need a budget high enough to
 resolve them.
 
+Thin shells (a cup or helmet made with `shell`) keep each side on its own surface: a vertex only snaps to
+source faces facing its way, so the inside and outside walls don't trade places. A curved wall still
+self-intersects if its edges sag across the gap: an edge of length `L` on a curve of radius `R` sags
+`L²/(8R)`, so keep edges under about `sqrt(8·R·t)` for wall thickness `t` (a 1 cm wall on a 50 cm radius
+wants edges under 6 cm). If the result self-intersects, raise `faces` or thicken the wall.
+
 ## Placing UVs by hand
 
 ```

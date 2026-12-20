@@ -84,6 +84,8 @@ struct Surface {
     /// Index of each triangle as given, since building the tree reorders them.
     ids: Vec<usize>,
     nodes: Vec<Node>,
+    /// Unit normal of each triangle, by its index as given.
+    normals: Vec<Vec3>,
 }
 
 struct Node {
@@ -96,12 +98,25 @@ struct Node {
 
 impl Surface {
     fn new(tris: Vec<[Vec3; 3]>) -> Self {
+        let normals = tris.iter().map(|t| normal(t[0], t[1], t[2]).normalized()).collect();
         let mut nodes = Vec::new();
         let mut tagged: Vec<(usize, [Vec3; 3])> = tris.into_iter().enumerate().collect();
         let n = tagged.len();
         Self::build(&mut tagged, &mut nodes, 0, n);
         let (ids, tris) = tagged.into_iter().unzip();
-        Self { tris, ids, nodes }
+        Self { tris, ids, nodes, normals }
+    }
+
+    /// Closest point on a triangle facing the same way as `n` (within 90 degrees). On a wall thinner
+    /// than an edge the plain closest point can be on the far side; snapping there folds the shell
+    /// through itself. Falls back to any triangle when none faces that way.
+    fn closest_facing(&self, p: Vec3, n: Vec3) -> (Vec3, f64, usize) {
+        let found = self.closest_where(p, |t| self.normals[t].dot(n) > 0.0);
+        if found.1.is_finite() {
+            found
+        } else {
+            self.closest_where(p, |_| true)
+        }
     }
 
     fn build(tris: &mut [(usize, [Vec3; 3])], nodes: &mut Vec<Node>, start: usize, end: usize) -> usize {
@@ -191,6 +206,9 @@ struct Work {
     live: usize,
 }
 
+/// A feature edge to slide along: its two ends and the (unnormalised) normal of the faces beside it.
+type Crease = (Vec3, Vec3, Vec3);
+
 fn normal(a: Vec3, b: Vec3, c: Vec3) -> Vec3 {
     (b - a).cross(c - a)
 }
@@ -207,6 +225,14 @@ impl Work {
 
     fn sharing(&self, a: usize, b: usize) -> Vec<usize> {
         self.around[a].iter().copied().filter(|&t| self.tri(t).v.contains(&b)).collect()
+    }
+
+    /// Area-weighted normal of the triangles around `v`.
+    fn vertex_normal(&self, v: usize) -> Vec3 {
+        self.around[v].iter().fold(Vec3::new(0.0, 0.0, 0.0), |a, &t| a + {
+            let p = self.tri(t).v.map(|i| self.pos[i]);
+            normal(p[0], p[1], p[2])
+        })
     }
 
     fn neighbours(&self, v: usize) -> BTreeSet<usize> {
@@ -408,7 +434,7 @@ impl Work {
     }
 
     /// Even out the spacing along the surface, then put every vertex back on the source.
-    fn relax(&mut self, source: &Surface, creases: &[(Vec3, Vec3)]) {
+    fn relax(&mut self, source: &Surface, creases: &[Crease]) {
         // One at a time, so each move is checked against where its neighbours now are.
         for v in 0..self.pos.len() {
             if self.around[v].is_empty() {
@@ -419,9 +445,15 @@ impl Work {
             if lines.len() == 2 {
                 let mid = (self.pos[lines[0]] + self.pos[lines[1]]) * 0.5;
                 let target = p + (mid - p) * 0.5;
+                // within 60 degrees: the inner and outer rim of a thin lip both face partly up, so "not
+                // opposite" is not enough to tell them apart
+                let facing = self.vertex_normal(v).normalized();
+                let own = |c: &Crease| c.2.normalized().dot(facing) > 0.5;
+                let any_own = creases.iter().any(own);
                 let snapped = creases
                     .iter()
-                    .map(|&(a, b)| {
+                    .filter(|c| !any_own || own(c))
+                    .map(|&(a, b, _)| {
                         let ab = b - a;
                         a + ab * ((target - a).dot(ab) / ab.len_sq().max(1e-18)).clamp(0.0, 1.0)
                     })
@@ -437,7 +469,7 @@ impl Work {
                     .normalized();
                 let step = centre - p;
                 let along = step - n * n.dot(step);
-                self.try_move(v, source.closest(p + along).0);
+                self.try_move(v, source.closest_facing(p + along, n).0);
             }
         }
     }
@@ -631,7 +663,16 @@ pub fn retopo(mesh: &PolyMesh, opts: &RetopoOptions) -> Result<(PolyMesh, Retopo
         }
         work.cut(point, along.normalized(), target * 0.15);
     }
-    let creases: Vec<(Vec3, Vec3)> = work.features.iter().map(|&(a, b)| (work.pos[a], work.pos[b])).collect();
+    // Each crease segment keeps the mean normal of the faces on either side, so a vertex only slides
+    // along a crease on its own side of a thin wall (the inner and outer rim of a cup are close and parallel).
+    let creases: Vec<Crease> = work
+        .features
+        .iter()
+        .map(|&(a, b)| {
+            let n = work.sharing(a, b).iter().fold(Vec3::new(0.0, 0.0, 0.0), |acc, &t| acc + work.face_normal(t));
+            (work.pos[a], work.pos[b], n)
+        })
+        .collect();
     let (short, long) = (target * 0.8, target * 4.0 / 3.0);
     // Curvature below `crease` (shallow ribs, a rounded edge) is not a feature line, but an
     // even mesh would step straight over it. When meeting the face budget, edges are dropped
@@ -646,7 +687,7 @@ pub fn retopo(mesh: &PolyMesh, opts: &RetopoOptions) -> Result<(PolyMesh, Retopo
             cache.resize(work.pos.len(), None);
         }
         let mut n = |v: usize| {
-            *cache[v].get_or_insert_with(|| source_normals[surface.closest_where(work.pos[v], |_| true).2])
+            *cache[v].get_or_insert_with(|| source_normals[surface.closest_facing(work.pos[v], work.vertex_normal(v)).2])
         };
         n(a).dot(n(b)).clamp(-1.0, 1.0).acos().to_degrees()
     };

@@ -2873,13 +2873,13 @@ fn split_touching_solids(mesh: &mut PolyMesh) -> bool {
     // New vertex per extra fan, keyed by the fan's DSU root (lookup only, so order-independent).
     let mut extra: std::collections::HashMap<u32, usize> = std::collections::HashMap::new();
     let mut split_any = false;
-    for fi in 0..mesh.faces.len() {
+    for (fi, &b) in base[..mesh.faces.len()].iter().enumerate() {
         for k in 0..mesh.faces[fi].verts.len() {
             let v = mesh.faces[fi].verts[k];
             if v >= nv || blocked[v] {
                 continue;
             }
-            let r = crate::invariants::dsu_find(&mut parent, base[fi] + k as u32);
+            let r = crate::invariants::dsu_find(&mut parent, b + k as u32);
             if first_root[v] == NONE {
                 first_root[v] = r;
             } else if first_root[v] != r {

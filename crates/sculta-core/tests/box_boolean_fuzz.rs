@@ -100,9 +100,9 @@ fn gen_cases(seed: u64) -> Vec<Case> {
 fn exact_cells(c: &Case) -> i64 {
     let mut coords: [Vec<i64>; 3] = Default::default();
     for b in std::iter::once(&c.first).chain(c.steps.iter().map(|(_, b)| b)) {
-        for k in 0..3 {
-            coords[k].push(b.lo[k]);
-            coords[k].push(b.hi[k]);
+        for (k, axis) in coords.iter_mut().enumerate() {
+            axis.push(b.lo[k]);
+            axis.push(b.hi[k]);
         }
     }
     for v in &mut coords {
