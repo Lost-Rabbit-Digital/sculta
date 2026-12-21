@@ -1,4 +1,4 @@
-//! Bake sun, sky, point lights, one bounce and ambient occlusion of a whole room into one
+//! Bake sun, sky, point lights, bounced light and ambient occlusion of a whole room into one
 //! texture atlas, written as a single unlit mesh. The engine then needs no lights for it.
 //!
 //! Lighting units follow Blender's Cycles so the numbers from the old `bake_room.py` carry over:
@@ -51,6 +51,9 @@ pub struct LightBakeOptions {
     pub box_uv_meters: f64,
     /// Smooth the traced light (not the textures) to remove sampling noise.
     pub denoise: bool,
+    /// Diffuse bounces, as Cycles counts them (its default is 4). 1 traces only light that
+    /// bounces once; each further bounce costs a pass of a quarter of `samples` rays per texel.
+    pub bounces: u32,
     /// Places the player can stand, in model coordinates (Z up). When any are given, faces that
     /// none of them can see still cast shadows and bounce light but get no atlas space and are
     /// left out of the output: the outsides of a room's walls and roof, the bottoms of crates.
@@ -78,6 +81,7 @@ impl Default for LightBakeOptions {
             textures: Vec::new(),
             box_uv_meters: 1.0,
             denoise: true,
+            bounces: 4,
             views: Vec::new(),
             texel_scales: Vec::new(),
         }
@@ -347,15 +351,62 @@ impl Tracer<'_> {
         out
     }
 
-    /// Light arriving at a surface point per unit albedo, occlusion included. `n` shades, `face`
-    /// is the geometric normal.
-    fn light(&self, p: Vec3, n: Vec3, face: Vec3, seed: u32) -> [f64; 3] {
-        let turn = f64::from(seed.wrapping_mul(2_654_435_761) >> 8) / f64::from(1u32 << 24) * 2.0 * PI;
-        let (t, b) = basis(n);
-        let origin = p + face * self.bias;
+    /// Sun and point light arriving at a texel, with soft shadows.
+    fn direct_at(&self, p: Vec3, n: Vec3, seed: u32) -> [f64; 3] {
         let set = 1 + (seed.wrapping_mul(2_246_822_519) >> 16) as usize % SUN_TURNS as usize * SUN_RAYS as usize;
         let soft = self.sun_dirs.get(set..set + SUN_RAYS as usize).unwrap_or(&self.sun_dirs);
-        let mut gathered = self.direct(origin - n * self.bias, n, soft, turn);
+        self.direct(p, n, soft, turn_of(seed))
+    }
+
+    /// Light arriving at a texel per unit albedo from `rays` hemisphere rays: the sky, glowing
+    /// surfaces, and other surfaces lit as `field` says (or, where it has no texel, by the sun
+    /// and lights alone). One pass of this adds one bounce to `field`.
+    fn gather(&self, p: Vec3, n: Vec3, face: Vec3, seed: u32, rays: u32, field: &Field) -> [f64; 3] {
+        let turn = turn_of(seed);
+        let (t, b) = basis(n);
+        let origin = p + face * self.bias;
+        let mut sum = [0.0; 3];
+        for i in 0..rays {
+            let (x, y) = disk(i, rays, turn);
+            let mut dir = t * x + b * y + n * (1.0 - x * x - y * y).max(0.0).sqrt();
+            let under = dir.dot(face);
+            if under < 0.0 {
+                dir = dir - face * (2.0 * under);
+            }
+            match self.bvh.first_hit(origin, dir, 0.0, self.far) {
+                None => {
+                    for (o, s) in sum.iter_mut().zip(self.sky) {
+                        *o += s;
+                    }
+                }
+                Some((dist, tri)) => {
+                    let hit = &self.surfaces[tri];
+                    let facing = hit.normal.dot(dir) < 0.0;
+                    if !facing && !hit.double_sided {
+                        continue;
+                    }
+                    let at = origin + dir * dist;
+                    let lit = field.at(tri, at).unwrap_or_else(|| {
+                        let normal = if facing { hit.normal } else { hit.normal * -1.0 };
+                        self.direct(at, normal, &self.sun_dirs[..1], turn)
+                    });
+                    for c in 0..3 {
+                        sum[c] += hit.albedo[c] * lit[c] + hit.emission[c];
+                    }
+                }
+            }
+        }
+        sum.map(|v| v / f64::from(rays.max(1)))
+    }
+
+    /// Light arriving at a surface point per unit albedo, occlusion included. `n` shades, `face`
+    /// is the geometric normal, `here` is [`Self::direct_at`] for the point, and `further` adds
+    /// the light that reached a hit surface by bouncing (see [`Self::gather`]).
+    fn light(&self, p: Vec3, n: Vec3, face: Vec3, seed: u32, here: [f64; 3], further: Option<&Field>) -> [f64; 3] {
+        let turn = turn_of(seed);
+        let (t, b) = basis(n);
+        let origin = p + face * self.bias;
+        let mut gathered = here;
         let samples = self.opts.samples.max(1);
         let mut bounce = [0.0; 3];
         let mut blocked = 0.0;
@@ -383,7 +434,13 @@ impl Tracer<'_> {
                         continue;
                     }
                     let normal = if facing { hit.normal } else { hit.normal * -1.0 };
-                    let lit = self.direct(origin + dir * dist, normal, &self.sun_dirs[..1], turn);
+                    let at = origin + dir * dist;
+                    let mut lit = self.direct(at, normal, &self.sun_dirs[..1], turn);
+                    if let Some(more) = further.and_then(|f| f.at(tri, at)) {
+                        for c in 0..3 {
+                            lit[c] += more[c];
+                        }
+                    }
                     for c in 0..3 {
                         bounce[c] += hit.albedo[c] * lit[c] + hit.emission[c];
                     }
@@ -395,6 +452,114 @@ impl Tracer<'_> {
             gathered[c] = (gathered[c] + bounce[c] / f64::from(samples)) * open;
         }
         gathered
+    }
+}
+
+/// `f(index, texel)` for every texel, on every core.
+fn per_texel(texels: &[Texel], f: impl Fn(usize, &Texel) -> [f64; 3] + Sync) -> Vec<[f64; 3]> {
+    let threads = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
+    let chunk = texels.len().div_ceil(threads).max(1);
+    let mut out = vec![[0.0f64; 3]; texels.len()];
+    std::thread::scope(|s| {
+        for (n, (work, slots)) in texels.chunks(chunk).zip(out.chunks_mut(chunk)).enumerate() {
+            let f = &f;
+            s.spawn(move || {
+                for (k, (t, o)) in work.iter().zip(slots).enumerate() {
+                    *o = f(n * chunk + k, t);
+                }
+            });
+        }
+    });
+    out
+}
+
+fn add(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
+}
+
+/// A turn of the sample pattern per texel, so neighbouring texels do not share one.
+fn turn_of(seed: u32) -> f64 {
+    f64::from(seed.wrapping_mul(2_654_435_761) >> 8) / f64::from(1u32 << 24) * 2.0 * PI
+}
+
+/// Light per unit albedo stored in the atlas, looked up where a ray hits a surface.
+struct Field<'a> {
+    size: usize,
+    /// Atlas pixel position of each triangle's corners; `None` for faces not in the atlas.
+    tri_px: &'a [Option<[(f64, f64); 3]>],
+    tri_p: &'a [[Vec3; 3]],
+    image: Vec<[f64; 3]>,
+    filled: Vec<bool>,
+}
+
+impl<'a> Field<'a> {
+    fn new(
+        size: usize,
+        tri_px: &'a [Option<[(f64, f64); 3]>],
+        tri_p: &'a [[Vec3; 3]],
+        texels: &[Texel],
+        values: impl Iterator<Item = [f64; 3]>,
+    ) -> Self {
+        let mut image = vec![[0.0; 3]; size * size];
+        let mut filled = vec![false; size * size];
+        for (t, v) in texels.iter().zip(values) {
+            image[t.index] = v;
+            filled[t.index] = true;
+        }
+        // Spread into the gutters a little, for hits on a chart's very edge. Gutters are wider
+        // than twice this, so charts never mix.
+        for _ in 0..2 {
+            let before = filled.clone();
+            for y in 0..size {
+                for x in 0..size {
+                    let i = y * size + x;
+                    if before[i] {
+                        continue;
+                    }
+                    let mut sum = [0.0; 3];
+                    let mut n = 0.0;
+                    for (dx, dy) in [(-1i64, 0i64), (1, 0), (0, -1), (0, 1)] {
+                        let (nx, ny) = (x as i64 + dx, y as i64 + dy);
+                        if nx < 0 || ny < 0 || nx >= size as i64 || ny >= size as i64 {
+                            continue;
+                        }
+                        let j = ny as usize * size + nx as usize;
+                        if before[j] {
+                            for c in 0..3 {
+                                sum[c] += image[j][c];
+                            }
+                            n += 1.0;
+                        }
+                    }
+                    if n > 0.0 {
+                        image[i] = sum.map(|v| v / n);
+                        filled[i] = true;
+                    }
+                }
+            }
+        }
+        Self { size, tri_px, tri_p, image, filled }
+    }
+
+    /// The stored light at `point` on triangle `tri`, if the triangle has texels there.
+    fn at(&self, tri: usize, point: Vec3) -> Option<[f64; 3]> {
+        let px = self.tri_px.get(tri).copied().flatten()?;
+        let [a, b, c] = self.tri_p[tri];
+        let (v0, v1, v2) = (b - a, c - a, point - a);
+        let (d00, d01, d11) = (v0.dot(v0), v0.dot(v1), v1.dot(v1));
+        let (d20, d21) = (v2.dot(v0), v2.dot(v1));
+        let den = d00 * d11 - d01 * d01;
+        if den.abs() < 1e-18 {
+            return None;
+        }
+        let w1 = ((d11 * d20 - d01 * d21) / den).clamp(0.0, 1.0);
+        let w2 = ((d00 * d21 - d01 * d20) / den).clamp(0.0, 1.0 - w1);
+        let w0 = 1.0 - w1 - w2;
+        let x = px[0].0 * w0 + px[1].0 * w1 + px[2].0 * w2;
+        let y = px[0].1 * w0 + px[1].1 * w1 + px[2].1 * w2;
+        let at = |v: f64| (v.max(0.0) as usize).min(self.size - 1);
+        let i = at(y) * self.size + at(x);
+        self.filled[i].then_some(self.image[i])
     }
 }
 
@@ -589,6 +754,9 @@ fn bake_merged(
     if !(1..=1024).contains(&opts.samples) {
         return Err(GameError::InvalidOption("samples must be 1 to 1024".into()));
     }
+    if !(1..=16).contains(&opts.bounces) {
+        return Err(GameError::InvalidOption("bounces must be 1 to 16".into()));
+    }
     if opts.texel_scales.iter().any(|(_, s)| !(0.1..=16.0).contains(s)) {
         return Err(GameError::InvalidOption("a texel scale must be 0.1 to 16".into()));
     }
@@ -612,6 +780,8 @@ fn bake_merged(
     // Which surface point each texel stands for.
     let mut texels = Vec::new();
     let mut filled = vec![false; size * size];
+    let mut tri_px: Vec<Option<[(f64, f64); 3]>> = vec![None; corners.len()];
+    let tri_p: Vec<[Vec3; 3]> = corners.iter().map(|&(fi, tri)| tri.map(|k| mesh.verts[mesh.faces[fi].verts[k]])).collect();
     for (ti, &(fi, tri)) in corners.iter().enumerate() {
         let Some(face_uvs) = &uvs[fi] else { continue };
         let uv = tri.map(|k| {
@@ -629,6 +799,7 @@ fn bake_merged(
         if area.abs() < 1e-9 {
             continue;
         }
+        tri_px[ti] = Some(uv);
         let span = |values: [f64; 3]| {
             let lo = values.iter().copied().fold(f64::INFINITY, f64::min);
             let hi = values.iter().copied().fold(f64::NEG_INFINITY, f64::max);
@@ -678,18 +849,21 @@ fn bake_merged(
         }
     }
 
-    let threads = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
-    let chunk = texels.len().div_ceil(threads).max(1);
-    let mut colors = vec![[0.0f64; 3]; texels.len()];
-    std::thread::scope(|s| {
-        for (work, out) in texels.chunks(chunk).zip(colors.chunks_mut(chunk)) {
-            let tracer = &tracer;
-            s.spawn(move || {
-                for (t, o) in work.iter().zip(out) {
-                    *o = tracer.light(t.point, t.normal, tracer.surfaces[t.tri].normal, t.index as u32);
-                }
-            });
+    let face_of = |t: &Texel| tracer.surfaces[t.tri].normal;
+    let direct = per_texel(&texels, |_, t| tracer.direct_at(t.point - t.normal * tracer.bias + face_of(t) * tracer.bias, t.normal, t.index as u32));
+    // Light that has bounced more than once, built a bounce per pass from cheaper rays, then
+    // added where the full-quality pass's rays hit something.
+    let further = (opts.bounces > 1).then(|| {
+        let rays = (opts.samples / 4).max(8);
+        let mut indirect = vec![[0.0f64; 3]; texels.len()];
+        for _ in 0..opts.bounces - 1 {
+            let total = Field::new(size, &tri_px, &tri_p, &texels, direct.iter().zip(&indirect).map(|(d, i)| add(*d, *i)));
+            indirect = per_texel(&texels, |_, t| tracer.gather(t.point, t.normal, face_of(t), t.index as u32, rays, &total));
         }
+        Field::new(size, &tri_px, &tri_p, &texels, indirect.into_iter())
+    });
+    let mut colors = per_texel(&texels, |k, t| {
+        tracer.light(t.point, t.normal, face_of(t), t.index as u32, direct[k], further.as_ref())
     });
 
     if opts.denoise {
@@ -840,7 +1014,8 @@ mod tests {
         let paints = paints(&mesh, opts).unwrap();
         let (tracer, _) = tracer(&mesh, scene.unit, &paints, opts);
         let up = Vec3::new(0.0, 0.0, 1.0);
-        0.5 * tracer.light(Vec3::new(0.0, 0.0, 0.1), up, up, 7)[0]
+        let p = Vec3::new(0.0, 0.0, 0.1);
+        0.5 * tracer.light(p, up, up, 7, tracer.direct_at(p, up, 7), None)[0]
     }
 
     #[test]
@@ -970,5 +1145,31 @@ mod tests {
         let half = merged.faces.len() / 2;
         let ratio = area(half..merged.faces.len()) / area(0..half);
         assert!((ratio - 9.0).abs() < 0.5, "b should get 3x3 the area of a, got {ratio}");
+    }
+
+    #[test]
+    fn more_bounces_light_a_closed_room_more_and_converge() {
+        // A pale room lit through a small window: most of it sees only bounced light.
+        let src = "floor = box(4, 4, 0.2, z0=-0.2) | mat(\"pale\", color=(0.8, 0.8, 0.8))
+roof = box(4, 4, 0.2, z0=2) | mat(\"pale\", color=(0.8, 0.8, 0.8))
+n = box(4, 0.2, 2, at=(0, 2.1, 0)) | mat(\"pale\", color=(0.8, 0.8, 0.8))
+e = box(0.2, 4.4, 2, at=(2.1, 0, 0)) | mat(\"pale\", color=(0.8, 0.8, 0.8))
+w = box(0.2, 4.4, 2, at=(-2.1, 0, 0)) | mat(\"pale\", color=(0.8, 0.8, 0.8))
+sl = box(1.6, 0.2, 2, at=(-1.2, -2.1, 0)) | mat(\"pale\", color=(0.8, 0.8, 0.8))
+sr = box(1.6, 0.2, 2, at=(1.2, -2.1, 0)) | mat(\"pale\", color=(0.8, 0.8, 0.8))";
+        let mean = |bounces: u32| {
+            let opts = LightBakeOptions { bounces, ao: 0.0, views: vec![[0.0, 0.0, 1.0]], ..quick() };
+            let out = bake_light_scene(&room(src), &opts).unwrap();
+            let img = image::load_from_memory(&out.png).unwrap().to_rgb8();
+            let lit: Vec<f64> = img.pixels().filter(|p| p.0 != [0, 0, 0]).map(|p| linear(f64::from(p.0[1]) / 255.0)).collect();
+            lit.iter().sum::<f64>() / lit.len() as f64
+        };
+        let (one, two, four, eight) = (mean(1), mean(2), mean(4), mean(8));
+        assert!(two > one * 1.2, "{one} -> {two}");
+        assert!(four > two, "{two} -> {four}");
+        // Each bounce adds less: 4 is most of the way to 8.
+        assert!(eight < four * 1.1, "{four} -> {eight}");
+        let bad = LightBakeOptions { bounces: 0, ..quick() };
+        assert!(bake_light_scene(&room(src), &bad).is_err());
     }
 }

@@ -736,7 +736,7 @@ fn run_compile(args: &[String]) -> ExitCode {
 }
 
 const BAKE_LIGHT_USAGE: &str = "usage: sculta-gamedev bake-light <room.sculta|glb> --out <file.glb>
-  [--size 1024] [--samples 64] [--ao 0.5] [--ao-distance 1]
+  [--size 1024] [--samples 64] [--bounces 4] [--ao 0.5] [--ao-distance 1]
   [--sun azimuth,elevation,strength] [--sun-color r,g,b] [--sky r,g,b,strength]
   [--light x,y,z,power[,r,g,b]]... [--view x,y,z]... [--texel-scale part=N]... [--png atlas.png]
   [--texture material=folder]... [--box-uv metres] [--no-denoise]";
@@ -770,6 +770,7 @@ fn bake_light_command(args: &[String]) -> Result<(), String> {
             "--box-uv" => opts.box_uv_meters = one()?,
             "--size" => opts.size = one()? as u32,
             "--samples" => opts.samples = one()? as u32,
+            "--bounces" => opts.bounces = one()? as u32,
             "--ao" => opts.ao = one()?,
             "--ao-distance" => opts.ao_distance = one()?,
             "--sun" => {

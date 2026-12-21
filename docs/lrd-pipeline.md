@@ -103,9 +103,18 @@ sculta-gamedev bake-light room.sculta --out room_baked.glb --light 0,0,2.4,40,1,
 ```
 
 The result is one mesh with one unlit material, so Godot draws it with no lights. It traces a sun, a sky,
-point lights, emissive materials, one bounce and ambient occlusion. Units follow the old Blender bake:
+point lights, emissive materials, bounced light and ambient occlusion. Units follow the old Blender bake:
 sun strength 3 and sky `0.6,0.7,0.85,0.7` by default, `--light x,y,z,power[,r,g,b]` in model coordinates.
-`--size` (1024), `--samples` (64), `--ao` (0.5) and `--ao-distance` (1) trade quality for time.
+`--size` (1024), `--samples` (64), `--bounces` (4), `--ao` (0.5) and `--ao-distance` (1) trade quality for time.
+
+Light bounces 4 times by default, as in Cycles. Against Cycles 5.3 on a test room lit through a window,
+sun, sky and a 100 W lamp land within about 6% everywhere, indoors included. The remaining 3-4% on surfaces in
+direct light is Blender's Principled BSDF sending that much to its specular layer, which a diffuse
+lightmap leaves out. `--bounces 1` gives the old result, which was up to 5 times too dark in corners
+lit only by bounced light; each bounce past the first adds a pass of a quarter of `--samples` rays
+(4 bounces took the test room from 7 s to 12 s). Note that the old Blender script multiplied its AO
+into gamma-encoded pixels with Cycles' AO distance, which darkened even sunlit floors to about a
+quarter, so its atlases were darker than either bake's lighting.
 Parts ending in `_col`, `-col` or `colonly` are kept as they are and not baked (`.sculta` input only).
 The bake samples base-colour and emissive textures: those in a `.glb` input, or `--texture <material>=<folder>`
 (faces without UVs are box-projected, one repeat per `--box-uv` metres, default 1). The traced light is
