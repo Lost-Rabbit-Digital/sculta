@@ -65,7 +65,7 @@ fn print_help() {
          \x20 sculta-gamedev batch <inputs...> --out-dir <dir> [--jobs N] [--engine ...] [--quantize]\n\
          \x20                       [--bake-maps N] [--tscn] [--manifest] [--qa] [--json]\n\
          \x20 sculta-gamedev bake-light <room.sculta|glb> --out <file.glb> [--size N] [--samples N] [--ao S]\n\
-         \x20                          [--sun az,el,strength] [--sky r,g,b,strength] [--light x,y,z,power]...\n\
+         \x20                          [--sun az,el,strength] [--sky r,g,b,strength] [--light x,y,z,power]... [--view x,y,z]...\n\
          \x20 sculta-gamedev lods <input> [--engine ...] [--ratios 0.5,0.25] [--out <file.glb>] [--json]\n\
          \x20 sculta-gamedev collider <input> [--engine ...] [--kind decomp|hull|box|sphere|capsule]\n\
          \x20                          [--max-hulls N] [--out <file.glb>] [--json]\n\
@@ -738,7 +738,7 @@ fn run_compile(args: &[String]) -> ExitCode {
 const BAKE_LIGHT_USAGE: &str = "usage: sculta-gamedev bake-light <room.sculta|glb> --out <file.glb>
   [--size 1024] [--samples 64] [--ao 0.5] [--ao-distance 1]
   [--sun azimuth,elevation,strength] [--sun-color r,g,b] [--sky r,g,b,strength]
-  [--light x,y,z,power[,r,g,b]]... [--png atlas.png]
+  [--light x,y,z,power[,r,g,b]]... [--view x,y,z]... [--texel-scale part=N]... [--png atlas.png]
   [--texture material=folder]... [--box-uv metres] [--no-denoise]";
 
 fn numbers(text: &str, flag: &str) -> Result<Vec<f64>, String> {
@@ -799,6 +799,17 @@ fn bake_light_command(args: &[String]) -> Result<(), String> {
                 };
                 opts.lights.push(sculta_gamedev::light::PointLight { position: [v[0], v[1], v[2]], color, power: v[3] });
             }
+            "--texel-scale" => {
+                let (part, scale) = value.split_once('=').ok_or("--texel-scale needs part=N")?;
+                let scale = scale.trim().parse::<f64>().map_err(|_| format!("--texel-scale needs a number, got '{scale}'"))?;
+                opts.texel_scales.push((part.trim().to_string(), scale));
+            }
+            "--view" => {
+                let [x, y, z] = numbers(value, flag)?[..] else {
+                    return Err("--view needs x,y,z".into());
+                };
+                opts.views.push([x, y, z]);
+            }
             other => return Err(format!("unknown option '{other}'\n{BAKE_LIGHT_USAGE}")),
         }
     }
@@ -816,10 +827,11 @@ fn bake_light_command(args: &[String]) -> Result<(), String> {
         std::fs::write(&png, &baked.png).map_err(|e| format!("write {png}: {e}"))?;
     }
     println!(
-        "BAKED {out}: {size}px atlas, {} texels, {} triangles, {} charts, {} colliders [{:.1}s]",
+        "BAKED {out}: {size}px atlas, {} texels, {} triangles, {} charts, {} unseen faces left out, {} colliders [{:.1}s]",
         baked.texels,
         baked.triangles,
         baked.charts,
+        baked.unseen_faces,
         baked.colliders.len(),
         started.elapsed().as_secs_f64(),
         size = baked.size,

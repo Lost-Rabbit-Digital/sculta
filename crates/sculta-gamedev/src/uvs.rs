@@ -329,6 +329,19 @@ pub fn unwrap_hullyeah_atlas(
     map_res: u32,
     gutter_px: f64,
 ) -> (Vec<Vec<[f32; 2]>>, LightmapUv1Report) {
+    unwrap_hullyeah_atlas_scaled(mesh, max_angle_deg, map_res, gutter_px, &[])
+}
+
+/// [`unwrap_hullyeah_atlas`] with a texel density factor per face: a chart takes the factor of
+/// its first face and is drawn that many times larger in each direction. Empty means 1 everywhere.
+#[must_use]
+pub fn unwrap_hullyeah_atlas_scaled(
+    mesh: &PolyMesh,
+    max_angle_deg: f64,
+    map_res: u32,
+    gutter_px: f64,
+    face_scale: &[f64],
+) -> (Vec<Vec<[f32; 2]>>, LightmapUv1Report) {
     let res = map_res.max(32);
     let gutter_px = gutter_px.clamp(1.0, (f64::from(res) * 0.08).max(1.0));
     let margin = (gutter_px / f64::from(res)).clamp(0.002, 0.05);
@@ -382,7 +395,7 @@ pub fn unwrap_hullyeah_atlas(
     // Evaluate only the Top-2 `int8` policy-ranked configs (6x faster than 12-config sweep!)
     for &ci in order.iter().take(2) {
         let (tri_uvs, rep) =
-            unwrap_with_config(mesh, &flat, &ctx, max_angle_deg, margin, res, gutter_px, ci);
+            unwrap_with_config(mesh, &flat, &ctx, max_angle_deg, margin, res, gutter_px, ci, face_scale);
         let obj = rep.utilization - 0.08 * rep.texel_cv;
         if obj > best_obj {
             best_obj = obj;
@@ -439,6 +452,7 @@ fn unwrap_with_config(
     map_res: u32,
     gutter_px: f64,
     cfg_idx: usize,
+    face_scale: &[f64],
 ) -> (Vec<[Vec2; 3]>, LightmapUv1Report) {
     let cfg: UvConfig = UV_CONFIGS[cfg_idx];
     let n = flat.tris.len();
@@ -632,6 +646,16 @@ fn unwrap_with_config(
 
         if needs_relax && c_tris.len() >= 2 && c_tris.len() <= 8000 {
             relax_chart_arap(&mesh.verts, &flat.tris, &c_tris, &mut raw_uvs, 8);
+        }
+        let scale = face_scale
+            .get(flat.tri_face[c_tris[0]])
+            .copied()
+            .filter(|s| s.is_finite() && *s > 0.0)
+            .unwrap_or(1.0);
+        if scale != 1.0 {
+            for uv in raw_uvs.iter_mut().flatten() {
+                *uv = Vec2::new(uv.x * scale, uv.y * scale);
+            }
         }
 
         let base_chart = build_obb_chart(c_tris, raw_uvs);

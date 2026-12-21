@@ -174,8 +174,20 @@ impl TriBvh {
         let inv_dir = Vec3::new(inv(dir.x), inv(dir.y), inv(dir.z));
         let mut far = t_max;
         let mut best = None;
-        let mut stack = vec![0_u32];
-        while let Some(ni) = stack.pop() {
+        // Fixed stack on the call's frame: this runs for every ray, so it must not allocate.
+        // A tree deeper than the array spills to the heap, which never happens in practice.
+        let mut stack = [0_u32; 64];
+        let mut sp = 1usize;
+        let mut spill: Vec<u32> = Vec::new();
+        loop {
+            let ni = if let Some(ni) = spill.pop() {
+                ni
+            } else if sp > 0 {
+                sp -= 1;
+                stack[sp]
+            } else {
+                break;
+            };
             let node = self.nodes[ni as usize];
             let (a, b) = ((node.bmin - orig), (node.bmax - orig));
             let (x0, x1) = (a.x * inv_dir.x, b.x * inv_dir.x);
@@ -187,8 +199,21 @@ impl TriBvh {
                 continue;
             }
             if node.count == 0 {
-                stack.push(node.left);
-                stack.push(node.right);
+                // Visit the nearer child first, so `far` shrinks before the other is tested.
+                let ahead = |i: u32| {
+                    let n = self.nodes[i as usize];
+                    ((n.bmin + n.bmax) * 0.5 - orig).dot(dir)
+                };
+                let (near, away) =
+                    if ahead(node.left) <= ahead(node.right) { (node.left, node.right) } else { (node.right, node.left) };
+                for child in [away, near] {
+                    if sp < stack.len() && spill.is_empty() {
+                        stack[sp] = child;
+                        sp += 1;
+                    } else {
+                        spill.push(child);
+                    }
+                }
                 continue;
             }
             for tri in &self.tris[node.start as usize..(node.start + node.count) as usize] {

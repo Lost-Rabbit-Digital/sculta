@@ -113,6 +113,21 @@ denoised, textures are not (`--no-denoise` turns it off). A `--texture` folder's
 tilts the baked light; roughness changes nothing in a diffuse bake and `orm` is not read. A `.glb` input is merged
 into one mesh first, so prefer the `.sculta`.
 
+On a big room the atlas runs out of texels: a 40 × 30 m hall at 1024 px gets about 7 cm per texel, and
+a 1 m crate gets about 15 texels across a face. Two options spend the texels where the player looks:
+
+- `--view x,y,z` (repeatable) marks places the player can stand. Faces none of them can see, such as the
+  outsides of the walls and roof and the bottoms of crates, still cast shadows and bounce light but get no
+  atlas space and are left out of the output. On that hall, five views at eye height left out 495 faces,
+  and the floor and walls got about 1.4 times the texels in each direction. Put a view anywhere the player
+  goes; a face seen only from somewhere else will be missing.
+- `--texel-scale part=N` gives a part (and its copies `part_1`, `part.2`...) N times the texels in each
+  direction, from 0.1 to 16. Area grows as N², so 1.5 to 2 is usually enough: on that hall, with the
+  views, `crates=1.5` doubled the crates' texels across and left the floor 1.3 times; `crates=2.5` took
+  half the atlas.
+
+![Atlas of the hall before and after](assets/bake-atlas-views.jpg)
+
 ## Rigging a Sculta model
 
 Sculta writes the skinned model itself; Blender is not needed:

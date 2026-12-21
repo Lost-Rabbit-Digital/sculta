@@ -8,7 +8,7 @@
 use crate::bake::encode_rgb_png;
 use crate::bvh::TriBvh;
 use crate::textures::TextureSet;
-use crate::uvs::{project_box_uv0, unwrap_hullyeah_atlas};
+use crate::uvs::{project_box_uv0, unwrap_hullyeah_atlas_scaled};
 use crate::{GameError, Result};
 use sculta_core::export_opts::{patch_glb_json, write_glb_nodes, GlbNode};
 use sculta_core::math::Vec3;
@@ -51,6 +51,13 @@ pub struct LightBakeOptions {
     pub box_uv_meters: f64,
     /// Smooth the traced light (not the textures) to remove sampling noise.
     pub denoise: bool,
+    /// Places the player can stand, in model coordinates (Z up). When any are given, faces that
+    /// none of them can see still cast shadows and bounce light but get no atlas space and are
+    /// left out of the output: the outsides of a room's walls and roof, the bottoms of crates.
+    pub views: Vec<[f64; 3]>,
+    /// Texel density per part, by name: `("crates", 2.0)` gives the part named `crates` (and
+    /// `crates_1`, `crates.2`...) twice the texels in each direction. Everything else is 1.
+    pub texel_scales: Vec<(String, f64)>,
 }
 
 impl Default for LightBakeOptions {
@@ -71,6 +78,8 @@ impl Default for LightBakeOptions {
             textures: Vec::new(),
             box_uv_meters: 1.0,
             denoise: true,
+            views: Vec::new(),
+            texel_scales: Vec::new(),
         }
     }
 }
@@ -83,6 +92,8 @@ pub struct LightBake {
     pub texels: usize,
     pub triangles: usize,
     pub charts: usize,
+    /// Faces left out because no view sees them.
+    pub unseen_faces: usize,
     /// Collider parts carried over as they were, unbaked.
     pub colliders: Vec<String>,
 }
@@ -97,11 +108,13 @@ fn is_collider(name: &str) -> bool {
 pub fn bake_light_scene(scene: &Scene, opts: &LightBakeOptions) -> Result<LightBake> {
     let mut visible = Vec::new();
     let mut colliders = Vec::new();
+    let mut face_scale = Vec::new();
     for node in scene.placed_nodes() {
         let mesh = node.world_mesh().into_owned();
         if is_collider(node.name) {
             colliders.push((node.name.to_string(), mesh));
         } else {
+            face_scale.extend(std::iter::repeat_n(texel_scale(node.name, opts), mesh.faces.len()));
             visible.push(mesh);
         }
     }
@@ -113,7 +126,18 @@ pub fn bake_light_scene(scene: &Scene, opts: &LightBakeOptions) -> Result<LightB
     for part in parts {
         merged.append_mesh(&part);
     }
-    bake_merged(&merged, normals, &colliders, scene.unit, opts)
+    bake_merged(&merged, normals, &face_scale, &colliders, scene.unit, opts)
+}
+
+/// The texel scale `opts` gives a part: its own name, or a name it continues with `_`, `.` or `-`.
+fn texel_scale(name: &str, opts: &LightBakeOptions) -> f64 {
+    opts.texel_scales
+        .iter()
+        .find(|(part, _)| {
+            name.strip_prefix(part.as_str())
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with(['_', '.', '-']))
+        })
+        .map_or(1.0, |&(_, scale)| scale)
 }
 
 /// Radius of a point light in metres.
@@ -228,6 +252,38 @@ fn disk(i: u32, n: u32, turn: f64) -> (f64, f64) {
 }
 
 impl Tracer<'_> {
+    /// Which faces some view can see. With no views, all of them.
+    fn seen_faces(&self, mesh: &PolyMesh, corners: &Corners) -> Vec<bool> {
+        let mut seen = vec![self.opts.views.is_empty(); mesh.faces.len()];
+        if self.opts.views.is_empty() {
+            return seen;
+        }
+        let views: Vec<Vec3> = self.opts.views.iter().map(|&v| Vec3::from_array(v)).collect();
+        // A grid of points over each triangle, so a face seen only past an obstacle still counts.
+        const STEPS: usize = 6;
+        for (ti, &(fi, tri)) in corners.iter().enumerate() {
+            if seen[fi] {
+                continue;
+            }
+            let p = tri.map(|k| mesh.verts[mesh.faces[fi].verts[k]]);
+            let surface = &self.surfaces[ti];
+            let n = surface.normal;
+            seen[fi] = (0..=STEPS).any(|i| {
+                (0..=STEPS - i).any(|j| {
+                    // Pulled in from the edges, so a point is not on the neighbouring face too.
+                    let (a, b) = ((i as f64 + 0.1) / (STEPS as f64 + 0.3), (j as f64 + 0.1) / (STEPS as f64 + 0.3));
+                    let point = p[0] + (p[1] - p[0]) * a + (p[2] - p[0]) * b;
+                    views.iter().any(|&v| {
+                        let facing = n.dot(v - point);
+                        let side = if facing >= 0.0 { 1.0 } else { -1.0 };
+                        (facing > 0.0 || surface.double_sided) && self.visible(point + n * (self.bias * 4.0 * side), v)
+                    })
+                })
+            });
+        }
+        seen
+    }
+
     /// Whether `target` is in sight. Glowing surfaces do not block, so a light can sit inside
     /// or against the bulb that represents it.
     fn visible(&self, origin: Vec3, target: Vec3) -> bool {
@@ -513,12 +569,13 @@ pub fn bake_light(
     unit: Unit,
     opts: &LightBakeOptions,
 ) -> Result<LightBake> {
-    bake_merged(mesh, mesh.compute_corner_normals(), colliders, unit, opts)
+    bake_merged(mesh, mesh.compute_corner_normals(), &[], colliders, unit, opts)
 }
 
 fn bake_merged(
     mesh: &PolyMesh,
     normals: Vec<Vec<Vec3>>,
+    face_scale: &[f64],
     colliders: &[(String, PolyMesh)],
     unit: Unit,
     opts: &LightBakeOptions,
@@ -532,18 +589,33 @@ fn bake_merged(
     if !(1..=1024).contains(&opts.samples) {
         return Err(GameError::InvalidOption("samples must be 1 to 1024".into()));
     }
+    if opts.texel_scales.iter().any(|(_, s)| !(0.1..=16.0).contains(s)) {
+        return Err(GameError::InvalidOption("a texel scale must be 0.1 to 16".into()));
+    }
     let size = opts.size as usize;
-    let (uvs, report) = unwrap_hullyeah_atlas(mesh, 66.0, opts.size, 4.0);
     let paints = paints(mesh, opts)?;
     let (tracer, corners) = tracer(mesh, unit, &paints, opts);
+    let seen = tracer.seen_faces(mesh, &corners);
+    let mut kept = mesh.clone();
+    kept.faces = mesh.faces.iter().zip(&seen).filter(|(_, &s)| s).map(|(f, _)| f.clone()).collect();
+    if kept.faces.is_empty() {
+        return Err(GameError::InvalidGeometry("no face can be seen from the views".into()));
+    }
+    let kept_scale: Vec<f64> =
+        face_scale.iter().zip(&seen).filter(|(_, &s)| s).map(|(&x, _)| x).collect();
+    let (kept_uvs, report) = unwrap_hullyeah_atlas_scaled(&kept, 66.0, opts.size, 4.0, &kept_scale);
+    let mut kept_uvs = kept_uvs.into_iter();
+    let uvs: Vec<Option<Vec<[f32; 2]>>> =
+        seen.iter().map(|&s| if s { kept_uvs.next() } else { None }).collect();
     let box_uvs = project_box_uv0(mesh, opts.box_uv_meters / unit.meters_per_unit());
 
     // Which surface point each texel stands for.
     let mut texels = Vec::new();
     let mut filled = vec![false; size * size];
     for (ti, &(fi, tri)) in corners.iter().enumerate() {
+        let Some(face_uvs) = &uvs[fi] else { continue };
         let uv = tri.map(|k| {
-            let [u, v] = uvs[fi][k];
+            let [u, v] = face_uvs[k];
             (f64::from(u) * size as f64, (1.0 - f64::from(v)) * size as f64)
         });
         let p = tri.map(|k| mesh.verts[mesh.faces[fi].verts[k]]);
@@ -640,11 +712,12 @@ fn bake_merged(
     dilate(size, &mut filled, &mut rgb, 8);
     let png = encode_rgb_png(opts.size, opts.size, &rgb);
 
-    let mut baked = mesh.clone();
-    for (face, uv) in baked.faces.iter_mut().zip(uvs) {
+    let mut baked = kept;
+    for (face, uv) in baked.faces.iter_mut().zip(uvs.into_iter().flatten()) {
         face.uvs = uv;
         face.mat_id = 0;
     }
+    baked.compact_unused_verts();
     baked.materials = vec![Material {
         name: "baked".into(),
         color: [1.0; 4],
@@ -689,6 +762,7 @@ fn bake_merged(
         texels: texels.len(),
         triangles: corners.len(),
         charts: report.chart_count,
+        unseen_faces: seen.iter().filter(|&&s| !s).count(),
         colliders: colliders.iter().map(|(n, _)| n.clone()).collect(),
     })
 }
@@ -839,5 +913,62 @@ mod tests {
         // A glowing bulb around the light must not black it out.
         let bulb = format!("{room_src}\nbulb = sphere(0.2) | move(0, 0, 0.8) | mat(\"bulb\", color=(1, 1, 1), emissive=(1, 1, 1))");
         assert!(floor_top(&bulb, &lamp) > bright * 0.8);
+    }
+
+    #[test]
+    fn views_leave_out_faces_no_one_sees_and_give_the_rest_more_texels() {
+        let src = "floor = box(4, 4, 0.2, z0=-0.2)\ncrate = box(1, 1, 1, z0=0)";
+        let all = bake_light_scene(&room(src), &quick()).unwrap();
+        assert_eq!(all.unseen_faces, 0);
+        // From in front and above: the bottoms, the crate's back and the floor's far sides are hidden.
+        let opts = LightBakeOptions { views: vec![[0.0, -1.5, 1.5]], ..quick() };
+        let seen = bake_light_scene(&room(src), &opts).unwrap();
+        assert!(seen.unseen_faces >= 5, "{}", seen.unseen_faces);
+        assert!(seen.charts < all.charts);
+        assert!(seen.texels as f64 > all.texels as f64 * 1.1, "{} vs {}", seen.texels, all.texels);
+        // A view inside a solid sees nothing.
+        let opts = LightBakeOptions { views: vec![[0.0, 0.0, 0.5]], ..quick() };
+        assert!(bake_light_scene(&room("crate = box(1, 1, 1, z0=0)"), &opts).is_err());
+    }
+
+    #[test]
+    fn a_texel_scale_matches_a_part_and_its_numbered_copies() {
+        let opts = LightBakeOptions { texel_scales: vec![("crate".into(), 2.0)], ..quick() };
+        assert_eq!(texel_scale("crate", &opts), 2.0);
+        assert_eq!(texel_scale("crate_3", &opts), 2.0);
+        assert_eq!(texel_scale("crate.1", &opts), 2.0);
+        assert_eq!(texel_scale("crates", &opts), 1.0);
+        assert_eq!(texel_scale("floor", &opts), 1.0);
+        let bad = LightBakeOptions { texel_scales: vec![("crate".into(), 0.0)], ..quick() };
+        assert!(bake_light_scene(&room("crate = box(1, 1, 1)"), &bad).is_err());
+    }
+
+    #[test]
+    fn a_texel_scale_gives_a_part_that_much_more_atlas() {
+        let scene = room("a = box(1, 1, 1)\nb = box(1, 1, 1, at=(3, 0, 0))");
+        let mut merged = PolyMesh::default();
+        let mut scale = Vec::new();
+        for node in scene.placed_nodes() {
+            let mesh = node.world_mesh().into_owned();
+            scale.extend(std::iter::repeat_n(if node.name == "b" { 3.0 } else { 1.0 }, mesh.faces.len()));
+            merged.append_mesh(&mesh);
+        }
+        let (uvs, _) = unwrap_hullyeah_atlas_scaled(&merged, 66.0, 512, 4.0, &scale);
+        let area = |range: std::ops::Range<usize>| -> f64 {
+            range
+                .map(|fi| {
+                    let p = &uvs[fi];
+                    (1..p.len() - 1)
+                        .map(|k| {
+                            let (a, b, c) = (p[0], p[k], p[k + 1]);
+                            0.5 * f64::from((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])).abs()
+                        })
+                        .sum::<f64>()
+                })
+                .sum()
+        };
+        let half = merged.faces.len() / 2;
+        let ratio = area(half..merged.faces.len()) / area(0..half);
+        assert!((ratio - 9.0).abs() < 0.5, "b should get 3x3 the area of a, got {ratio}");
     }
 }
