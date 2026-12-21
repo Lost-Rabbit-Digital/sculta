@@ -12,7 +12,10 @@ fn eval(args: &[&str], script: &str) -> (Option<i32>, String) {
         .stderr(Stdio::piped())
         .spawn()
         .expect("sculta starts");
-    child.stdin.take().expect("stdin is piped").write_all(script.as_bytes()).expect("script is written");
+    // A rejected flag can end the process before it reads the script: a broken pipe is fine then.
+    if let Err(e) = child.stdin.take().expect("stdin is piped").write_all(script.as_bytes()) {
+        assert_eq!(e.kind(), std::io::ErrorKind::BrokenPipe, "script is written: {e}");
+    }
     let out = child.wait_with_output().expect("sculta finishes");
     let text = [out.stdout, out.stderr].concat();
     let text = String::from_utf8_lossy(&text).into_owned();
