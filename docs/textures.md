@@ -15,7 +15,7 @@ sculta eval --scene --out wall.glb wall.sculta
 
 | `mat()` argument | Meaning |
 | --- | --- |
-| `texture` | A [built-in surface](#built-in-surfaces), a `.tcgraph` recipe (below), a folder with `*basecolor.png`, `*normal.png` and `*orm.png` (any of the three), or one PNG or JPEG for the colour. Paths are found the way `load()` finds them |
+| `texture` | A [built-in surface](#built-in-surfaces), a `.tcgraph` recipe (below), a folder with `*basecolor.png`, `*normal.png` and `*orm.png` (any of the three; [one folder can serve several materials](#one-folder-for-several-materials)), or one PNG or JPEG for the colour. Paths are found the way `load()` finds them |
 | `tile` | Width of one repeat in the scene's unit. Default: what the recipe states, or 1 m |
 | `texture_size` | Width in pixels a recipe is made at. Default: the recipe's own |
 | `seed` | Another surface of the same recipe |
@@ -127,7 +127,7 @@ sculta-texture cook examples/textures/brick.tcgraph --out brick
 sculta-gamedev compile wall.sculta --out wall.glb --box-uv 2 --texture brick=brick
 ```
 
-The last command puts the maps on every part with `mat("brick")`, repeating every 2 m. Use one folder per material: `--texture` stops when a folder holds two sets.
+The last command puts the maps on every part with `mat("brick")`, repeating every 2 m. A folder may hold the maps of [several materials](#one-folder-for-several-materials).
 
 | File | Recipe output | Contents |
 | --- | --- | --- |
@@ -145,6 +145,16 @@ Only the maps a recipe has outputs for are written. If it has some of the three 
 | `--set <name>=<value>` | Sets a parameter the recipe exposes, such as `--set rows=12` |
 | `--retro` | Only the colours, 64 pixels wide (or `--size`) in 16 colours |
 | `--name <name>` | Start of the file names. Default: the recipe's file name |
+
+### One folder for several materials
+
+TextureCraft exports all the texture sets of a model into one folder. Name that folder for each material:
+
+```sh
+sculta-gamedev compile crate.glb --out crate_game.glb --texture wood=maps --texture metal=maps
+```
+
+As soon as a folder has two files of one kind, only those named after the material count: `mesh_wood_albedo.png` or `wood_albedo.png` for `wood`, but not `mesh_dark_wood_albedo.png`. Capitals do not matter, and `Metal 01` is `Metal_01` in a file name. A material that is not in the folder, or is in it twice, is an error. `mat("wood", texture="maps")` in a script works the same way.
 
 ## Writing a recipe
 

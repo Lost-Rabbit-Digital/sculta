@@ -19,9 +19,10 @@ pub struct TextureSet {
 
 impl TextureSet {
     /// Reads `*basecolor.png` (or `*albedo.png`), `*normal.png` and `*orm.png` (or
-    /// `*occlusionroughnessmetallic.png`, the name glTF export presets use) from `dir`.
+    /// `*occlusionroughnessmetallic.png`, the name glTF export presets use) from `dir`,
+    /// which may hold the maps of other materials too.
     pub fn from_dir(material: &str, dir: &Path) -> Result<Self, String> {
-        let files = sculta_core::map_files::MapFiles::from_dir(dir)?;
+        let files = sculta_core::map_files::MapFiles::from_dir(dir, material)?;
         let owned = |map: Option<std::sync::Arc<[u8]>>| map.map(|bytes| bytes.to_vec());
         Ok(Self {
             material: material.to_string(),
