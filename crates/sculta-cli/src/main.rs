@@ -44,6 +44,9 @@ const SHOT_HELP: &str = r#"OPTIONS:
                        each frame is split into bands
   --changed            Skip frames whose inputs are unchanged and whose file exists
                        (per-frame keys are kept in a keys file beside the frames)
+  --cook DIR           Write the models to DIR with the look of the shot's "materials" at its first
+                       frame (tiles, procedural, wear) baked into their images, for a game
+  --texture-size PX    Width of each cooked image (default 2048)
   --draft              2 samples and shadow maps of at most 1024, for look checks
   --nearest            Hard-edged texels instead of smoothed ones, for pixel-art textures
                        (as "texture_filter": "nearest" in the shot file)
@@ -94,7 +97,7 @@ fn command_usage(cmd: &str) -> Option<String> {
         ),
         "inspect" => "[--unit|-u m|cm|mm|um|in|ft] [--yup|--no-yup] [--json] <file.(glb|obj|stl)>".into(),
         "spec" => "[--dialect|-d pipe|compact] [--topic|-t TOPIC | TOPIC] [--gbnf]".into(),
-        "shot" => "SHOT.json ((--out|-o) PATTERN | --sheet FILE.png) [--frames A..B|N[,..]] [--per-camera N] [--cols N] [--cell-width PX] [--threads N] [--changed] [--draft] [--nearest] [--ps1|--photoreal] [--timings] [--audio FILE.wav] [--compare PATTERN]".into(),
+        "shot" => "SHOT.json ((--out|-o) PATTERN | --sheet FILE.png | --cook DIR [--texture-size PX]) [--frames A..B|N[,..]] [--per-camera N] [--cols N] [--cell-width PX] [--threads N] [--changed] [--draft] [--nearest] [--ps1|--photoreal] [--timings] [--audio FILE.wav] [--compare PATTERN]".into(),
         "voice" => "ARGS...   (runs $SCULTA_VOICE or lrd-voice: say TEXT -o FILE.wav, lipsync FILE.wav, ...)".into(),
         "motion" => "list [WORDS | FILE.glb] [--json] | show CLIP[,CLIP..] [-o PNG] [--frames N] [--view V] [--size PX] [--on SCRIPT] [--from CLIP[,..]] | mannequin | pack".into(),
         "version" => return Some("sculta version | sculta --version | sculta -V".into()),

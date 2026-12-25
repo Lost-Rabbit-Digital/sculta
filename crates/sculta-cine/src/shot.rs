@@ -52,6 +52,9 @@ pub struct Shot {
     /// full-size texture as a hard-edged square (pixel art).
     #[serde(default = "linear")]
     pub texture_filter: String,
+    /// Use the normal and metallic-roughness images inside the models in this style too.
+    #[serde(default)]
+    pub model_maps: bool,
     /// Shutter in frames (Blender's motion blur Shutter); 0 = no motion blur.
     #[serde(default)]
     pub shutter: f32,
@@ -586,11 +589,21 @@ pub struct MatOverride {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Tile {
-    /// Folder with the images, named as ambientCG and Poly Haven do.
+    /// Folder with the images, named as ambientCG and Poly Haven do; or, as in
+    /// `mat(texture=)`, a built-in surface (`wood`), a `.tcgraph` recipe or one image.
     pub from: std::path::PathBuf,
-    /// Metres one tile covers.
-    #[serde(default = "one")]
-    pub size: f32,
+    /// Metres one tile covers. Unset: what a recipe states, else 1. Set once a scene is loaded.
+    #[serde(default)]
+    pub size: Option<f32>,
+    /// Shifts a recipe's random patterns.
+    #[serde(default)]
+    pub seed: u32,
+    /// Width a recipe is cooked at, in pixels.
+    #[serde(default)]
+    pub texture_size: Option<usize>,
+    /// Display sRGB colour, for a recipe that has one to choose; others are multiplied by it.
+    #[serde(default)]
+    pub color: Option<V3>,
     /// How deep the normal map looks, 1 as photographed.
     #[serde(default = "one")]
     pub bump: f32,
@@ -607,6 +620,19 @@ pub struct Tile {
     /// How much colour the colour image keeps before `tint`, 0 (grey)..=1.
     #[serde(default = "one")]
     pub saturation: f32,
+}
+
+impl Tile {
+    /// Whether `other` is made of the very same images.
+    pub(crate) fn same_images(&self, other: &Tile) -> bool {
+        let key = |t: &Tile| (t.from.clone(), t.seed, t.texture_size, t.color.map(|c| c.map(f32::to_bits)));
+        key(self) == key(other)
+    }
+
+    /// Metres one tile covers.
+    pub(crate) fn across(&self) -> f32 {
+        self.size.unwrap_or(1.0)
+    }
 }
 
 /// Weathering over a material's colour, after its textures and procedural:
@@ -1254,7 +1280,7 @@ impl Shot {
                     return Err(format!("material {name}: crack_width must be in 0..=0.5 and crack_depth at least 0"));
                 }
             }
-            if m.tiles.iter().any(|t| t.size <= 0.0 || t.bump < 0.0 || !(0.0..=t.size).contains(&t.depth) || t.tint.iter().any(|&c| c < 0.0) || !(0.0..=1.0).contains(&t.saturation)) {
+            if m.tiles.iter().any(|t| t.across() <= 0.0 || t.bump < 0.0 || !(0.0..=t.size.unwrap_or(f32::MAX)).contains(&t.depth) || t.tint.iter().any(|&c| c < 0.0) || !(0.0..=1.0).contains(&t.saturation)) {
                 return Err(format!("material {name}: tiles need a size above 0, a depth from 0 to that size, a saturation from 0 to 1, and bump and tint of 0 or more"));
             }
             if let Some(w) = &m.wear {

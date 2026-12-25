@@ -16,11 +16,13 @@ sculta-cine = { path = "../sculta-cine" }
 serde_json = "1.0"
 
 [features]
-default = ["recipes", "layers"]
+default = ["recipes", "layers", "cook"]
 # Cook the .tcgraph recipes named in `mat(texture=)`. Without it, Rust 1.82 is enough.
-recipes = ["sculta-core/recipes"]
+recipes = ["sculta-core/recipes", "sculta-cine/recipes"]
 # Bake the images of `layer()` materials. The same applies.
 layers = ["sculta-core/layers"]
+# `sculta shot --cook`. The same applies.
+cook = ["sculta-cine/cook"]
 
 [lints]
 workspace = true

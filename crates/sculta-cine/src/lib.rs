@@ -10,6 +10,8 @@
 pub mod atmos;
 mod decal;
 mod cache;
+#[cfg(feature = "cook")]
+pub mod cook;
 mod denoise;
 pub mod eye;
 mod fibre;
@@ -441,6 +443,12 @@ fn keep_embedded_alpha(mats: &mut [Mat]) -> Result<(), String> {
 
 /// Load every model the shot names (relative to `root`) and apply its cull rules.
 pub fn load_scene(shot: &Shot, root: &Path) -> Result<Scene, String> {
+    load_scene_as(shot, root, false)
+}
+
+/// As [`load_scene`]. Or, `at_rest`, only the models: each whole, as its file has it rather than
+/// as a clip poses it, with its own normals and all its images.
+fn load_scene_as(shot: &Shot, root: &Path, at_rest: bool) -> Result<Scene, String> {
     let mut scene = Scene::new();
     let bg = shot.background.map(srgb_to_linear);
     scene.sky = match &shot.world {
@@ -461,15 +469,15 @@ pub fn load_scene(shot: &Shot, root: &Path) -> Result<Scene, String> {
         // A model with a clip, or with a mouth or face shapes that talk, is posed again every frame.
         // So is one that default morph weights shape, which the plain importer does not read.
         let (talking, shapes) = (speech::prefixes(shot, m.group.as_deref()), speech::shapes(shot, m.group.as_deref()));
-        let bytes = if m.clip.is_some() || !talking.is_empty() { Some(std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?) } else { None };
+        let bytes = if at_rest || m.clip.is_some() || !talking.is_empty() { Some(std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?) } else { None };
         let talks = |b: &[u8]| skin::has_node(b, &talking).and_then(|part| Ok(part || skin::has_shape(b, &shapes)?)).map_err(|e| format!("{}: {e}", path.display()));
         let posed = match bytes {
-            Some(b) if m.clip.is_some() || talks(&b)? || skin::has_default_weights(&b) => Some(b),
+            Some(b) if at_rest || m.clip.is_some() || talks(&b)? || skin::has_default_weights(&b) => Some(b),
             _ => std::fs::read(&path).ok().filter(|b| skin::has_default_weights(b)),
         };
         if let Some(bytes) = posed {
             let start = m.clip.as_ref().and_then(|c| c.start).unwrap_or(shot.frames[0] as f32);
-            skin::load(&mut scene, &bytes, m.clip.as_ref(), start, m.group.clone(), shot.fps, shot.frames[0] as f32)
+            skin::load(&mut scene, &bytes, m.clip.as_ref().filter(|_| !at_rest), start, m.group.clone(), shot.fps, shot.frames[0] as f32)
                 .map_err(|e| format!("{}: {e}", path.display()))?;
         } else {
             let parts = sculta_core::import::read_glb_parts_file(&path, None)
@@ -479,7 +487,7 @@ pub fn load_scene(shot: &Shot, root: &Path) -> Result<Scene, String> {
             }
         }
         set_alpha_modes(&mut scene.mats[first_mat..], shot, &path)?;
-        if shot.real.is_some() {
+        if at_rest || shot.model_maps || shot.real.is_some() {
             let fail = |e: String| format!("{}: {e}", path.display());
             let bytes = std::fs::read(&path).map_err(|e| fail(e.to_string()))?;
             for (name, maps) in skin::relief(&bytes).map_err(fail)? {
@@ -513,10 +521,10 @@ pub fn load_scene(shot: &Shot, root: &Path) -> Result<Scene, String> {
         }
     }
     let mut people = Vec::new();
-    for who in shot.real.iter().flat_map(|r| &r.humans) {
+    for who in shot.real.iter().flat_map(|r| &r.humans).filter(|_| !at_rest) {
         people.push((who, human::load(&mut scene, who, root).map_err(|e| format!("photoreal.humans {}: {e}", who.name))?));
     }
-    if !shot.speech.is_empty() {
+    if !at_rest && !shot.speech.is_empty() {
         speech::attach(&mut scene, shot, root)?;
         skin::pose(&mut scene, shot.fps, shot.frames[0] as f32);
     }
@@ -547,11 +555,20 @@ pub fn load_scene(shot: &Shot, root: &Path) -> Result<Scene, String> {
         }
     }
     keep_embedded_alpha(&mut scene.mats)?;
-    let mut folders: Vec<_> = shot.materials.values().flat_map(|m| m.tiles.iter().map(|t| root.join(&t.from))).collect();
-    folders.sort();
-    folders.dedup();
-    let sets = par_map(&folders, |dir| tex::PbrMaps::folder(dir).map(std::sync::Arc::new));
-    let sets = folders.into_iter().zip(sets).map(|(d, s)| Ok((d, s?))).collect::<Result<std::collections::HashMap<_, _>, String>>()?;
+    let mut wanted: Vec<&shot::Tile> = Vec::new();
+    for t in shot.materials.values().flat_map(|m| &m.tiles) {
+        if !wanted.iter().any(|w| w.same_images(t)) {
+            wanted.push(t);
+        }
+    }
+    let sets = par_map(&wanted, |t| tex::PbrMaps::tile(t, root));
+    let sets = wanted.into_iter().zip(sets).map(|(t, s)| Ok((t, s?))).collect::<Result<Vec<_>, String>>()?;
+    // A tile with what the shot left open filled in, and its images.
+    let laid = |t: &shot::Tile| {
+        let (_, set) = sets.iter().find(|(s, _)| s.same_images(t))?;
+        let tint = t.color.filter(|_| !set.colored).map_or(t.tint, |c| math::mul(t.tint, c.map(srgb_to_linear)));
+        Some((shot::Tile { size: Some(t.size.unwrap_or(set.meters)), tint, ..t.clone() }, std::sync::Arc::clone(&set.maps)))
+    };
     for (mi, mat) in scene.mats.iter_mut().enumerate() {
         // Without an image to cut, a mask keeps or drops the whole material.
         if let AlphaMode::Mask(cutoff) = mat.alpha_mode {
@@ -568,7 +585,7 @@ pub fn load_scene(shot: &Shot, root: &Path) -> Result<Scene, String> {
                 mat.metallic = v;
             }
             mat.procedural = o.procedural.clone();
-            mat.tiles = o.tiles.iter().map(|t| (t.clone(), std::sync::Arc::clone(&sets[&root.join(&t.from)]))).collect();
+            mat.tiles = o.tiles.iter().filter_map(laid).collect();
             mat.fade = o.fade.clone();
             mat.wear = o.wear.clone();
             if let Some(a) = o.alpha {
@@ -596,7 +613,7 @@ pub fn load_scene(shot: &Shot, root: &Path) -> Result<Scene, String> {
     };
     // A clip re-poses its parts from their rest corners, so they keep their own mesh.
     let jobs: Vec<usize> =
-        (0..scene.parts.len()).filter(|&i| !posed.contains(&i) && displaced(&scene.parts[i]).is_some()).collect();
+        (0..scene.parts.len()).filter(|&i| (at_rest || !posed.contains(&i)) && displaced(&scene.parts[i]).is_some()).collect();
     let done = par_map(&jobs, |&i| {
         let mut part = Part::clone(&scene.parts[i]);
         if let Some(pr) = displaced(&part) {
@@ -630,7 +647,7 @@ pub fn load_scene(shot: &Shot, root: &Path) -> Result<Scene, String> {
     }
     let mut k = keep.iter();
     scene.parts.retain(|_| *k.next().unwrap_or(&true));
-    if let Some(real) = &shot.real {
+    if let Some(real) = shot.real.as_ref().filter(|_| !at_rest) {
         flesh::attach(&mut scene, &real.skin)?;
         for (who, made) in &people {
             human::finish(&mut scene, who, made);
@@ -1782,11 +1799,11 @@ impl<'a> Renderer<'a> {
         let mut tilt = [0.0; 3];
         let (mut roughness, mut metallic) = (None, None);
         for (t, maps) in tiles {
-            let lod = (spread * maps.width() as f32 / t.size).max(1e-6).log2();
+            let lod = (spread * maps.width() as f32 / t.across()).max(1e-6).log2();
             let (mut base, mut rough, mut metal, mut ao) = ([0.0; 3], None, None, 0.0);
             for (axis, w) in face.into_iter().enumerate().filter(|f| f.1 > 0.0) {
                 let (across, up) = t.frame(axis, ln[axis]);
-                let uv = [dot(lp, across) / t.size, dot(lp, up) / t.size];
+                let uv = [dot(lp, across) / t.across(), dot(lp, up) / t.across()];
                 let got = if self.nearest() { maps.nearest(uv) } else { maps.sample(uv, lod) };
                 base = add(base, scale(got.base.unwrap_or([1.0; 3]), w));
                 rough = got.roughness.map(|r| rough.unwrap_or(0.0) + w * r);
@@ -1815,11 +1832,11 @@ impl<'a> Renderer<'a> {
     fn tile_glow(&self, tiles: &[(shot::Tile, std::sync::Arc<tex::PbrMaps>)], lp: V3, ln: V3, spread: f32) -> V3 {
         let mut all = [1.0; 3];
         for (t, map) in tiles.iter().filter_map(|(t, maps)| Some((t, maps.glow.as_ref()?))) {
-            let lod = (spread * map.width() as f32 / t.size).max(1e-6).log2();
+            let lod = (spread * map.width() as f32 / t.across()).max(1e-6).log2();
             let mut glow = [0.0; 3];
             for (axis, w) in sides(ln).into_iter().enumerate().filter(|f| f.1 > 0.0) {
                 let (across, up) = t.frame(axis, ln[axis]);
-                glow = add(glow, scale(self.texel(map, [dot(lp, across) / t.size, dot(lp, up) / t.size], lod), w));
+                glow = add(glow, scale(self.texel(map, [dot(lp, across) / t.across(), dot(lp, up) / t.across()], lod), w));
             }
             all = math::mul(all, glow);
         }

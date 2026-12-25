@@ -390,6 +390,8 @@ dependencies = [
  "sculta-core",
  "serde",
  "serde_json",
+ "texturecraft-geom",
+ "texturecraft-texel",
 ]
 
 [[package]]

@@ -44,9 +44,9 @@ impl<'a> Pit<'a> {
             return None;
         }
         let (across, up) = t.frame(axis, n[axis]);
-        let texel = t.size / heights.width() as f32;
+        let texel = t.across() / heights.width() as f32;
         let level = (spread / texel).max(1.0).log2().round();
-        let mut pit = Pit { at: p, z: 0.0, heights, level, frame: [across, up, cross(across, up)], size: t.size, depth, fine: texel.max(spread) };
+        let mut pit = Pit { at: p, z: 0.0, heights, level, frame: [across, up, cross(across, up)], size: t.across(), depth, fine: texel.max(spread) };
         // Seen from behind, a sheet has the same relief.
         let down = dot(d, pit.frame[2]).abs().max(0.1);
         let along = scale(sub(d, scale(pit.frame[2], dot(d, pit.frame[2]))), 1.0 / down);

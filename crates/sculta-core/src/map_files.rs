@@ -109,7 +109,8 @@ impl MapFiles {
 pub const SURFACE_NAMES: [&str; 10] =
     ["wood", "stone", "brick", "metal", "paint", "rust", "leather", "cloth", "concrete", "ground"];
 
-fn is_recipe(source: &str) -> bool {
+/// Whether `mat(texture=)` cooks `source` rather than reading images.
+pub fn is_recipe(source: &str) -> bool {
     SURFACE_NAMES.contains(&source) || Path::new(source).extension().is_some_and(|e| e.eq_ignore_ascii_case("tcgraph"))
 }
 

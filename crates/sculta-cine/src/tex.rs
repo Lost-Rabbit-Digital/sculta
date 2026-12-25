@@ -212,6 +212,15 @@ pub struct PbrMaps {
     pub tinted: bool,
 }
 
+/// The images of a [`crate::shot::Tile`].
+pub(crate) struct TileSet {
+    pub maps: std::sync::Arc<PbrMaps>,
+    /// Metres they cover, where the shot does not say.
+    pub meters: f32,
+    /// Whether the tile's colour is already in them.
+    pub colored: bool,
+}
+
 impl PbrMaps {
     /// Read `<dir>/<pattern>` with `{mat}` and `{channel}` substituted, for the
     /// channels `baseColor`, `roughness`, `metallic`, `normal` and `ambientOcclusion`.
@@ -350,6 +359,34 @@ impl PbrMaps {
         maps.hash = h.finish();
         maps.pack();
         Ok(maps)
+    }
+
+    /// The images `t` names, relative to `root`.
+    pub(crate) fn tile(t: &crate::shot::Tile, root: &Path) -> Result<TileSet, String> {
+        let path = root.join(&t.from);
+        let name = t.from.to_string_lossy();
+        // A folder that has the name of a built-in surface still goes first.
+        if path.is_dir() || !(path.is_file() || sculta_core::map_files::is_recipe(&name)) {
+            return Ok(TileSet { maps: PbrMaps::folder(&path)?.into(), meters: 1.0, colored: false });
+        }
+        let source = if path.is_file() { path.to_string_lossy() } else { name };
+        let what = sculta_core::map_files::TextureUse { source: &source, tile: None, size: t.texture_size, seed: t.seed, color: t.color, retro: false };
+        let mut made = sculta_core::Material::default();
+        let said = sculta_core::Scene::new().texture_material(&mut made, &what)?;
+        let mut h = crate::keys::Fnv::default();
+        let mut read = |t: &Option<sculta_core::mesh::Texture>, linear: bool| {
+            t.as_ref().map(|t| {
+                h.bytes(&t.data);
+                crate::sky::decode_image(&t.data, linear).map_err(|e| format!("texture '{source}': {e}"))
+            }).transpose()
+        };
+        let (base, normal, orm) = (read(&made.base_color_tex, false)?, read(&made.normal_tex, true)?, read(&made.metallic_roughness_tex, true)?);
+        let one = |k: usize| orm.as_ref().map(|i| Mipped::new(Image { w: i.w, h: i.h, px: i.px.iter().map(|c| [c[k]; 3]).collect() }));
+        let (ao, roughness, metallic) = (one(0), one(1), one(2));
+        let mut maps = PbrMaps { base: base.map(Mipped::new), normal: normal.map(Mipped::new), ao, roughness, metallic, ..Default::default() };
+        maps.hash = h.finish();
+        maps.pack();
+        Ok(TileSet { maps: maps.into(), meters: made.tile.map_or(1.0, |t| t[0] as f32), colored: said.colored })
     }
 
     /// Put all maps in one chain where their sizes allow, keeping only the sizes of each.
