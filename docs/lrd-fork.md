@@ -52,7 +52,7 @@ Counts from that command: **106 A**, **4 D**, **49 M**.
 ### LRD-specific files at the repo root
 
 - `docs/lrd-pipeline.md`, `docs/shot.md`
-- `tools/lrd/` (6 files: `bake_clip.gd`, `hitboxes.gd`, `material_maps.py`, `rig_model.py`, `springs.gd`, `.gitignore`)
+- `tools/lrd/` (`bake_clip.gd`, `hitboxes.gd`, `material_maps.py` and its test, `rig_model.py`, `springs.gd`, `.gitignore`)
 - `examples/lrd/build_walkers.py`, `examples/cute_camper.sculta`, `examples/rig/humanoid.sculta`
 - `bench/shot/` (8 files)
 - `.github/workflows/lrd.yml`
