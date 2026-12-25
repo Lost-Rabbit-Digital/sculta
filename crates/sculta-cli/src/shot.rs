@@ -12,6 +12,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
     let mut style = None;
     let mut compare = None;
     let mut audio = None;
+    let (mut cook, mut texture_size) = (None, None);
     let (mut sheet_path, mut cols, mut per_camera, mut cell_width) = (None, None, None, None);
     let mut i = 0;
     while i < args.len() {
@@ -49,6 +50,14 @@ pub fn run(args: &[String]) -> Result<(), String> {
                 audio = Some(value(i)?);
                 i += 1;
             }
+            "--cook" => {
+                cook = Some(value(i)?);
+                i += 1;
+            }
+            "--texture-size" => {
+                texture_size = Some(value(i)?.parse::<u32>().map_err(|_| "--texture-size takes a number")?);
+                i += 1;
+            }
             "--timings" => timings = true,
             "--changed" => changed = true,
             "--draft" => draft = true,
@@ -70,10 +79,10 @@ pub fn run(args: &[String]) -> Result<(), String> {
         i += 1;
     }
     let shot_path = shot_path.ok_or(
-        "usage: sculta shot SHOT.json (-o f_%04d.png | --sheet SHEET.png) [--frames A..B] [--threads N] [--changed] [--draft] [--nearest] [--ps1|--photoreal] [--timings] [--audio MIX.wav] [--compare REF_%04d.png]",
+        "usage: sculta shot SHOT.json (-o f_%04d.png | --sheet SHEET.png | --cook DIR [--texture-size PX]) [--frames A..B] [--threads N] [--changed] [--draft] [--nearest] [--ps1|--photoreal] [--timings] [--audio MIX.wav] [--compare REF_%04d.png]",
     )?;
     if sheet_path.is_none() {
-        if out.is_none() {
+        if out.is_none() && cook.is_none() {
             return Err("--out PATTERN is required, e.g. -o frames/f_%04d.png (or --sheet SHEET.png)".into());
         }
         if cols.is_some() || per_camera.is_some() || cell_width.is_some() {
@@ -90,6 +99,9 @@ pub fn run(args: &[String]) -> Result<(), String> {
             return Err("--compare reads the written frames; add -o".into());
         }
     }
+    if cook.is_none() && texture_size.is_some() {
+        return Err("--texture-size goes with --cook".into());
+    }
     let t0 = Instant::now();
     let (mut shot, root) = sculta_cine::read_shot_styled(Path::new(&shot_path), style)?;
     if draft {
@@ -103,6 +115,12 @@ pub fn run(args: &[String]) -> Result<(), String> {
     }
     if nearest {
         shot.texture_filter = "nearest".into();
+    }
+    if let Some(dir) = &cook {
+        cook_models(&shot, &root, Path::new(dir), texture_size.unwrap_or(2048))?;
+        if out.is_none() && sheet_path.is_none() {
+            return Ok(());
+        }
     }
     let per_camera = per_camera.unwrap_or(2);
     let mut frames: Vec<i32> = match range.as_deref() {
@@ -228,6 +246,25 @@ fn make_parent(path: &str) -> Result<(), String> {
         Some(dir) if !dir.as_os_str().is_empty() => std::fs::create_dir_all(dir).map_err(|e| format!("create {}: {e}", dir.display())),
         _ => Ok(()),
     }
+}
+
+#[cfg(feature = "cook")]
+fn cook_models(shot: &sculta_cine::shot::Shot, root: &Path, dir: &Path, size: u32) -> Result<(), String> {
+    for made in sculta_cine::cook::cook(shot, root, dir, size)? {
+        println!("cooked {}: {} materials", made.file.display(), made.materials.len());
+        for m in &made.materials {
+            println!("  {}: {size} px, {:.1} mm a texel", m.name, 1000.0 * m.texel);
+        }
+        for note in &made.notes {
+            println!("  note: {note}");
+        }
+    }
+    Ok(())
+}
+
+#[cfg(not(feature = "cook"))]
+fn cook_models(_: &sculta_cine::shot::Shot, _: &Path, _: &Path, _: u32) -> Result<(), String> {
+    Err("this build of sculta cannot cook materials".into())
 }
 
 /// `A..B` (inclusive), `N`, or a comma list of either; at most `most` frames.

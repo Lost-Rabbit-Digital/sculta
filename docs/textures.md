@@ -28,7 +28,7 @@ sculta eval --scene --out wall.glb wall.sculta
 - A colour image with an alpha channel is cut out where alpha is under 0.5.
 - However many parts use an image, a `.glb` holds it once. `--external-textures`, on `sculta eval` and `sculta-gamedev compile`, saves the images beside the `.glb` instead, so models in one folder that share a texture share its file. Godot imports such files as 2D images at first: open the scene once in the editor, or turn on Mipmaps in their import settings, or they shimmer from afar.
 - Images are as large as the recipe says, often 1024 pixels. `texture_size=512` is a quarter of the download.
-- `sculta render` shows the plain material colour. To see the images, use [`sculta shot`](shot.md) on the `.glb`; normal and roughness maps need its `photoreal` setting.
+- `sculta render` shows the plain material colour. To see the images, use [`sculta shot`](shot.md) on the `.glb`; normal and roughness maps need its `photoreal` style or `"model_maps": true`. A shot can use the same surfaces in its `tiles`, and [`--cook`](shot.md#taking-the-look-to-a-game) bakes a shot's materials into the model.
 - The WebAssembly build and the HTTP server read attached images, but not recipes or built-in surfaces.
 
 ## Built-in surfaces

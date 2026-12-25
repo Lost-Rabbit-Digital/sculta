@@ -10,7 +10,7 @@ use serde_json::Value;
 use std::sync::Arc;
 
 /// Column-major 4x4, as glTF writes it: `m[col][row]`.
-type M4 = [[f32; 4]; 4];
+pub(crate) type M4 = [[f32; 4]; 4];
 
 const IDENTITY: M4 = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]];
 
@@ -54,13 +54,13 @@ fn zup(v: V3) -> V3 {
 }
 
 /// The `.glb`'s JSON and binary chunk.
-struct Glb<'a> {
-    json: Value,
-    bin: &'a [u8],
+pub(crate) struct Glb<'a> {
+    pub json: Value,
+    pub bin: &'a [u8],
 }
 
 impl<'a> Glb<'a> {
-    fn parse(bytes: &'a [u8]) -> Result<Self, String> {
+    pub fn parse(bytes: &'a [u8]) -> Result<Self, String> {
         let u32_at = |i: usize| bytes.get(i..i + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize);
         if bytes.get(0..4) != Some(b"glTF") || u32_at(4) != Some(2) {
             return Err("not a glTF 2.0 binary".into());
@@ -75,12 +75,12 @@ impl<'a> Glb<'a> {
         Ok(Glb { json, bin })
     }
 
-    fn get(&self, kind: &str, i: usize) -> Result<&Value, String> {
+    pub fn get(&self, kind: &str, i: usize) -> Result<&Value, String> {
         self.json[kind].get(i).ok_or_else(|| format!("{kind}[{i}] is missing"))
     }
 
     /// An accessor's elements as floats (normalised integers scaled to 0..1 or -1..1).
-    fn floats(&self, i: usize) -> Result<(Vec<f32>, usize), String> {
+    pub fn floats(&self, i: usize) -> Result<(Vec<f32>, usize), String> {
         let acc = self.get("accessors", i)?;
         let per = match acc["type"].as_str() {
             Some("SCALAR") => 1,
@@ -183,7 +183,7 @@ impl<'a> Glb<'a> {
     }
 
     /// Integer indices (exact above 2^24, unlike [`Glb::floats`]).
-    fn indices(&self, i: usize) -> Result<Vec<u32>, String> {
+    pub fn indices(&self, i: usize) -> Result<Vec<u32>, String> {
         let acc = self.get("accessors", i)?;
         if acc["componentType"].as_u64() != Some(5125) {
             return Ok(self.floats(i)?.0.into_iter().map(|v| v as u32).collect());
@@ -469,11 +469,13 @@ pub(crate) fn relief(bytes: &[u8]) -> Result<Vec<(String, crate::tex::PbrMaps)>,
     Ok(out)
 }
 
-/// Read `bytes` as an animated model: one part per mesh node, posed at
-/// `frame`, and the record to pose them again later. Without a `clip` it stays at rest.
-pub fn load(scene: &mut Scene, bytes: &[u8], clip: Option<&ClipRef>, start: f32, group: Option<String>, fps: f32, frame: f32) -> Result<(), String> {
-    let g = Glb::parse(bytes)?;
-    let nodes = g.json["nodes"].as_array().cloned().unwrap_or_default();
+fn f3(v: &Value, d: V3) -> V3 {
+    v.as_array().map_or(d, |a| [0, 1, 2].map(|k| a.get(k).and_then(Value::as_f64).map_or(d[k], |x| x as f32)))
+}
+
+/// The node tree, skins and chosen clip of a model whose bytes hash to `hash`.
+fn rig(g: &Glb, clip: Option<&ClipRef>, start: f32, hash: u64) -> Result<Rig, String> {
+    let nodes = g.json["nodes"].as_array().map_or(&[][..], Vec::as_slice);
     let n = nodes.len();
     let mut parent = vec![None; n];
     for (i, node) in nodes.iter().enumerate() {
@@ -485,7 +487,6 @@ pub fn load(scene: &mut Scene, bytes: &[u8], clip: Option<&ClipRef>, start: f32,
             parent[c] = Some(i);
         }
     }
-    let f3 = |v: &Value, d: V3| -> V3 { v.as_array().map_or(d, |a| [0, 1, 2].map(|k| a.get(k).and_then(Value::as_f64).map_or(d[k], |x| x as f32))) };
     let rest = nodes
         .iter()
         .map(|nd| {
@@ -588,7 +589,7 @@ pub fn load(scene: &mut Scene, bytes: &[u8], clip: Option<&ClipRef>, start: f32,
         }
         skins.push((joints, inv));
     }
-    let rig = Arc::new(Rig {
+    Ok(Rig {
         parent,
         rest,
         fixed,
@@ -599,8 +600,16 @@ pub fn load(scene: &mut Scene, bytes: &[u8], clip: Option<&ClipRef>, start: f32,
         skins,
         clip: clip.cloned().unwrap_or(ClipRef { name: None, start: None, speed: 1.0, looped: false }),
         start,
-        hash: crate::keys::Fnv::default().bytes(bytes).finish(),
-    });
+        hash,
+    })
+}
+
+/// Read `bytes` as an animated model: one part per mesh node, posed at
+/// `frame`, and the record to pose them again later. Without a `clip` it stays at rest.
+pub fn load(scene: &mut Scene, bytes: &[u8], clip: Option<&ClipRef>, start: f32, group: Option<String>, fps: f32, frame: f32) -> Result<(), String> {
+    let g = Glb::parse(bytes)?;
+    let nodes = g.json["nodes"].as_array().cloned().unwrap_or_default();
+    let rig = Arc::new(rig(&g, clip, start, crate::keys::Fnv::default().bytes(bytes).finish())?);
 
     // Materials, shared by every part of the model.
     let mats = g.json["materials"].as_array().cloned().unwrap_or_default();
@@ -798,6 +807,13 @@ pub fn load(scene: &mut Scene, bytes: &[u8], clip: Option<&ClipRef>, start: f32,
     }
     pose_range(scene, first, fps, frame);
     Ok(())
+}
+
+/// The matrix of node `ni` at rest, in the model's space (Y up).
+#[cfg(feature = "cook")]
+pub(crate) fn rest_matrix(g: &Glb, ni: usize) -> Result<M4, String> {
+    let rig = rig(g, None, 0.0, 0)?;
+    rig.worlds(0.0).get(ni).copied().ok_or_else(|| format!("nodes[{ni}] is missing"))
 }
 
 /// The corners of a posed part as its mesh has them, sized as the part is now.

@@ -11,7 +11,15 @@ sculta-core = { path = "../sculta-core" }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 png = "0.18"
+texturecraft-geom = { path = "../../vendor/texturecraft/crates/geom", optional = true }
+texturecraft-texel = { path = "../../vendor/texturecraft/crates/texel", optional = true }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "hdr"] }
+
+[features]
+# Texture recipes named in `tiles`. Needs the Rust version of sculta-texture.
+recipes = ["sculta-core/recipes"]
+# Bake a shot's materials into a model's images. Needs the Rust version of vendor/texturecraft.
+cook = ["dep:texturecraft-geom", "dep:texturecraft-texel"]
 
 [lints]
 workspace = true

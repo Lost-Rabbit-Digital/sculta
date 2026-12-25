@@ -256,7 +256,7 @@ Checked in the real program: Godot 4.7 finds every bone its `SkeletonProfileHuma
 ## shot
 
 ```
-sculta shot SHOT.json (--out|-o) PATTERN [--frames A..B|N[,..]] [--threads N] [--changed] [--draft] [--timings] [--compare PATTERN]
+sculta shot SHOT.json ((--out|-o) PATTERN | --cook DIR [--texture-size PX]) [--frames A..B|N[,..]] [--threads N] [--changed] [--draft] [--timings] [--compare PATTERN]
 ```
 
 `shot` loads a shot file once and renders its frames in parallel. The shot file format is in [`docs/shot.md`](../shot.md). Output paths take `%04d` or `####` for the frame number. Minimal example (a shot of `box.glb`, 160x90, frames 1 to 3):
@@ -265,6 +265,7 @@ sculta shot SHOT.json (--out|-o) PATTERN [--frames A..B|N[,..]] [--threads N] [-
 sculta shot shot.json -o frames/f_%04d.png
 sculta shot shot.json -o stills/s_%04d.png --frames 2
 sculta shot shot.json -o frames/f_%04d.png --changed
+sculta shot shot.json --cook game/   # the models with their shot materials baked into images
 ```
 
 - `--frames A..B|N[,..]`: frames to render (default: the shot's `frames` range).
