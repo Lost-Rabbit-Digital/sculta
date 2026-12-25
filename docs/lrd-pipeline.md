@@ -19,7 +19,7 @@ First-pass models are made in Sculta, then exported for Godot 4.7. This is Lost 
 
 `compile` keeps the UVs and images a model came with, so a texture painted on an unwrapped model (TextureCraft, `unwrap()`) still fits. Faces without UVs get a box projection at one repeat per metre. `--box-uv <metres>` replaces all UVs with that projection.
 
-A `--texture` folder may name its packed map `*orm.png` or `*OcclusionRoughnessMetallic.png`.
+A `--texture` folder may name its packed map `*orm.png` or `*OcclusionRoughnessMetallic.png`, and may hold the maps of [several materials](textures.md#one-folder-for-several-materials), as TextureCraft exports them.
 
 ## Script to Godot, end to end
 

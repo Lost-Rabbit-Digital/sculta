@@ -132,6 +132,32 @@ fn texture_folder_accepts_the_gltf_orm_name() {
     assert_eq!(set.expect("set").orm.as_deref(), Some(&*image("orm").data));
 }
 
+#[test]
+fn a_folder_may_hold_the_maps_of_several_materials() {
+    let dir = std::env::temp_dir().join(format!("sculta_shared_maps_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("folder");
+    let write = |name: &str| std::fs::write(dir.join(name), image(name).data).expect("write");
+    for name in ["mesh_wood_albedo.png", "mesh_dark_wood_albedo.png", "mesh_dark_wood_normal.png", "Metal_01_baseColor.png"] {
+        write(name);
+    }
+    let set = |material: &str| TextureSet::from_dir(material, &dir);
+    let is = |map: &Option<Vec<u8>>, name: &str| assert_eq!(map.as_deref(), Some(&*image(name).data), "{name}");
+    let wood = set("wood").expect("wood");
+    is(&wood.base_color, "mesh_wood_albedo.png");
+    assert!(wood.normal.is_none(), "the normal map is dark_wood's");
+    let dark = set("dark_wood").expect("dark_wood");
+    is(&dark.base_color, "mesh_dark_wood_albedo.png");
+    is(&dark.normal, "mesh_dark_wood_normal.png");
+    is(&set("Metal 01").expect("metal").base_color, "Metal_01_baseColor.png");
+
+    let unknown = set("stone").expect_err("no such material");
+    assert!(unknown.contains("mesh_dark_wood, mesh_wood, metal_01"), "{unknown}");
+    write("wood_basecolor.png");
+    let twice = set("wood").expect_err("two colour maps");
+    assert!(twice.contains("more than one basecolor.png file for 'wood'"), "{twice}");
+    std::fs::remove_dir_all(&dir).expect("clean up");
+}
+
 fn floats<const N: usize>(doc: &Value, bin: &[u8], accessor: &Value) -> Vec<[f32; N]> {
     let acc = &doc["accessors"][accessor.as_u64().expect("accessor") as usize];
     assert_eq!(acc["componentType"], 5126);
