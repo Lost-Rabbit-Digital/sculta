@@ -252,8 +252,8 @@ impl Groom {
         let jobs: Vec<usize> = (0..roots.len()).step_by(512).collect();
         let grown = crate::par_map(&jobs, |&a| {
             let mut out = Vec::with_capacity(512 * each);
-            for i in a..(a + 512).min(roots.len()) {
-                strand(set, &roots[i], i, body, &mut out);
+            for (i, root) in roots.iter().enumerate().skip(a).take(512) {
+                strand(set, root, i, body, &mut out);
             }
             out
         });
@@ -261,8 +261,8 @@ impl Groom {
         let locks = Locks::new(set, roots);
         let shaped = crate::par_map(&jobs, |&a| {
             let mut out = Vec::with_capacity(512 * each);
-            for i in a..(a + 512).min(roots.len()) {
-                shape(set, &roots[i], i, &raw, each, &locks, &mut out);
+            for (i, root) in roots.iter().enumerate().skip(a).take(512) {
+                shape(set, root, i, &raw, each, &locks, &mut out);
             }
             out
         });
@@ -494,13 +494,16 @@ fn threads(points: &[[f32; 4]], each: usize) -> Vec<Thread> {
     out
 }
 
+/// A groom's points and the tree over them.
+type Moved = (Vec<[f32; 4]>, Arc<Tree<Thread>>);
+
 /// A [`Groom`] at one moment of a frame.
 pub(crate) struct Placed {
     pub groom: Arc<Groom>,
     /// From the hair's space to the world.
     xf: Xform,
     /// Its points and tree where the skin under it changes shape.
-    moved: Option<(Vec<[f32; 4]>, Arc<Tree<Thread>>)>,
+    moved: Option<Moved>,
 }
 
 /// Where a ray meets a strand.

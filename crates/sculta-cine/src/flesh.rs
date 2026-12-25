@@ -94,6 +94,7 @@ impl Flesh {
 
     /// The skin's normal and colour in detail. `rest` is the spot in the unposed skin, `was` and
     /// `now` its triangle's sides there and in the world, and `pixel` the width of one there.
+    #[expect(clippy::too_many_arguments, reason = "the inputs are independent, and grouping them would only rename them")]
     pub(crate) fn detail(&self, rest: V3, was: [V3; 2], now: [V3; 2], strain: Option<&Strain>, n: V3, pixel: f32, surf: &mut Surface) -> V3 {
         let c = &mut surf.base;
         if self.flush > 0.0 {
