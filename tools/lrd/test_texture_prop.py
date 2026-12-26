@@ -75,6 +75,9 @@ def fake_texturecraft(argv, settings):
         if settings.get("layers") == "fail" and not bakes:
             sys.exit("error: step 1 (`material.apply`) failed: unknown material")
         Path(script["save"]).write_text("project")
+        if bakes:
+            where = "CPU" if args.gpu_raytracing == "false" else "GPU"
+            print(json.dumps({"results": [{"tracer": [where] * len(materials)}]}))
     else:
         assert args.preset == "Godot 4 (ORM)"
         Path(args.dir).mkdir()
@@ -146,7 +149,7 @@ class Wrapper(unittest.TestCase):
         out, _ = self.run_wrapper()
         glb = self.home / "my crate_textured.glb"
         self.assertEqual(glb.read_bytes(), b"textured glb")
-        self.assertIn("baked on the GPU", out)
+        self.assertIn("baked on: GPU", out)
         calls = self.calls()
         self.assertEqual([c[1] for c in calls], ["info", "new", "batch", "batch", "export"])
         self.assertTrue(all(c[0] == "--no-prefs" for c in calls))
@@ -154,6 +157,7 @@ class Wrapper(unittest.TestCase):
         self.assertEqual(calls[4][-4:], ["--preset", "Godot 4 (ORM)", "--size", "512"])
         compiled = self.calls("sculta-gamedev")[0]
         self.assertEqual(compiled[compiled.index("--collider") + 1], "none")
+        self.assertEqual(compiled[compiled.index("--name") + 1], "my crate")
         self.assertEqual([a.split("=")[0] for a in compiled if "=" in a], ["wood", "metal"])
         self.assertFalse(list(self.home.glob("*.tcraft")))
 
@@ -179,7 +183,7 @@ class Wrapper(unittest.TestCase):
         self.settings(gpu="hang")
         out, err = self.run_wrapper("--bake-timeout", "3")
         self.assertIn("baking again on the CPU", err)
-        self.assertIn("baked on the CPU", out)
+        self.assertIn("baked on: CPU", out)
         batches = [c for c in self.calls() if "batch" in c]
         self.assertEqual(batches[0][:2], ["--no-prefs", "batch"])
         self.assertEqual(batches[1][:4], ["--no-prefs", "--gpu-raytracing", "false", "batch"])
@@ -189,7 +193,7 @@ class Wrapper(unittest.TestCase):
         self.settings(gpu="crash")
         out, err = self.run_wrapper()
         self.assertIn("the GPU went away", err)
-        self.assertIn("baked on the CPU", out)
+        self.assertIn("baked on: CPU", out)
 
     def test_a_hung_cpu_bake_fails_and_leaves_no_output(self):
         self.settings(gpu="hang", cpu="hang")

@@ -1,0 +1,12 @@
+{
+  "description": "Oak with grime from the ground and in the corners",
+  "size": 1024,
+  "bake": {"useLowAsHigh": true, "curvatureMethod": "mesh"},
+  "steps": [
+    {"id": "material.apply", "params": {"material": "wood_oak"}},
+    {"id": "layer.add.fill", "params": {"name": "grime", "color": "#241a10", "roughness": 0.85, "metallic": 0}},
+    {"id": "mask.smart.apply", "params": {"name": "ground_dirt"}},
+    {"id": "layer.add.fill", "params": {"name": "dirt", "color": "#1c130b", "roughness": 0.9, "metallic": 0}},
+    {"id": "mask.smart.apply", "params": {"name": "dirt_cavities"}}
+  ]
+}

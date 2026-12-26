@@ -155,18 +155,29 @@ def map_file(folder, material, kind):
 
 
 def bake(tools, fresh, baked, work, recipe, args):
-    """Bakes on the GPU, then on the CPU if that fails or hangs."""
+    """Bakes with the GPU allowed, then on the CPU alone if that fails or hangs.
+
+    Returns where the rays ran, as TextureCraft reports it.
+    """
     script = work / "bake.json"
     params = {**recipe["bake"], "ts": "all", "resolution": recipe["size"]}
     write_script(script, fresh, baked, [{"id": "bake.run", "params": params}])
     try:
-        tools.cli("batch", script, timeout=args.bake_timeout)
-        return "gpu"
+        out, _ = tools.cli("batch", script, timeout=args.bake_timeout)
+        return tracer(out)
     except Failed as error:
         print(f"warning: baking again on the CPU: {error}", file=sys.stderr)
     baked.unlink(missing_ok=True)
-    tools.cli("batch", script, timeout=args.timeout, gpu=False)
-    return "cpu"
+    out, _ = tools.cli("batch", script, timeout=args.timeout, gpu=False)
+    return tracer(out)
+
+
+def tracer(out):
+    """Where `batch` says the rays of its bake ran."""
+    try:
+        return ", ".join(sorted(set(json.loads(out)["results"][0]["tracer"]))) or "nothing to bake"
+    except (ValueError, LookupError, TypeError):
+        return "unknown"
 
 
 def write_script(path, opened, saved, steps):
@@ -190,7 +201,7 @@ def texture(tools, args, recipe, work):
 
     fresh, baked, painted = work / "new.tcraft", work / "baked.tcraft", work / "painted.tcraft"
     tools.cli("new", raw, fresh, "--resolution", size, timeout=args.timeout)
-    tracer = bake(tools, fresh, baked, work, recipe, args)
+    where = bake(tools, fresh, baked, work, recipe, args)
     script = work / "layers.json"
     write_script(script, baked, painted, steps)
     tools.cli("batch", script, timeout=args.timeout)
@@ -206,6 +217,7 @@ def texture(tools, args, recipe, work):
         print("warning: the emission map is not used: sculta-gamedev --texture has no slot for it", file=sys.stderr)
 
     command = [tools.sculta_gamedev, "compile", str(raw), "--out", str(args.out.resolve()), "--collider", "none"]
+    command += ["--name", model.stem]
     for material in materials:
         command += ["--texture", f"{material}={maps}"]
     run(command + args.compile, args.timeout)
@@ -213,7 +225,7 @@ def texture(tools, args, recipe, work):
         kept = args.out.resolve().with_suffix(".tcraft")
         shutil.copyfile(painted, kept)
         print(f"{kept}: open it in TextureCraft to finish by hand")
-    print(f"{args.out}: {', '.join(materials)} at {size} px, baked on the {tracer.upper()}")
+    print(f"{args.out}: {', '.join(materials)} at {size} px, baked on: {where}")
 
 
 def parse(argv):

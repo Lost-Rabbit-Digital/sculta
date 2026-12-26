@@ -1,1 +1,10 @@
-{"steps":[{"id":"material.apply","params":{"material":"steel_painted_worn"}}]}
+{
+  "description": "Painted steel worn to the metal on its edges, with dirt in the corners",
+  "size": 1024,
+  "bake": {"useLowAsHigh": true, "curvatureMethod": "mesh"},
+  "steps": [
+    {"id": "material.apply", "params": {"material": "steel_painted_worn"}},
+    {"id": "layer.add.fill", "params": {"name": "dirt", "color": "#2e2219", "roughness": 0.9, "metallic": 0}},
+    {"id": "mask.smart.apply", "params": {"name": "dirt_cavities"}}
+  ]
+}
