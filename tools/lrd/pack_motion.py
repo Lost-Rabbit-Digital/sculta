@@ -44,12 +44,20 @@ def main() -> int:
     specs = [f"{n}={c}={','.join(f.as_posix() for f in fs)}" for n, c, fs in packs]
     out = ROOT / "crates/sculta-core/assets/motion.bin"
     with tempfile.TemporaryDirectory() as tmp:
-        script, glb = Path(tmp) / "fight.sculta", Path(tmp) / "fight.glb"
-        subprocess.run([sys.executable, "-I", str(Path(__file__).with_name("fight_moves.py")), "-o", str(script)], check=True)
-        subprocess.run([str(args.sculta), "eval", "--rigged", "--out", str(glb), str(script)], check=True, stdout=subprocess.DEVNULL)
-        specs.append(f"fight=Lost Rabbit Digital, CC0={glb.as_posix()}")
-        onto = ["--onto", str(out)] if args.only_fight else []
-        return subprocess.call([str(args.sculta), "motion", "pack", "-o", str(out), *onto, "--skip", SKIP, *specs])
+        moves = Path(__file__).with_name("fight_moves.py")
+        glbs = []
+        for part in ("rest", "bout"):  # two scripts: one would be too long
+            script, glb = Path(tmp) / f"{part}.sculta", Path(tmp) / f"{part}.glb"
+            pick = "--only" if part == "bout" else "--without"
+            subprocess.run([sys.executable, "-I", str(moves), "-o", str(script), pick, "Duel_Bout_A,Duel_Bout_B"], check=True)
+            subprocess.run([str(args.sculta), "eval", "--rigged", "--out", str(glb), str(script)], check=True, stdout=subprocess.DEVNULL)
+            glbs.append(glb.as_posix())
+        fight = f"fight=Lost Rabbit Digital, CC0={','.join(glbs)}"
+        pack = [str(args.sculta), "motion", "pack", "-o", str(out)]
+        if specs:
+            subprocess.run([*pack, "--skip", SKIP, *specs], check=True)
+        # Blades that meet and moves that flow need more keys than the rest.
+        return subprocess.call([*pack, "--onto", str(out), "--detail", "0.4", fight])
 
 
 if __name__ == "__main__":

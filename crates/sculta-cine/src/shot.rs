@@ -454,6 +454,9 @@ pub struct ClipRef {
     /// Frames in which it takes over from the clip before it in `clips`.
     #[serde(default)]
     pub blend: f32,
+    /// Set by a `fight`: frames over which it speeds up and slows down again, in step with an eased walk.
+    #[serde(skip)]
+    pub swell: Option<f32>,
 }
 
 #[derive(Debug, Deserialize)]

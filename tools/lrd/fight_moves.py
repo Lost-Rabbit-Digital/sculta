@@ -97,7 +97,7 @@ def world(p): return (p[0], -p[1], p[2])  # (side, forward, up) to model axes
 
 MID = (0, 0, 0.92)
 CHEST = (0, 0, 1.19)
-SWING = 24  # most degrees a frame an elbow or a fist may roll round
+SWING = 24  # most degrees in a thirtieth of a second an elbow or a fist may roll round
 SHOULDER, ELBOW, WRIST = (0.20, 0, 1.42), 0.27, 0.25  # joint, then the two lengths
 GRIP = 0.085                                           # wrist to the middle of the fist
 HIP, THIGH, SHIN = (0.095, 0, 0.92), 0.42, 0.41
@@ -129,7 +129,7 @@ def limb(root, target, pole, l1, l2, was=None):
     n = max(n, abs(l1 - l2) + 0.02)
     d = unit(d)
     c = max(-1.0, min(1.0, (l1 * l1 + n * n - l2 * l2) / (2 * l1 * n)))
-    p = ease(was, pole, d, SWING)
+    p = ease(was, pole, d, SWING * 30 / FPS)
     a = add(tuple(v * c for v in d), p, math.sqrt(1 - c * c))
     mid = add(root, a, l1)
     end = add(root, d, n)
@@ -174,6 +174,18 @@ GUARDS = {
 GUARDS["Shield"] = {**GUARDS["Sword"], "off": (0.07, 0.36, 1.33), "hips": (0, 0, -0.09, -26), "chest": (-20, 9, 0)}
 CHANNELS = ("hilt", "blade", "off", "gap", "hips", "chest", "look", "l", "r")
 CLIPS, CONTACTS = {}, []
+# Seconds a channel is rounded off over, and how far it runs ahead: a blow starts in the hips, then the chest, then the arms.
+SOFT = dict(hips=0.055, chest=0.05, look=0.07, hilt=0.032, blade=0.026, off=0.045, gap=0.03)
+LEAD = dict(hips=0.055, chest=0.028, look=0.06)
+TAPS = [(k / 2, math.exp(-((k / 2) ** 2) / 2)) for k in range(-5, 6)]
+
+
+def smooth(rows, sigma, loop=False):
+    """Rows of numbers, each averaged with its neighbours (sigma in rows)."""
+    n, k = len(rows), math.ceil(sigma * 2.5)
+    w = [math.exp(-((i / sigma) ** 2) / 2) for i in range(-k, k + 1)]
+    at = (lambda i: rows[i % (n - 1)]) if loop else (lambda i: rows[max(0, min(n - 1, i))])
+    return [tuple(sum(q * v for q, v in zip(w, vs)) / sum(w) for vs in zip(*(at(i + j) for j in range(-k, k + 1)))) for i in range(n)]
 
 
 class Clip:
@@ -181,6 +193,7 @@ class Clip:
 
     def __init__(self, name, guard, start=None):
         self.name, self.g, self.loop, self.length = name, {**GUARDS[guard], **(start or {})}, False, 0.0
+        self.exact = [0.0]  # moments whose pose is kept to the millimetre: blades meet there
         self.two, self.shield = "gap" in self.g, guard == "Shield"
         self.keys = {c: [(0.0, tuple(map(float, self.g[c])))] for c in CHANNELS if c in self.g}
         CLIPS[name] = self
@@ -208,7 +221,34 @@ class Clip:
             self.at(round(t0 + dt, 4), **values)
         return self
 
-    def value(self, c, t): return curve(self.keys[c], t)
+    def value(self, c, t):
+        """The channel, with its corners rounded off: exact at the ends and where blades meet."""
+        soft, lead, keys = SOFT.get(c, 0.0), LEAD.get(c, 0.0), self.keys[c]
+        if not soft:
+            return curve(keys, t)
+        if self.loop:
+            read = lambda x: curve(keys, x % self.length if self.length else 0.0)
+        else:
+            near = min(abs(t - e) for e in (*self.exact, self.length))
+            soft, lead = min(soft, near * 0.4), lead * min(1.0, near / 0.13)
+            read = lambda x: curve(keys, x)
+        if soft < 1e-4:
+            return read(t)
+        v = [0.0] * len(keys[0][1])
+        for x, w in TAPS:
+            for i, q in enumerate(read(t + lead + x * soft)):
+                v[i] += w * q
+        v = [q / sum(w for _, w in TAPS) for q in v]
+        if not self.loop:  # nobody holds quite still
+            alive = min(1.0, near / 0.4) ** 2
+            if c == "hilt":
+                v[2] += 0.007 * alive * math.sin(2.3 * t)
+                v[0] += 0.005 * alive * math.sin(1.7 * t + 1)
+            elif c == "chest":
+                v[1] += 0.9 * alive * math.sin(2.3 * t + 0.6)
+        return tuple(v)
+
+    def placed(self, t, solved): return solved
 
     def weapon(self, t):
         """Main grip and blade direction, in model axes."""
@@ -324,11 +364,11 @@ def parry(c, t, hilt, blade, chest=None, hips=None):
     return c.at(t + 0.07, hilt=add(hilt, (0, -0.05, -0.02)), blade=(blade[0] * 1.04, blade[1] - 5)).at(t + 0.20, hilt=hilt, blade=blade)
 
 
-def meet(attacker, t, reach, blade, along, hips):
+def meet(attacker, t, reach, blade, along, hips, apart=None):
     """Hilt for a blade at angle `blade` to cross the attacker's `reach` metres up his, `along` metres up its own."""
     p, d = attacker.weapon(t)
     x = add(p, d, reach)
-    side, fwd, up = -x[0], DUEL + x[1], x[2]  # the same point, seen from across
+    side, fwd, up = -x[0], (apart or DUEL) + x[1], x[2]  # the same point, seen from across
     yaw, pitch = (math.radians(v) for v in blade)
     b = (math.sin(yaw) * math.cos(pitch), math.cos(yaw) * math.cos(pitch), math.sin(pitch))
     h = add((side, fwd, up), b, -along)
@@ -395,9 +435,9 @@ def build():
     kneel = Clip("Longsword_Yield", "Longsword")
     kneel.at(0.14, hilt=(-0.10, 0.22, 1.06), blade=(-24, 40), hips=(0, -0.10, -0.10, -8), chest=(8, -12, 6), look=(10, 12))
     kneel.at(0.45, hips=(0, -0.10, -0.30, -6), chest=(0, 18, 0), look=(0, -10), hilt=(-0.12, 0.34, 0.90), blade=(-10, -10))
-    kneel.at(0.80, hips=(0, -0.06, -0.43, 0), chest=(0, 22, 0), look=(0, -18), hilt=(-0.05, 0.40, 1.40), blade=(4, -78),
+    kneel.at(0.80, hips=(0, -0.06, -0.43, 0), chest=(0, 22, 0), look=(0, -18), hilt=(-0.05, 0.40, 1.43), blade=(4, -78),
              l=(0.13, -0.48, 0, 72, 0), r=(-0.13, -0.50, 0, 72, 0))
-    kneel.at(1.30, hips=(0, -0.10, -0.46, 0), chest=(0, 34, 0), look=(0, -30), hilt=(-0.05, 0.40, 1.44), blade=(4, -80)).hold(1.6)
+    kneel.at(1.30, hips=(0, -0.10, -0.46, 0), chest=(0, 34, 0), look=(0, -30), hilt=(-0.05, 0.40, 1.47), blade=(4, -80)).hold(1.6)
 
     # Greatsword: slower, wider, from the shoulder
     wide = dict(hilt=(0, 0, 0), hips=(0, 0, -0.03, 0))
@@ -481,6 +521,7 @@ def build():
     bs.at(1.22, r=(-0.13, 0.06, -30, 14, 0.07)).guard(1.50)
 
     duels()
+    bout()
 
 
 def duels():
@@ -500,12 +541,14 @@ def duels():
             hilt_at, blade_at = (hitter.keys[c][-1][1] for c in ("hilt", "blade"))
             swing = dict(down=0, right=-1, left=1)[kind]
             hips = (0, 0.02, -0.12, -14 if chest < 0 else -8)
+            hitter.exact.append(t)
+            other.exact.append(t)
             other.hold(round(t - 0.27, 4), "hilt", "blade", "hips", "chest")
             hilt = meet(hitter, t, reach, blade, along, hips)
             parry(other, t, hilt, blade, (chest, 6, 0), hips)
             bounce = dict(hilt=add(hilt_at, (0.02 * swing, -0.07, 0.04)), blade=(blade_at[0] + 16 * swing, blade_at[1] + 15 - 6 * abs(swing)))
             hitter.at(round(t + 0.10, 4), **bounce)
-            CONTACTS.append((hitter, other, t, reach, along))
+            CONTACTS.append((hitter, other, t, DUEL))
             for c in (a, b):
                 c.length = max(c.length, t)
         if finish:
@@ -542,10 +585,246 @@ def duels():
     pair("Finish", [("A", 0, "right", (50, 66), 0.76, 0.32, 12)], 2.9, end_it)
 
 
+class Bout(Clip):
+    """One side of a long fight that covers ground: its keys are relative to a body that moves, and its feet stay where they step."""
+
+    FOOT = dict(lead=(0.10, 0.18, 8), trail=(0.13, -0.20, 42))  # out to its own side, ahead, turned out
+    RATE = 120
+
+    def ground(self, length, root, passes, kneel=None):
+        """root(t) = side, forward, yaw. passes: (start, end, foot) of steps that bring the back foot forward or the front one back."""
+        self.root, self.length = root, length
+        role = {"l": "lead", "r": "trail"}
+        self.steps = {"l": [], "r": []}  # start, end, from, to, lift
+        busy = sorted(passes)
+        down = {f: (*self.home(f, role[f], 0.0), 0.0) for f in "lr"}
+        t, end = 0.0, self.length
+
+        def go(f, t0, t1, spot, lift):
+            self.steps[f].append((t0, t1, down[f], spot, lift))
+            down[f] = spot
+        while t < end:
+            if busy and busy[0][0] <= t:
+                t0, t1, f = busy.pop(0)
+                role[f], role["lr".replace(f, "")] = ("trail", "lead") if role[f] == "lead" else ("lead", "trail")
+                go(f, t0, t1, (*self.home(f, role[f], t1 + 0.06), 0.0), 0.085)
+                t = t1
+                continue
+            if kneel and t >= kneel:
+                go("r", t, t + 0.42, (*self.place((-0.13, -0.50, 0), t + 0.6), 72.0), 0.05)
+                go("l", t + 0.24, t + 0.66, (*self.place((0.13, -0.48, 0), t + 0.6), 72.0), 0.04)
+                break
+            # Otherwise a foot follows once the body has left it behind.
+            took = 0.30
+            if t + took < min([busy[0][0] if busy else 99, kneel or 99]) + 0.02:
+                def off(f):
+                    h, d = self.home(f, role[f], t + took + 0.08), down[f]
+                    return math.hypot(h[0] - d[0], h[1] - d[1]) + abs(h[2] - d[2]) / 220
+                f = max("lr", key=off)
+                if off(f) > 0.075:
+                    go(f, t, t + took, (*self.home(f, role[f], t + took + 0.10), 0.0), 0.03 + 0.08 * min(0.5, off(f)))
+                    t += took + 0.03
+                    continue
+            t += 1 / 60
+
+    def place(self, spot, t):
+        (x, f, yaw), (rx, rf, ryaw) = spot, self.root(t)
+        s, c = math.sin(math.radians(ryaw)), math.cos(math.radians(ryaw))
+        return rx + x * c + f * s, rf - x * s + f * c, ryaw + yaw
+
+    def home(self, foot, role, t):
+        side = 1 if foot == "l" else -1
+        x, f, yaw = self.FOOT[role]
+        return self.place((side * x, f, side * yaw), t)
+
+    def foot(self, f, t):
+        """Where a foot is on the ground of the clip: side, forward, yaw, heel, lift."""
+        here = self.steps[f][0][2] if self.steps[f] else (*self.home(f, "lead" if f == "l" else "trail", 0.0), 0.0)
+        for t0, t1, a, b, lift in self.steps[f]:
+            if t >= t1:
+                here = b
+            elif t > t0:
+                u = (t - t0) / (t1 - t0)
+                s = u * u * u * (u * (6 * u - 15) + 10)
+                p = tuple(x + (y - x) * s for x, y in zip(a, b))
+                return (*p[:3], p[3] + 26 * math.sin(math.pi * min(1.0, u * 1.25)) ** 2 * (lift / 0.085), lift * math.sin(math.pi * u) ** 1.6)
+            else:
+                break
+        return (*here, 0.0)
+
+    def value(self, c, t):
+        if c in ("l", "r"):
+            x, f, yaw, heel, lift = self.foot(c, t)
+            rx, rf, ryaw = self.root(t)
+            s, k = math.sin(math.radians(ryaw)), math.cos(math.radians(ryaw))
+            x, f = (x - rx) * k - (f - rf) * s, (x - rx) * s + (f - rf) * k
+            # The heel of a foot left behind comes up by itself.
+            return x, f, yaw - ryaw, heel + max(0.0, -0.24 - f) * 110 * (heel < 40), lift
+        v = super().value(c, t)
+        if c == "hips":  # the weight goes over the standing foot
+            up = {f: self.foot(f, t)[4] / 0.085 for f in "lr"}
+            u = min(1.0, min(abs(t - e) for e in self.exact) / 0.13)
+            v = (v[0] + 0.022 * u * (up["r"] - up["l"]), v[1], v[2] - 0.012 * u * (up["r"] + up["l"]), v[3])
+        return v
+
+    def placed(self, t, solved):
+        R, offset, *rest = solved
+        x, f, yaw = self.root(t)
+        T, h = facing(yaw), (0, 0, 0.95)
+        return ({b: mul(T, m) for b, m in R.items()}, sub(add(turn(T, add(offset, h)), world((x, f, 0))), h), *rest)
+
+
+BOUT = 1.70  # metres between the bodies when blades meet: each leans in on top of that
+
+
+def bout():
+    """A long duel in one piece: circling, an exchange, a bind, a dodge and a finish. Starts DUEL apart like the short ones."""
+    a, b = Clip.__new__(Bout), Clip.__new__(Bout)
+    for c, n in ((a, "A"), (b, "B")):
+        Clip.__init__(c, f"Duel_Bout_{n}", "Longsword")
+    end, sides = 14.4, {"A": (a, b), "B": (b, a)}
+    # Who strikes, when it lands, how. Every blow passes a foot forward and drives the other back a step.
+    blows = [("A", 1.55, "right"), ("A", 2.13, "left"), ("B", 2.72, "right"), ("B", 3.26, "left"), ("A", 3.86, "down"), ("B", 4.42, "left"), ("B", 5.00, "down"),
+             ("A", 6.72, "left"), ("B", 7.28, "right"), ("A", 7.84, "left"), ("A", 8.46, "level"), ("B", 9.04, "left"),
+             ("A", 9.62, "right"), ("A", 10.16, "left"), ("B", 10.74, "right"), ("A", 11.28, "left"), ("A", 11.86, "thrust")]
+    bind, slip, last = 5.00, 8.46, 11.86
+    guard = dict(right=((50, 66), 0.76, 0.32, 12, 8), left=((-60, 62), 0.76, 0.34, -36, -16), down=((62, 22), 0.70, 0.20, -30, 2))
+
+    # The ground they cover: distance, the turn of the line between them, and how far each blow drives it.
+    apart = [(0, (DUEL,)), (0.6, (1.98,)), (1.05, (1.96,)), (1.5, (BOUT,)), (bind, (BOUT,)), (bind + 0.40, (1.46,)), (bind + 0.62, (1.50,)),
+             (bind + 1.10, (2.10,)), (6.25, (2.08,)), (6.68, (BOUT,)), (slip - 0.45, (BOUT,)), (slip - 0.02, (2.00,)), (slip + 0.12, (2.0,)), (slip + 0.52, (BOUT,)),
+             (last - 0.3, (1.72,)), (last, (1.70,)), (last + 0.35, (1.72,)), (last + 1.4, (2.05,)), (end, (2.08,))]
+    line = [(0, (0,)), (1.3, (26,)), (2.4, (34,)), (3.9, (24,)), (bind, (32,)), (bind + 0.7, (72,)), (6.4, (100,)), (7.8, (112,)), (9.0, (104,)), (10.2, (122,)), (last, (134,)), (end, (138,))]
+    n = round((end + 1) * Bout.RATE)
+    c, path = (0.0, DUEL / 2), []
+    for i in range(n + 1):
+        t = i / Bout.RATE
+        push = sum((1 if w == "A" else -1) * 0.38 * 30 * u * u * (1 - u) ** 2 / 0.40 for w, hit, _ in blows for u in [(t - hit + 0.36) / 0.40] if 0 < u < 1)
+        th = curve(line, t)[0]
+        c = (c[0] + math.sin(math.radians(th)) * push / Bout.RATE, c[1] + math.cos(math.radians(th)) * push / Bout.RATE)
+        path.append((*c, th, curve(apart, t)[0]))
+    path = smooth(path, 0.07 * Bout.RATE)
+    path[:12] = [tuple(p + (q - p) * (i / 12) ** 2 for p, q in zip((0.0, DUEL / 2, 0.0, DUEL), path[12])) for i in range(12)]
+
+    def at(t):
+        x = max(0.0, min(n - 1.001, t * Bout.RATE))
+        i = int(x)
+        return tuple(p + (q - p) * (x - i) for p, q in zip(path[i], path[i + 1]))
+
+    def root(sign):
+        def where(t):
+            x, f, th, d = at(t)
+            x, f = x - sign * math.sin(math.radians(th)) * d / 2, f - sign * math.cos(math.radians(th)) * d / 2
+            return (x, f, th) if sign > 0 else (-x, DUEL - f, th)
+        return where
+
+    passes = {"A": [], "B": []}
+    trail = {"A": "r", "B": "r"}
+    flip = dict(l="r", r="l")
+    for who, t, kind in blows:
+        them = "B" if who == "A" else "A"
+        want = {"right": "r", "down": "r", "level": "r", "thrust": "r", "left": "l"}[kind]
+        assert trail[who] == want, (who, t, kind)
+        passes[who].append((t - 0.36, t + 0.03, trail[who]))
+        trail[who] = flip[trail[who]]
+        if kind != "thrust":
+            passes[them].append((t - 0.32, t + 0.07, flip[trail[them]]))
+            trail[them] = flip[trail[them]]
+    a.ground(end, root(1), passes["A"])
+    b.ground(end, root(-1), passes["B"], last + 0.28)
+
+    G = GUARDS["Longsword"]
+    # They feel each other out: small changes of guard while they circle.
+    for f, ks in ((a, ((0.38, (-0.04, 0.29, 1.09), (-7, 52), -14, -8), (0.85, (0.02, 0.38, 1.05), (6, 34), -18, -8))),
+                  (b, ((0.48, (-0.04, 0.30, 1.01), (8, 36), -18, -14), (0.98, (0.02, 0.31, 1.09), (-8, 52), -14, -6)))):
+        for t, h, bl, hy, cy in ks:
+            f.at(t, hilt=h, blade=bl, hips=(0, 0, -0.08, hy), chest=(cy, 7, 0))
+
+    def rest(c, t, k):
+        """Between two actions: gather the blade, or stand on guard when there is time."""
+        prev = c.keys["hilt"][-1][0]
+        gap = t - prev
+        if gap > 0.85:
+            for j in range(1, max(2, round(gap / 0.75))):
+                u = prev + gap * j / max(2, round(gap / 0.75))
+                w = math.sin(j * 2.1 + k)
+                c.at(round(u, 4), hilt=add(G["hilt"], (0.03 * w, -0.02, 0.04 + 0.03 * w)), blade=(8 * w, 48 + 8 * w), hips=(0, 0, -0.08, -14 + 5 * w), chest=(-10 + 7 * w, 7, 0))
+
+    for k, (who, t, kind) in enumerate(blows):
+        hitter, other = sides[who]
+        ph = [(round(t - HIT[kind] + dt, 4), d) for dt, d in blow(kind)]
+        up = ph[0][0]
+        rest(hitter, up, k)
+        prev, was = hitter.keys["hilt"][-1][0], hitter.keys["blade"][-1][1]
+        if up - prev > 0.22:  # over the top into the next blow, not back the way it came
+            q = ph[0][1]
+            hitter.at(round(prev + (up - prev) * 0.5, 4), hilt=(q["hilt"][0] * 0.45, 0.25, 1.30), blade=((was[0] + q["blade"][0]) / 2, 60 if kind == "level" else 72))
+        for dt, d in ph:
+            if kind not in ("level", "thrust") and dt > t:
+                break
+            d = {c: (v if c != "hips" else (v[0], v[1] * 0.45, v[2], v[3])) for c, v in d.items() if c != "look"}
+            if kind == "level":
+                d["blade"] = (d["blade"][0], d["blade"][1] + 9)
+            if kind == "thrust" and dt >= t:
+                d["hilt"] = (-0.06, 0.45, 1.24)
+            hitter.at(dt, **d)
+        if kind in guard:
+            blade, reach, along, chest, hy = guard[kind]
+            dist = at(t)[3]
+            for c in (hitter, other):
+                c.exact.append(t)
+            hips = (0, -0.01, -0.12, hy)
+            rest(other, t - 0.16, k + 3)
+            hilt = meet(hitter, t, reach, blade, along, hips, dist)
+            CONTACTS.append((hitter, other, t, dist))
+            swing = dict(down=0, right=-1, left=1)[kind]
+            hx, bx = (hitter.keys[c][-1][1] for c in ("hilt", "blade"))
+            if t != bind:
+                hitter.at(round(t + 0.11, 4), hilt=add(hx, (0.02 * swing, -0.07, 0.04)), blade=(bx[0] + 16 * swing, bx[1] + 15 - 6 * abs(swing)))
+                other.at(t, hilt=hilt, blade=blade, hips=hips, chest=(chest, 6, 0))
+                other.at(round(t + 0.08, 4), hilt=add(hilt, (0.01 * swing, -0.05, -0.02)), blade=(blade[0] * 1.05, blade[1] - 6), hips=(0, -0.045, -0.135, hy), chest=(chest * 1.05, 3, 0))
+                continue
+            # Blade on blade: they press, turning about each other, until A throws B off.
+            for dt, dx, df, dz, dy, dp in ((0.18, 0.03, -0.06, 0.02, 7, 10), (0.38, -0.02, -0.12, 0.05, -3, 20), (0.56, 0.02, -0.15, 0.03, 4, 24)):
+                hitter.at(round(t + dt, 4), hilt=add(hx, (dx, df, dz)), blade=(bx[0] + dy, bx[1] + dp), hips=(0, 0.10, -0.15, 12), chest=(8, 17, 0))
+            hitter.at(round(t + 0.78, 4), hilt=(-0.12, 0.22, 1.24), blade=(-26, 72), hips=(0, -0.10, -0.12, -6), chest=(6, -8, 5), look=(6, 6))
+            hitter.at(round(t + 1.08, 4), hilt=(-0.10, 0.27, 1.06), blade=(-16, 44), hips=(0, -0.03, -0.12, -12), chest=(-8, 10, 0), look=(0, 0))
+            for i in range(0, 17, 2):
+                u = i / 16
+                tt = round(t + 0.56 * u, 4)
+                hp = (0, -0.01 + 0.08 * u, -0.12 - 0.03 * u, hy)
+                bl = (blade[0] + 4 * math.sin(3 * u), blade[1] + 16 * u)
+                other.at(tt, hilt=meet(hitter, tt, reach - 0.12 * u, bl, along, hp, at(tt)[3]), blade=bl)
+                CONTACTS.append((hitter, other, tt, at(tt)[3]))
+            other.at(t, hips=hips, chest=(chest, 6, 0)).at(round(t + 0.56, 4), hips=(0, 0.07, -0.15, hy), chest=(chest + 8, 14, 0))
+            other.at(round(t + 0.72, 4), hilt=(-0.02, 0.50, 1.34), blade=(40, 48), hips=(0, 0.13, -0.10, 10), chest=(6, 16, 0))
+            other.at(round(t + 1.06, 4), hilt=(-0.03, 0.32, 1.10), blade=(6, 48), hips=(0, 0, -0.08, -14), chest=(-10, 8, 0))
+        elif kind == "level":
+            # Under it, and back up into a blow of their own.
+            rest(other, t - 0.34, k)
+            other.at(round(t - 0.24, 4), hilt=(0.02, 0.30, 1.02), blade=(20, 46), hips=(0, -0.03, -0.14, -4), chest=(0, 14, 0))
+            other.at(round(t + 0.02, 4), hilt=(0.08, 0.30, 1.02), blade=(46, 34), hips=(0.03, -0.14, -0.33, 4), chest=(14, 38, -4), look=(0, 14))
+            other.at(round(t + 0.14, 4), hilt=(0.10, 0.28, 1.06), blade=(64, 40), hips=(0.02, -0.12, -0.31, 8), chest=(18, 34, -4), look=(0, 14))
+            other.at(round(t + 0.36, 4), look=(0, 0))
+
+    # After the thrust: A draws back and lets the point sink, B goes down on their knees and leans on the sword.
+    a.at(last + 0.30, hilt=(-0.06, 0.43, 1.22), blade=(1, 2), hips=(0, 0.10, -0.16, 10), chest=(16, 16, 0))
+    a.at(last + 0.75, hilt=(-0.20, 0.16, 1.10), blade=(6, 12), hips=(0, 0.0, -0.10, -4), chest=(-10, 6, 0))
+    a.at(last + 1.35, hilt=(-0.12, 0.28, 1.00), blade=(10, -8), hips=(0, 0, -0.05, -8), chest=(-6, 4, 0))
+    a.at(last + 2.1, hilt=(-0.14, 0.27, 0.93), blade=(14, -34), hips=(0, 0, -0.03, -8), chest=(-4, 4, 0), look=(0, -8)).at(end, hilt=(-0.14, 0.27, 0.92), blade=(14, -36))
+    y = CLIPS["Longsword_Yield"]
+    for ch, keys in y.keys.items():
+        for kt, v in keys[1:]:
+            tt = round(last - 0.02 + kt * 1.15, 4)
+            if ch not in ("l", "r") and tt > b.keys[ch][-1][0]:
+                b.at(tt, **{ch: v})
+    b.length = a.length = end
+
+
 # --- solving a frame ---
 
-def solve(clip, t, memory):
-    """World turns for every bone, and the hips' offset."""
+def solve(clip, t, memory, given=None):
+    """World turns for every bone, and the hips' offset. `given`: how far the hips sink and which way elbows and fists point."""
     side, fwd, up, hyaw = clip.value("hips", t)
     cyaw, cpitch, croll = clip.value("chest", t)
     lyaw, lpitch = clip.value("look", t)
@@ -570,6 +849,9 @@ def solve(clip, t, memory):
         far = d[0] ** 2 + d[1] ** 2
         if norm(d) > reach and far < reach**2:
             drop = max(drop, -d[2] - math.sqrt(reach**2 - far))
+    if given:
+        drop = given["drop"]
+    memory["drop"] = drop
     shift = add(world((side, fwd, up)), (0, 0, -drop))
     for name, (joint, ankle, foot, flat_foot, yaw) in feet.items():
         joint = add(joint, shift)
@@ -608,14 +890,18 @@ def solve(clip, t, memory):
         pole = add((s * 0.55, 0.15, -1.0), sub((s * 1.0, -0.35, -0.25), (s * 0.55, 0.15, -1.0)), lifted)
         pole = turn(facing(cyaw * 0.7), pole)
         elbow, fist = memory.get(name, (None, None))
-        aim = fist[0] if fist else (0, 0, -1)
-        for _ in range(16):
+        if given:
+            pole, elbow, fist = given[name][0], None, None
+        aim = given[name][1] if given else fist[0] if fist else (0, 0, -1)
+        for _ in range(0 if given else 16):
             a, b, n, end = limb(joint, add(goal, aim, -GRIP), pole, ELBOW, WRIST, elbow)
             # The fist lies square across the grip, otherwise as straight on from the arm as it can.
-            want = ease(fist, add(flat(b, blade), flat((0, 0, -1), blade), 0.30), blade, SWING) if held else b
+            want = ease(fist, add(flat(b, blade), flat((0, 0, -1), blade), 0.30), blade, SWING * 30 / FPS) if held else b
             aim = unit(add(aim, want))
         if held:
             aim = unit(flat(aim, blade))
+            a, b, n, end = limb(joint, add(goal, aim, -GRIP), pole, ELBOW, WRIST, elbow)
+        else:
             a, b, n, end = limb(joint, add(goal, aim, -GRIP), pole, ELBOW, WRIST, elbow)
         d = unit(sub(end, joint))
         R[name + "UpperArm"] = frame((0, 0, -1), X, a, n)
@@ -640,11 +926,28 @@ for _s in ("Left", "Right"):
 
 
 def frames(clip):
-    n = max(1, round(clip.length * FPS))
+    n, k = max(1, round(clip.length * FPS)), max(1, round(FPS / 30))
     memory = {}
     solve(clip, 0, memory)  # settle the wrists
     solve(clip, 0, memory)
-    return [(i / FPS, solve(clip, min(i / FPS, clip.length), memory)) for i in range(n + 1)]
+    times, rows = [min(i / FPS, clip.length) for i in range(n + 1)], []
+    for t in times:
+        solve(clip, t, memory)
+        rows.append([v for name in ("Right", "Left") for d in (memory[name][0][0], memory[name][1][0]) for v in d] + [memory["drop"]])
+    # Once more with the elbows, fists and knees going round without a jerk. The hips sink before they must.
+    sink = [max(r[12] for r in rows[max(0, i - 3 * k):i + 3 * k + 1]) for i in range(n + 1)]
+    raw = [(*r[:12], d) for r, d in zip(rows, sink)]
+    if not clip.loop and not isinstance(clip, Bout) and all(k[-1][1] == k[0][1] for k in clip.keys.values()):
+        raw = [tuple(p + (q - p) * max(0.0, 1 - (n - i) / (8 * k)) for p, q in zip(r, raw[0])) for i, r in enumerate(raw)]  # home again
+    rows = smooth(raw, 1.8 * k, clip.loop)
+    if not clip.loop:
+        near = [min(1.0, min(i, n - i) / (6 * k)) for i in range(n + 1)]
+        rows = [tuple(p + (q - p) * u for p, q in zip(a, b)) for a, b, u in zip(raw, rows, near)]
+    out = []
+    for i, (t, r) in enumerate(zip(times, rows)):
+        given = {"Right": (r[0:3], r[3:6]), "Left": (r[6:9], r[9:12]), "drop": r[12]}
+        out.append((i / FPS, clip.placed(t, solve(clip, t, {}, given))))
+    return out
 
 
 def keyed(clip):
@@ -681,10 +984,10 @@ def script(names, prop=None):
     return text + "\n" + "\n".join(line for n in names for line in keyed(CLIPS[n])) + "\n"
 
 
-def blade_gap(a, b, t):
+def blade_gap(a, b, t, apart):
     """Shortest distance between the two blades of a pair at t, each 1.1 m from the grip."""
     (p, d), (q, e) = a.weapon(t), b.weapon(t)
-    q, e = (-q[0], -DUEL - q[1], q[2]), (-e[0], -e[1], e[2])
+    q, e = (-q[0], -apart - q[1], q[2]), (-e[0], -e[1], e[2])
     best = 9.0
     for i in range(111):
         x = add(p, d, i / 100)
@@ -716,13 +1019,13 @@ def check():
         blade = LENGTH.get(c.name.split("_")[0], 1.07)
         low = min(((grip_z(c, t) + blade * c.weapon(t)[1][2]), t) for t in (min(f[0], c.length) for f in fs))
         first, last = fs[0][1][0], fs[-1][1][0]
-        ends = c.loop or all(k[-1][1] == k[0][1] for k in c.keys.values())
+        ends = c.loop or not isinstance(c, Bout) and all(k[-1][1] == k[0][1] for k in c.keys.values())
         home = max(degrees(first[b], last[b]) for b in PARENT) if ends else 0.0
         print(f"{c.name:26} {c.length:5.2f} s  reach miss {reach[0] * 100:4.1f} cm at {reach[1]:.2f}  hands off the shaft {grip * 100:4.1f} cm  fastest turn {jump[0]:4.0f} deg/frame ({jump[2]} at {jump[1]:.2f})  ends {home:3.1f} deg off  lowest tip {low[0] * 100:3.0f} cm at {low[1]:.2f}")
         if reach[0] > 0.03 or grip > 0.03 or jump[0] > 60 or home > 2 or low[0] < -0.05:
             bad.append(c.name)
-    for a, b, t, *_ in CONTACTS:
-        gap = blade_gap(a, b, t)
+    for a, b, t, apart in CONTACTS:
+        gap = blade_gap(a, b, t, apart)
         print(f"{a.name} meets {b.name} at {t:.2f} s: {gap * 100:.1f} cm apart")
         if gap > 0.03:
             bad.append(f"{a.name}@{t}")
@@ -734,16 +1037,21 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("-o", "--out", type=Path)
     ap.add_argument("--only", help="clip names, joined by commas")
+    ap.add_argument("--without", help="all clips but these")
     ap.add_argument("--prop", choices=PROPS, help="put a weapon in the right hand, to look at a clip")
     ap.add_argument("--check", action="store_true")
+    ap.add_argument("--fps", type=int, default=FPS, help="poses a second (30, or 60 for a film at 60)")
     args = ap.parse_args()
+    globals()["FPS"] = args.fps
     build()
     if args.check:
         return check()
     if not args.out:
         ap.error("-o FILE.sculta or --check")
-    args.out.write_text(script(args.only.split(",") if args.only else list(CLIPS), args.prop), encoding="utf8", newline="\n")
-    print(f"{args.out}: {len(args.only.split(',')) if args.only else len(CLIPS)} clips")
+    without = (args.without or "").split(",")
+    names = args.only.split(",") if args.only else [n for n in CLIPS if n not in without]
+    args.out.write_text(script(names, args.prop), encoding="utf8", newline="\n")
+    print(f"{args.out}: {len(names)} clips")
     return 0
 
 

@@ -122,7 +122,7 @@ cameras can use `target_group`. Two models may share a file. Characters may be m
 | `.walk` | Clips that walk on the spot. The one whose steps go the way they have to travel is played, at the speed that keeps the lower foot still. Measured on bones named `LeftFoot` and `RightFoot`; without them, or without `walk`, they glide. |
 | `.pace` | Metres per second between beats. Default: 1.3 times the walk clip's own. They hurry if a beat leaves less time. |
 | `.face` | Whom they look at first, or degrees (0 looks along -Y, 90 along +X). Default: the first they meet. |
-| `beats[].start` | The frame `clip` starts on. They walk up **before** it, as late as they can. |
+| `beats[].start` | The frame `clip` starts on. They walk up **before** it, as late as they can, setting off and stopping gently, and leave the clip before as it ends. |
 | `.who`, `.clip` | Who does what. |
 | `.on` | Whom it is done to. `who` stands `distance` from them, facing them. Several fighters may take on one. |
 | `.answer`, `.after` | What `on` plays, turned to face `who`, and how many frames after `start`: 0 for a matched pair, the moment of the blow for a hit. Without an `answer`, `on` carries on with their own business. |
@@ -132,13 +132,15 @@ cameras can use `target_group`. Two models may share a file. Characters may be m
 | `.speed` | Clip seconds per second, for both. |
 | `.down` | Names of those who stay as their clip leaves them and are out of the fight. |
 | `.interrupt` | `true` cuts short what the two are doing. Without it, a beat for somebody busy fails and says until which frame. |
-| `blend` | Frames each clip takes to fade in (5). |
+| `blend` | Frames each clip takes to fade in (a quarter of a second). |
 
 The command says so when two fighters come within 0.6 m of each other. Check a fight with `--sheet` before rendering it.
 
 The built-in `fight/` clips (`sculta motion list fight`) are made for this, for longsword, greatsword, spear, and sword with or without
 a shield. In `Duel_High`, `Duel_Right` and `Duel_Left` the blades meet 0.5 s in; in `Duel_Exchange` at 0.5, 1.12, 1.84, 2.52 and
-3.26 s; `Duel_Finish` is a parry at 0.5 s and a thrust at 1.28 s that brings `_B` to their knees. The single cuts land at about 0.5 s, the
+3.26 s; `Duel_Finish` is a parry at 0.5 s and a thrust at 1.28 s that brings `_B` to their knees. `Duel_Bout` is a whole 14-second duel at full speed in one piece that covers
+ground: keep it for the end of a fight, because `_A` finishes away from where they began. Its blades meet at 1.55, 2.13, 2.72, 3.26, 3.86, 4.42, 5.0 (and stay
+together until 5.56), 6.72, 7.28, 7.84, 9.04, 9.62, 10.16, 10.74 and 11.28 s, and the thrust lands at 11.86 s. The single cuts land at about 0.5 s, the
 one-handed `Sword_Light` ones at 0.24 s. Put sounds and sparks there. Weapons are yours to add: grip in the middle of the fist, and with the arm hanging
 the blade points straight ahead ([`fighter.sculta`](../examples/fight/fighter.sculta)).
 

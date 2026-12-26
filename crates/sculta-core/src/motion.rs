@@ -219,6 +219,8 @@ pub struct Motion {
     turns: Vec<Vec<(f64, Quat)>>,
     /// Travel of the point between the hip joints.
     travel: Vec<(f64, Vec3)>,
+    /// Poses a second it is laid onto a rig at: 30, or 60 from a file keyed that finely.
+    rate: f64,
 }
 
 /// Interpolate a track at `t`, held outside its ends.
@@ -287,6 +289,17 @@ impl Motion {
         let gone = Vec3::new(gone.x, gone.y, 0.0);
         let travel = self.travel.iter().map(|&(t, v)| (t, v - gone - drift * (t - start))).collect();
         Self { travel, ..self.clone() }
+    }
+
+    /// Without the keys between thirtieths of a second.
+    fn on_grid(&self) -> Self {
+        let fits = |t: f64| self.rate <= FPS || t >= self.length || (t * FPS - (t * FPS).round()).abs() < 0.1;
+        Self {
+            turns: self.turns.iter().map(|k| k.iter().filter(|k| fits(k.0)).copied().collect()).collect(),
+            travel: self.travel.iter().filter(|k| fits(k.0)).copied().collect(),
+            rate: FPS,
+            ..self.clone()
+        }
     }
 
     /// Sample to a fixed rate and drop the keys interpolation gives back within the tolerance.
@@ -576,8 +589,8 @@ impl Rig {
             return Err(format!("start= {} is past the end of the source ({end:.3} s)", opts.start));
         }
         let target = Target::new(self, m, &opts.bones)?;
-        let steps = ((end - opts.start) * FPS / opts.speed.min(1.0) - 1e-6).ceil().max(0.0) as usize;
-        if steps as f64 > MAX_SECONDS * FPS * 10.0 {
+        let steps = ((end - opts.start) * m.rate / opts.speed.min(1.0) - 1e-6).ceil().max(0.0) as usize;
+        if steps as f64 > MAX_SECONDS * m.rate * 10.0 {
             return Err("that is too many keys; raise speed= or shorten the clip".into());
         }
         let time = |i: usize| if steps == 0 { opts.start } else { opts.start + (end - opts.start) * i as f64 / steps as f64 };
@@ -956,11 +969,14 @@ impl Tree {
             return Err("its rest pose does not stand upright".into());
         }
 
-        let steps = (length * FPS - 1e-3).ceil().max(0.0) as usize;
+        // Fast moves keyed at 60 a second stay that smooth.
+        let dense = channels.iter().map(|c| (c.keys.len() - 1) as f64).fold(0.0, f64::max) > length * 45.0 && length > 0.2;
+        let rate = if dense { FPS * 2.0 } else { FPS };
+        let steps = (length * rate - 1e-3).ceil().max(0.0) as usize;
         let mut turns: Vec<Vec<(f64, Quat)>> = vec![Vec::new(); N];
         let mut travel = Vec::new();
         for i in 0..=steps {
-            let t = (i as f64 / FPS).min(length);
+            let t = (i as f64 / rate).min(length);
             let mut local = self.rest.clone();
             for c in &channels {
                 let mix = |a: Quat, b: Quat, u: f64| match (c.step, c.path) {
@@ -989,6 +1005,7 @@ impl Tree {
         let same = turns.iter().filter(|k| !k.is_empty()).all(|k| q_angle(k[0].1, k[k.len() - 1].1) < 2.0)
             && (travel[0].1 - travel[travel.len() - 1].1).len() < 0.02;
         Ok(Motion {
+            rate,
             name: name.to_string(),
             length,
             looped: steps > 0 && same,
@@ -1019,7 +1036,12 @@ pub struct Pack {
     /// Who made it and under what licence.
     pub credit: String,
     pub clips: Vec<Motion>,
+    /// Degrees a packed turn may be off: [`DETAIL`], or less for moves that must flow and meet. Not kept in the file.
+    pub detail: f64,
 }
+
+/// Degrees a turn may be off in a packed clip, unless its pack asks for better.
+pub const DETAIL: f64 = 1.5;
 
 /// The packs built into this binary: CC0 clips by Quaternius, Kay Lousberg and Lost Rabbit Digital.
 pub fn library() -> &'static [Pack] {
@@ -1108,7 +1130,8 @@ pub fn pack(packs: &[Pack]) -> Result<Vec<u8>, String> {
             if differs {
                 return Err(format!("pack '{}': clip '{}' is on a different skeleton", p.name, m.name));
             }
-            let m = m.thinned(1.5, 0.005);
+            // The file holds 30 poses a second.
+            let m = m.on_grid().thinned(p.detail, p.detail / 300.0);
             text(&mut out, &m.name)?;
             out.push(u8::from(m.looped));
             out.extend_from_slice(&(m.length as f32).to_le_bytes());
@@ -1231,9 +1254,9 @@ fn unpack_spans(bytes: &[u8]) -> Result<Vec<(Pack, std::ops::Range<usize>)>, Str
                 }
                 travel.push((t, Vec3::from_array(v)));
             }
-            clips.push(Motion { name, length, looped, rest, turns, travel });
+            clips.push(Motion { name, length, looped, rest, turns, travel, rate: FPS });
         }
-        packs.push((Pack { name, credit, clips }, from..bytes.len() - r.0.len()));
+        packs.push((Pack { name, credit, clips, detail: DETAIL }, from..bytes.len() - r.0.len()));
     }
     Ok(packs)
 }
@@ -1331,7 +1354,7 @@ mod tests {
     #[test]
     fn packing_keeps_a_clip_within_tolerance() {
         let m = find("ual1/Jog_Fwd").expect("clip").clone();
-        let bytes = pack(&[Pack { name: "p".into(), credit: "c".into(), clips: vec![m.clone()] }]).expect("pack");
+        let bytes = pack(&[Pack { name: "p".into(), credit: "c".into(), clips: vec![m.clone()], detail: DETAIL }]).expect("pack");
         let back = &unpack(&bytes).expect("unpack")[0].clips[0];
         assert_eq!((back.name.as_str(), back.looped), ("Jog_Fwd", true));
         for i in 0..=20 {
@@ -1473,7 +1496,7 @@ mod tests {
     #[test]
     fn adding_a_pack_leaves_the_others_alone() {
         let old = LIBRARY;
-        let pack = |name: &str, clip: &str| Pack { name: name.into(), credit: "me".into(), clips: vec![find(clip).expect("clip").clone()] };
+        let pack = |name: &str, clip: &str| Pack { name: name.into(), credit: "me".into(), clips: vec![find(clip).expect("clip").clone()], detail: DETAIL };
         let grown = pack_onto(old, &[pack("extra", "ual1/Walk")]).expect("pack");
         assert_eq!(grown[MAGIC.len()], old[MAGIC.len()] + 1);
         assert_eq!(&grown[MAGIC.len() + 1..old.len()], &old[MAGIC.len() + 1..]);
@@ -1484,6 +1507,24 @@ mod tests {
         assert_eq!(packs.len(), library().len() + 1);
         assert_eq!(packs[packs.len() - 1].clips[0].name, "Idle");
         assert!(pack_onto(b"SMOT1", &[]).is_err());
+    }
+
+    #[test]
+    fn fine_keys_stay_fine() {
+        let slow = find("fight/Longsword_Cut_Down").expect("clip");
+        let fast = Motion { rate: 60.0, ..slow.clone() };
+        let keys = |m: &Motion| {
+            let mut rig = figure(1.0);
+            rig.add_motion("m", m, &MotionOptions::default()).expect("fits");
+            rig.anims["m"].tracks["Hips"].len()
+        };
+        assert!(keys(&fast) >= keys(slow) * 2 - 2, "{} {}", keys(&fast), keys(slow));
+        // Packed, there is one key at most for each thirtieth of a second.
+        let mut fine = fast;
+        fine.travel = (0..=60).map(|i| (f64::from(i) / 60.0, Vec3::new(f64::from(i * i) * 1e-3, 0.0, 0.0))).collect();
+        fine.length = 1.0;
+        let back = unpack(&pack(&[Pack { name: "p".into(), credit: "c".into(), clips: vec![fine], detail: 0.01 }]).expect("packs")).expect("reads");
+        assert_eq!(back[0].clips[0].travel.len(), 31);
     }
 
     /// Both hands stay on a two-handed weapon, and the swords of a duel meet, after packing.

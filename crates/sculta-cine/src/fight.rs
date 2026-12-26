@@ -18,7 +18,7 @@ const CLOSE: f32 = 0.6;
 /// Nobody covers ground faster than this, metres per second.
 const SPRINT: f32 = 8.0;
 /// Frames to turn on the spot, at 30 a second.
-const TURN: f32 = 8.0;
+const TURN: f32 = 12.0;
 
 /// The fighters of a shot and what they do to each other.
 #[derive(Debug, Deserialize)]
@@ -27,13 +27,9 @@ pub struct Fight {
     /// By name, which is also the `group` of the fighter's model.
     pub fighters: BTreeMap<String, Fighter>,
     pub beats: Vec<Beat>,
-    /// Frames in which one clip fades into the next.
-    #[serde(default = "blend")]
-    pub blend: f32,
-}
-
-fn blend() -> f32 {
-    5.0
+    /// Frames in which one clip fades into the next (default: a quarter of a second).
+    #[serde(default)]
+    pub blend: Option<f32>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -133,6 +129,8 @@ struct Body<'a> {
     yaw: f32,
     /// The frame their last clip ends on.
     free: f32,
+    /// Frames before `free` they may already set off: the end of a clip runs into the walk.
+    early: f32,
     doing: String,
     down: bool,
     loc: Vec<(f32, [f32; 3], Ease)>,
@@ -146,7 +144,7 @@ impl Body<'_> {
         while self.plays.last().and_then(|p| p.start).is_some_and(|s| s >= start - 1e-3) {
             self.plays.pop();
         }
-        self.plays.push(ClipRef { name: Some(name.into()), start: Some(start), speed, looped, blend });
+        self.plays.push(ClipRef { name: Some(name.into()), start: Some(start), speed, looped, blend, swell: None });
         self.moves.duration(name) / speed
     }
 
@@ -170,22 +168,26 @@ impl Body<'_> {
         });
         let stride = walk.map_or(0.0, |w| len(w.1));
         let pace = self.setup.pace.unwrap_or(if stride > 0.05 { stride * 1.3 } else { 1.0 });
-        let need = (far / pace * fps).max(turn);
+        // They set off and stop gently, so the middle of the way is quicker than `pace`.
+        let need = (far / pace * fps * 1.25).max(turn);
         let (leave, arrive) = match from {
             Some(f) => (f, f + need),
-            None => ((by - need).max(self.free).min(by), by),
+            None => ((by - need).max(self.free - self.early).min(by), by),
         };
         let time = arrive - leave;
         if far > SPRINT * time / fps + 0.05 {
             return Err(format!("{} has {far:.1} m to go before frame {by} but is busy with {} until frame {:.0}: start this beat later", self.name, self.doing, self.free));
         }
         if far >= 0.02 {
-            self.loc.push((leave, [self.pos[0], self.pos[1], 0.0], Ease::Linear));
+            self.loc.push((leave, [self.pos[0], self.pos[1], 0.0], Ease::Ease));
             self.loc.push((arrive, [goal[0], goal[1], 0.0], Ease::Linear));
             if let Some((name, _)) = walk {
                 let speed = if stride > 0.05 { (far / time.max(1e-3) * fps / stride).clamp(0.2, 6.0) } else { 1.0 };
                 let name = name.clone();
                 self.play(&name, leave, speed, true, blend);
+                if let Some(p) = self.plays.last_mut() {
+                    p.swell = Some(time);
+                }
             }
         }
         if turn > 0.0 {
@@ -210,7 +212,7 @@ impl Body<'_> {
                 now
             };
             let (p, r) = (cut(&mut self.loc), cut(&mut self.rot));
-            (self.pos, self.yaw, self.free) = ([p[0], p[1]], r[2] + self.moves.front, start);
+            (self.pos, self.yaw, self.free, self.early) = ([p[0], p[1]], r[2] + self.moves.front, start, 0.0);
         }
         if self.free > start + 0.5 {
             return Err(format!("{} is busy with {} until frame {:.0} (give \"interrupt\": true to cut it short)", self.name, self.doing, self.free));
@@ -220,7 +222,8 @@ impl Body<'_> {
 
     /// Play a beat's clip once, then idle or stay down.
     fn act(&mut self, clip: &str, start: f32, speed: f32, down: bool, fps: f32, blend: f32) {
-        self.free = start + self.play(clip, start, speed, false, blend) * fps;
+        let long = self.play(clip, start, speed, false, blend) * fps;
+        (self.free, self.early) = (start + long, blend.min(long * 0.25));
         (self.doing, self.down) = (format!("`{clip}`"), down);
         if !down {
             let idle = self.setup.idle.clone();
@@ -239,7 +242,7 @@ pub fn stage(shot: &mut Shot, root: &Path) -> Result<Vec<String>, String> {
 }
 
 fn stage_as(fight: &Fight, shot: &mut Shot, root: &Path) -> Result<Vec<String>, String> {
-    let (fps, first, blend) = (shot.fps.max(1e-3), shot.frames[0] as f32, fight.blend);
+    let (fps, first, blend) = (shot.fps.max(1e-3), shot.frames[0] as f32, fight.blend.unwrap_or(shot.fps * 0.25));
     if !(blend.is_finite() && blend >= 0.0) {
         return Err("blend must be 0 or more frames".into());
     }
@@ -274,9 +277,9 @@ fn stage_as(fight: &Fight, shot: &mut Shot, root: &Path) -> Result<Vec<String>, 
         }
         let scale = group.scale.as_ref().map_or(1.0, |s| s.at(first));
         bodies.push(Body {
-            name, setup: f, moves, scale, pos: f.at, yaw: 0.0, free: first, doing: "nothing".into(), down: false,
+            name, setup: f, moves, scale, pos: f.at, yaw: 0.0, free: first, early: 0.0, doing: "nothing".into(), down: false,
             loc: Vec::new(), rot: Vec::new(),
-            plays: vec![ClipRef { name: Some(f.idle.clone()), start: Some(first), speed: 1.0, looped: true, blend: 0.0 }],
+            plays: vec![ClipRef { name: Some(f.idle.clone()), start: Some(first), speed: 1.0, looped: true, blend: 0.0, swell: None }],
         });
     }
     let find = |n: &str| fight.fighters.keys().position(|k| k == n).ok_or_else(|| format!("no fighter `{n}` (there are {:?})", fight.fighters.keys().collect::<Vec<_>>()));
@@ -332,7 +335,7 @@ fn stage_as(fight: &Fight, shot: &mut Shot, root: &Path) -> Result<Vec<String>, 
             let there = bodies[w].go(to, yaw, b.start, Some(b.start), fps, blend).map_err(fail)?;
             let idle = bodies[w].setup.idle.clone();
             bodies[w].play(&idle, there, 1.0, true, blend);
-            (bodies[w].free, bodies[w].doing) = (there, "walking".into());
+            (bodies[w].free, bodies[w].early, bodies[w].doing) = (there, 0.0, "walking".into());
             continue;
         };
         if let Some(t) = t {

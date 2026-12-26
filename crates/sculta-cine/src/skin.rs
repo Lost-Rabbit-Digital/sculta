@@ -364,7 +364,12 @@ struct Play {
 impl Play {
     /// Clip seconds at frame time `f`.
     fn time(&self, f: f32, fps: f32) -> f32 {
-        let t = (f - self.start) * self.clip.speed / fps.max(1e-3);
+        let mut passed = f - self.start;
+        if let Some(over) = self.clip.swell.filter(|o| *o > 0.0) {
+            let u = (passed / over).clamp(0.0, 1.0);
+            passed = over * u * u * (3.0 - 2.0 * u);
+        }
+        let t = passed * self.clip.speed / fps.max(1e-3);
         if self.duration <= 0.0 {
             0.0
         } else if self.clip.looped {
@@ -415,7 +420,7 @@ impl Rig {
         let mut out = Vec::new();
         for (i, p) in self.plays.iter().enumerate().take(last + 1).rev() {
             let u = if i > 0 && p.clip.blend > 0.0 { ((f - p.start) / p.clip.blend).clamp(0.0, 1.0) } else { 1.0 };
-            out.push((p, u * u * (3.0 - 2.0 * u)));
+            out.push((p, u * u * u * (u * (6.0 * u - 15.0) + 10.0)));
             if u >= 1.0 {
                 break;
             }
@@ -496,7 +501,7 @@ pub(crate) fn has_clips(bytes: &[u8]) -> Result<bool, String> {
 /// How long each of `names` lasts and where its steps would carry the model.
 pub(crate) fn moves(bytes: &[u8], names: &[&str]) -> Result<Moves, String> {
     let g = Glb::parse(bytes)?;
-    let clips: Vec<ClipRef> = names.iter().map(|n| ClipRef { name: Some((*n).into()), start: None, speed: 1.0, looped: true, blend: 0.0 }).collect();
+    let clips: Vec<ClipRef> = names.iter().map(|n| ClipRef { name: Some((*n).into()), start: None, speed: 1.0, looped: true, blend: 0.0, swell: None }).collect();
     let rig = rig(&g, &clips, 0.0, 0)?;
     let node = |n: &str| g.json["nodes"].as_array().into_iter().flatten().position(|v| v["name"].as_str() == Some(n));
     let origin = |world: &[M4], n: usize| zup([world[n][3][0], world[n][3][1], world[n][3][2]]);

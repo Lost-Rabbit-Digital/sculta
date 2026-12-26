@@ -2,7 +2,7 @@
 
 | File | What it is |
 | --- | --- |
-| `motion.bin` | 303 humanoid clips, compiled into `sculta`. Rebuild with `python -I tools/lrd/pack_motion.py`. |
+| `motion.bin` | 305 humanoid clips, compiled into `sculta`. Rebuild with `python -I tools/lrd/pack_motion.py`. |
 | `mannequin.sculta` | The figure printed by `sculta motion mannequin`. Made here, GPL-3.0-or-later like the rest of the repo. |
 
 Sources of `motion.bin`, all [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) (no credit required; given anyway):

@@ -16,9 +16,10 @@ pub const HELP: &str = r#"COMMANDS:
       Several clips from one file: show FILE.glb --from CLIP[,CLIP..]
   mannequin
       Print the mannequin script: a whole humanoid rig to start a character from.
-  pack -o FILE [--onto FILE] [--skip NAME,..] NAME=CREDIT=FILE.glb[,FILE.glb..] ...
+  pack -o FILE [--onto FILE] [--skip NAME,..] [--detail DEGREES] NAME=CREDIT=FILE.glb[,FILE.glb..] ...
       Build the library file (see tools/lrd/pack_motion.py). --onto keeps the packs of another
       library file and adds these to it, or replaces those of the same name.
+      --detail: how far a turn may be off (1.5); smaller is smoother and bigger.
 
 In a script: motion("walk", "kaykit/Walking_A") after the bones. `sculta spec --topic motion`."#;
 
@@ -70,7 +71,7 @@ fn list(args: &[String]) -> Result<String, String> {
     let loaded;
     let (packs, words): (&[Pack], &[&str]) = match words.split_first() {
         Some((file, rest)) if is_file(file) => {
-            loaded = [Pack { name: String::new(), credit: (*file).to_string(), clips: read(file)? }];
+            loaded = [Pack { name: String::new(), credit: (*file).to_string(), clips: read(file)?, detail: motion::DETAIL }];
             (&loaded, rest)
         }
         _ => (motion::library(), &words),
@@ -142,9 +143,10 @@ fn show(args: &[String]) -> Result<String, String> {
 }
 
 fn pack(args: &[String]) -> Result<String, String> {
-    let (specs, flags) = split(args, &["-o", "--out", "--onto", "--skip"], &[])?;
+    let (specs, flags) = split(args, &["-o", "--out", "--onto", "--skip", "--detail"], &[])?;
     let out = value(&flags, &["-o", "--out"]).ok_or("pack needs -o FILE")?;
     let skip: Vec<&str> = value(&flags, &["--skip"]).map_or(Vec::new(), |s| s.split(',').collect());
+    let detail = value(&flags, &["--detail"]).map_or(Ok(motion::DETAIL), |s| s.parse().ok().filter(|d| *d > 0.0).ok_or("--detail is degrees above 0"))?;
     let mut packs = Vec::new();
     for spec in specs {
         let mut parts = spec.splitn(3, '=');
@@ -165,7 +167,7 @@ fn pack(args: &[String]) -> Result<String, String> {
             }
         }
         clips.sort_by(|a, b| a.name.cmp(&b.name));
-        packs.push(Pack { name: name.into(), credit: credit.into(), clips });
+        packs.push(Pack { name: name.into(), credit: credit.into(), clips, detail });
     }
     let bytes = match value(&flags, &["--onto"]) {
         Some(old) => motion::pack_onto(&fs::read(old).map_err(|e| format!("read {old}: {e}"))?, &packs)?,

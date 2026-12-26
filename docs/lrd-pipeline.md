@@ -256,7 +256,7 @@ It joins the bound parts and bakes their colours into one atlas of up to 2048 px
 
 ![Four clips on the mannequin](assets/rig/motion.png)
 
-`motion("walk", "kaykit/Walking_A")` after the bones lays a ready-made clip on the rig. The 303 built-in clips are CC0: KayKit
+`motion("walk", "kaykit/Walking_A")` after the bones lays a ready-made clip on the rig. The 305 built-in clips are CC0: KayKit
 Character Animations, Quaternius Universal Animation Library 1 and 2, and our own `fight/` moves. The first three go by the names used in GodotLibrary's
 `Godot Humanoid Retarget` pack, so `ual1/Walk` here and there are the same motion. `sculta spec --topic motion` has the options.
 
@@ -272,6 +272,8 @@ Character Animations, Quaternius Universal Animation Library 1 and 2, and our ow
   without a shield, and `Duel_` pairs whose blades meet when two figures stand 1.8 m apart. `tools/lrd/fight_moves.py` makes them from where the hilt
   is and which way the blade points; `--check` measures grips, joints and contacts. To film a fight, see [Fights](shot.md#fights).
 - **Facing.** Rigs may face either way (or sideways): the clip is turned to where the left arm says the front is.
+- **Smoothness.** Clips are laid down at 30 poses a second. A `.glb` keyed more finely than 45 a second keeps 60, which shows in fast moves filmed at
+  60 fps: `fight_moves.py --fps 60 --only NAMES -o moves.sculta`, `eval --rigged` to a `.glb`, then `motion("cut", "moves.glb", from="NAME")`.
 - **Travel.** Most clips are in place. Dodges, some deaths and rolls move the hips; `in_place=true` takes out the drift.
 
 ### Weights

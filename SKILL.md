@@ -151,7 +151,7 @@ Minimize round-trips and output tokens by treating `Sculta-Pipe` as a parametric
 
 ### Humanoid animation: start from a ready-made clip
 
-303 CC0 humanoid clips (walks, runs, idles, combat, sword, spear and shield fights, duels, bows, spells, tools, sitting, swimming, deaths) are built in. Do not key a walk or a sword swing by hand; take the nearest clip and edit it.
+305 CC0 humanoid clips (walks, runs, idles, combat, sword, spear and shield fights, duels, bows, spells, tools, sitting, swimming, deaths) are built in. Do not key a walk or a sword swing by hand; take the nearest clip and edit it.
 
 ```python
 # after the bones of a humanoid (names: Hips, Spine, Head, LeftUpperArm, LeftLowerArm, LeftUpperLeg ...)

@@ -84,6 +84,26 @@ fn feet_hold_the_ground_on_the_way() {
 }
 
 #[test]
+fn walks_set_off_and_stop_gently() {
+    // The second walk begins while the blow before it is still ending.
+    let beats = r#"{"start": 100, "who": "a", "on": "b", "clip": "strike"}, {"start": 170, "who": "a", "on": "c", "clip": "strike"}"#;
+    let (s, _) = read("gentle", beats, "").expect("the shot reads");
+    let step = |f: f32| {
+        let (p, q) = (stands(&s, "a", f).0, stands(&s, "a", f + 1.0).0);
+        (q[0] - p[0]).hypot(q[1] - p[1])
+    };
+    let steps: Vec<f32> = (1..170).map(|f| step(f as f32)).collect();
+    let most = steps.iter().copied().fold(0.0, f32::max);
+    assert!(most > 0.05, "they walk");
+    for (i, w) in steps.windows(2).enumerate() {
+        assert!((w[1] - w[0]).abs() < most * 0.35, "a jerk at frame {}: {w:?}", i + 1);
+    }
+    let sculta_cine::shot::Track::Keys(loc) = s.groups["a"].loc.as_ref().expect("moves") else { panic!("keys") };
+    assert!(loc.keys.windows(2).all(|w| w[0].0 <= w[1].0), "{:?}", loc.keys);
+    assert!(loc.keys[3].0 > 115.0 && loc.keys[3].0 < 130.0, "sets off as the blow ends: {:?}", loc.keys);
+}
+
+#[test]
 fn clips_fade_into_each_other() {
     let beats = r#"{"start": 100, "who": "c", "clip": "fall", "down": ["c"]}, {"start": 110, "who": "a", "on": "b", "clip": "strike", "answer": "fall", "after": 15, "down": ["b"]}"#;
     let (s, root) = read("fade", beats, "").expect("the shot reads");
