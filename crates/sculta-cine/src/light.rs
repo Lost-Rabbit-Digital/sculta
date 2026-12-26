@@ -231,7 +231,8 @@ pub(crate) fn light_state(shot: &Shot, f: f32) -> Vec<LightState> {
 /// The shot's lights at frame `f`, with a shadow map per sun, set up on up to `threads` threads.
 pub(crate) fn frame_lights(shot: &Shot, casters: &Casters, f: f32, threads: usize) -> Result<Vec<FrameLight>, String> {
     let mut out = Vec::with_capacity(shot.lights.len());
-    for l in light_state(shot, f) {
+    // A lamp that is off now (a flash before and after its moment) costs nothing.
+    for l in light_state(shot, f).into_iter().filter(|l| l.rgb != [0.0; 3]) {
         let shadow = l.shadow.then_some(l.cone);
         out.push((FrameLight { vec: l.vec, point: l.point, rgb: l.rgb, cone: l.cone, range: l.range, shadow: None }, shadow));
     }

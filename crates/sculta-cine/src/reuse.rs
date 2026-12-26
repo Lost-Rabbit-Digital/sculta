@@ -14,6 +14,8 @@ use crate::math::{add, dot, scale, V3};
 const MIN_SAMPLES: u32 = 4;
 /// Largest error allowed in a reused mean, relative to its brightness.
 const TOLERANCE: f32 = 0.012;
+/// The same for `"shading": "quick"`: about what film grain hides.
+const QUICK: f32 = 0.05;
 /// Added to the brightness the tolerance is relative to: linear values well
 /// below this are black on screen.
 const DARK: f32 = 0.004;
@@ -41,6 +43,7 @@ pub(crate) struct Cache {
     /// First spot of each cell (pixel of the middle view), index + 1.
     head: Vec<u32>,
     spots: Vec<Spot>,
+    quick: bool,
 }
 
 /// What a lookup found.
@@ -52,7 +55,8 @@ pub(crate) enum Found {
 }
 
 impl Cache {
-    pub(crate) fn reset(&mut self, cells: usize) {
+    pub(crate) fn reset(&mut self, cells: usize, quick: bool) {
+        self.quick = quick;
         self.head.clear();
         self.head.resize(cells, 0);
         self.spots.clear();
@@ -84,8 +88,9 @@ impl Cache {
     /// A `restless` sample keeps its spot from ever settling.
     #[inline]
     pub(crate) fn put(&mut self, at: u32, ambient: V3, direct: V3, of: usize, restless: bool) {
+        let (least, tolerance) = if self.quick { (MIN_SAMPLES - 1, QUICK) } else { (MIN_SAMPLES, TOLERANCE) };
         let s = &mut self.spots[at as usize - 1];
-        s.restless |= restless;
+        s.restless |= restless && !self.quick;
         s.n += 1;
         s.sum = add(s.sum, direct);
         s.ambient = add(s.ambient, ambient);
@@ -93,11 +98,11 @@ impl Cache {
         let d = y - s.mean;
         s.mean += d / s.n as f32;
         s.m2 += d * (y - s.mean);
-        if s.n >= MIN_SAMPLES && !s.restless {
+        if s.n >= least && !s.restless {
             // Standard error of this mean against the mean of all the sub-frames.
             let var = s.m2 / (s.n - 1) as f32;
             let left = (1.0 / s.n as f32 - 1.0 / of as f32).max(0.0);
-            let tol = TOLERANCE * (s.mean + DARK);
+            let tol = tolerance * (s.mean + DARK);
             s.settled = var * left < tol * tol;
         }
     }
@@ -155,7 +160,7 @@ mod tests {
     #[test]
     fn even_spots_settle_and_glints_do_not() {
         let mut c = Cache::default();
-        c.reset(2);
+        c.reset(2, false);
         for k in 0..6 {
             if let Found::Shade(at) = c.find(0, 1, 0.5, |_| false) {
                 assert!(k < 4, "an even spot is reused after four samples");

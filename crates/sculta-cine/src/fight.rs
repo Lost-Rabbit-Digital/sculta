@@ -146,7 +146,7 @@ impl Body<'_> {
         while self.plays.last().and_then(|p| p.start).is_some_and(|s| s >= start - 1e-3) {
             self.plays.pop();
         }
-        self.plays.push(ClipRef { name: Some(name.into()), start: Some(start), speed, looped, blend });
+        self.plays.push(ClipRef { name: Some(name.into()), start: Some(start), speed, looped, blend, springs: None });
         self.moves.duration(name) / speed
     }
 
@@ -276,7 +276,7 @@ fn stage_as(fight: &Fight, shot: &mut Shot, root: &Path) -> Result<Vec<String>, 
         bodies.push(Body {
             name, setup: f, moves, scale, pos: f.at, yaw: 0.0, free: first, doing: "nothing".into(), down: false,
             loc: Vec::new(), rot: Vec::new(),
-            plays: vec![ClipRef { name: Some(f.idle.clone()), start: Some(first), speed: 1.0, looped: true, blend: 0.0 }],
+            plays: vec![ClipRef { name: Some(f.idle.clone()), start: Some(first), speed: 1.0, looped: true, blend: 0.0, springs: None }],
         });
     }
     let find = |n: &str| fight.fighters.keys().position(|k| k == n).ok_or_else(|| format!("no fighter `{n}` (there are {:?})", fight.fighters.keys().collect::<Vec<_>>()));

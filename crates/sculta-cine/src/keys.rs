@@ -68,7 +68,7 @@ fn global(r: &Renderer) -> u64 {
         s.fog
     );
     let mut h = Fnv::default();
-    h.text(&text).u64(r.scene.sky_hash);
+    h.text(&text).u64(r.scene.sky_hash).u64(r.scene.sheet_hash);
     // A clip poses its parts from the file and the frame: hash both, and the clip.
     for m in &s.models {
         for c in m.plays() {
@@ -83,6 +83,9 @@ fn global(r: &Renderer) -> u64 {
     }
     if !s.speech.is_empty() {
         h.text(&format!("{:?}", s.speech));
+    }
+    if s.motion_blur != "samples" {
+        h.text(&s.motion_blur);
     }
     if s.texture_filter != "linear" {
         h.text(&s.texture_filter);
@@ -111,18 +114,22 @@ impl Renderer<'_> {
         let shot = self.shot;
         let mut h = Fnv::default();
         h.u64(global(self)).bytes(&f.to_le_bytes());
-        let look = self.look_at(f as f32);
+        let crate::shot::Moment { cut, at: now, speed } = shot.moment(f);
+        if !shot.edit.is_empty() {
+            h.floats(&[now, speed]);
+        }
+        let look = self.look_at(now);
         let n = shot.samples.max(1);
-        let mut subs = vec![self.sub_frame(f, f as f32, [0.0; 2], &look)];
+        let mut subs = vec![self.sub_frame(cut, now, now, [0.0; 2], &look)];
         for k in 0..n {
-            let time = if n == 1 { f as f32 } else { f as f32 + shot.shutter * ((k as f32 + 0.5) / n as f32 - 0.5) };
-            subs.push(self.sub_frame(f, time, [0.0; 2], &look));
+            let time = if n == 1 { now } else { now + shot.shutter * speed * ((k as f32 + 0.5) / n as f32 - 0.5) };
+            subs.push(self.sub_frame(cut, now, time, [0.0; 2], &look));
         }
         for s in &subs {
             let v = &s.view;
             h.floats(&[v.eye, v.right, v.up, v.fwd].concat()).floats(&[v.focal, v.near, v.far]);
         }
-        let lights = light::light_state(shot, f as f32);
+        let lights = light::light_state(shot, now);
         for l in &lights {
             h.floats(&l.vec).floats(&l.rgb).bytes(&[l.point as u8, l.shadow as u8]).floats(&[l.range]);
             if let Some(c) = &l.cone {
@@ -133,8 +140,8 @@ impl Renderer<'_> {
         if let Some(g) = &look.fog {
             h.floats(&g.color).floats(&[g.density, g.glow]);
         }
-        let cam = shot.camera_at(f);
-        h.floats(&[cam.focus.as_ref().map_or(0.0, |s| s.at(f as f32)), cam.aperture.as_ref().map_or(0.0, |s| s.at(f as f32))]);
+        let cam = shot.camera_at(cut);
+        h.floats(&[cam.focus.as_ref().map_or(0.0, |s| s.at(now)), cam.aperture.as_ref().map_or(0.0, |s| s.at(now))]);
         // Parts near enough the camera to cast into the shadow maps, as well as those in view.
         let mid = &subs[0].view;
         let reach = 0.5 * shot.shadows.distance;

@@ -198,13 +198,13 @@ impl<'a> Glb<'a> {
 }
 
 /// One animated property of one node.
-struct Channel {
-    node: usize,
+pub(crate) struct Channel {
+    pub(crate) node: usize,
     /// 0 translation, 1 rotation, 2 scale.
-    path: u8,
-    times: Vec<f32>,
-    values: Vec<[f32; 4]>,
-    step: bool,
+    pub(crate) path: u8,
+    pub(crate) times: Vec<f32>,
+    pub(crate) values: Vec<[f32; 4]>,
+    pub(crate) step: bool,
 }
 
 impl Channel {
@@ -349,15 +349,15 @@ fn slerp(a: [f32; 4], mut b: [f32; 4], u: f32) -> [f32; 4] {
 }
 
 /// A node's own translation, rotation and scale.
-type Local = (V3, [f32; 4], V3);
+pub(crate) type Local = (V3, [f32; 4], V3);
 
 /// One clip a model plays, and what it moves.
-struct Play {
-    clip: ClipRef,
+pub(crate) struct Play {
+    pub(crate) clip: ClipRef,
     /// The frame its time 0 falls on.
     start: f32,
-    duration: f32,
-    channels: Vec<Channel>,
+    pub(crate) duration: f32,
+    pub(crate) channels: Vec<Channel>,
     weights: Vec<Weights>,
 }
 
@@ -375,7 +375,7 @@ impl Play {
     }
 
     /// Every node's own transform at clip time `t`.
-    fn locals(&self, rest: &[Local], t: f32) -> Vec<Local> {
+    pub(crate) fn locals(&self, rest: &[Local], t: f32) -> Vec<Local> {
         let mut local = rest.to_vec();
         for c in &self.channels {
             let v = c.at(t);
@@ -392,13 +392,13 @@ impl Play {
 
 /// A model's node tree, skins and chosen clips.
 pub struct Rig {
-    parent: Vec<Option<usize>>,
+    pub(crate) parent: Vec<Option<usize>>,
     /// Rest translation, rotation and scale per node.
-    rest: Vec<Local>,
+    pub(crate) rest: Vec<Local>,
     /// Nodes given as a matrix, which no clip may move.
     fixed: Vec<Option<M4>>,
     /// Parents before children.
-    order: Vec<usize>,
+    pub(crate) order: Vec<usize>,
     /// In the order they start.
     plays: Vec<Play>,
     /// Per skin: its joints and their inverse bind matrices.
@@ -496,7 +496,7 @@ pub(crate) fn has_clips(bytes: &[u8]) -> Result<bool, String> {
 /// How long each of `names` lasts and where its steps would carry the model.
 pub(crate) fn moves(bytes: &[u8], names: &[&str]) -> Result<Moves, String> {
     let g = Glb::parse(bytes)?;
-    let clips: Vec<ClipRef> = names.iter().map(|n| ClipRef { name: Some((*n).into()), start: None, speed: 1.0, looped: true, blend: 0.0 }).collect();
+    let clips: Vec<ClipRef> = names.iter().map(|n| ClipRef { name: Some((*n).into()), start: None, speed: 1.0, looped: true, blend: 0.0, springs: None }).collect();
     let rig = rig(&g, &clips, 0.0, 0)?;
     let node = |n: &str| g.json["nodes"].as_array().into_iter().flatten().position(|v| v["name"].as_str() == Some(n));
     let origin = |world: &[M4], n: usize| zup([world[n][3][0], world[n][3][1], world[n][3][2]]);
@@ -737,11 +737,21 @@ fn rig(g: &Glb, clips: &[ClipRef], first: f32, hash: u64) -> Result<Rig, String>
 
 /// Read `bytes` as an animated model: one part per mesh node, posed at
 /// `frame`, and the record to pose them again later. Without `clips` it stays at rest;
-/// one without a `start` starts at `first`.
-pub fn load(scene: &mut Scene, bytes: &[u8], clips: &[ClipRef], first: f32, group: Option<String>, fps: f32, frame: f32) -> Result<(), String> {
+/// one without a `start` starts at `first`. `springs` is the model's `.springs.json`, for clips that let them swing.
+#[expect(clippy::too_many_arguments, reason = "one call site; the inputs are independent")]
+pub fn load(scene: &mut Scene, bytes: &[u8], clips: &[ClipRef], springs: Option<&[u8]>, first: f32, group: Option<String>, fps: f32, frame: f32) -> Result<(), String> {
     let g = Glb::parse(bytes)?;
     let nodes = g.json["nodes"].as_array().cloned().unwrap_or_default();
-    let rig = Arc::new(rig(&g, clips, first, crate::keys::Fnv::default().bytes(bytes).finish())?);
+    let mut rig = rig(&g, clips, first, crate::keys::Fnv::default().bytes(bytes).bytes(springs.unwrap_or(&[])).finish())?;
+    if let Some(json) = springs {
+        let names: Vec<&str> = nodes.iter().map(|n| n["name"].as_str().unwrap_or("")).collect();
+        let mut plays = std::mem::take(&mut rig.plays);
+        for p in &mut plays {
+            crate::swing::bake(&rig, p, &names, json)?;
+        }
+        rig.plays = plays;
+    }
+    let rig = Arc::new(rig);
 
     // Materials, shared by every part of the model.
     let mats = g.json["materials"].as_array().cloned().unwrap_or_default();
