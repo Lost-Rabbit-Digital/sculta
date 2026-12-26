@@ -1037,3 +1037,43 @@ fn textures_folder_emissive_map_is_opt_in_glows_and_changes_frame_keys() {
     assert_ne!(key, repainted, "--changed sees the new image");
     std::fs::remove_dir_all(&dir).ok();
 }
+
+/// The same picture at 1, 2, 5 and 12 threads, byte for byte.
+fn same_on_any_threads(s: &Shot, scene: &Scene, what: &str) {
+    let one = render_rgb(s, scene, 1);
+    for threads in [2, 5, 12] {
+        let many = sculta_cine::render_rgb_on(s, scene, 1, threads);
+        let n = one.iter().zip(&many).filter(|(a, b)| a != b).count();
+        assert_eq!(n, 0, "{what}, {threads} threads: {n} bytes differ");
+    }
+}
+
+/// A camera that pans and climbs past turning parts, so spots slide between rows and bands.
+fn sweeping(shading: &str) -> (Shot, Scene) {
+    let mut scene = corner_scene();
+    scene.add_mesh("ball", Some("mover".into()), &sculta_core::primitives::make_sphere(1.6, 64, 32, 0));
+    scene.add_mesh("ring", None, &sculta_core::primitives::make_torus(4.0, 0.5, 96, 24, 0));
+    let mut s = busy(shading);
+    (s.width, s.height) = (240, 300);
+    s.cameras[0].eye = serde_json::from_str("[[0, [7, -1, 2]], [2, [7, 1, 3.5]]]").expect("track parses");
+    (s, scene)
+}
+
+#[test]
+fn shared_shading_does_not_depend_on_threads() {
+    for shading in ["adaptive", "quick"] {
+        let (s, scene) = sweeping(shading);
+        same_on_any_threads(&s, &scene, shading);
+    }
+}
+
+#[test]
+fn smooth_motion_blur_does_not_depend_on_threads() {
+    for (samples, shutter) in [(1, 1.0), (3, 1.0), (8, 0.6)] {
+        let (mut s, scene) = sweeping("quick");
+        s.motion_blur = "smooth".into();
+        (s.samples, s.shutter) = (samples, shutter);
+        s.groups.insert("mover".into(), serde_json::from_str(r#"{"loc": [[0, [0, -1, -4]], [2, [0, 1, 4]]]}"#).expect("group parses"));
+        same_on_any_threads(&s, &scene, &format!("{samples} samples"));
+    }
+}

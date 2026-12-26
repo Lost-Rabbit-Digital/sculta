@@ -7,8 +7,31 @@
 //! show up in, so a moving texture slides instead of smearing. A spot whose
 //! colour varies between its first samples (glints, sharp bumps, shadow edges)
 //! is never reused: it goes on being shaded for every sub-frame.
+//!
+//! Spots are shared within fixed strips of the frame, never between them. Bands are
+//! whole strips, so the picture does not depend on how many bands a frame is split into.
 
 use crate::math::{add, dot, scale, V3};
+
+/// Frame rows that share shading with each other.
+pub(crate) const STRIP: usize = 32;
+/// Rows past its strip that a pixel may still file its spot under: about what a
+/// moving part slides within the shutter. Each strip keeps its own copy of them.
+const SLACK: usize = 8;
+
+/// Rows of cells for a band of `rows` rows that starts on a strip.
+pub(crate) fn rows_held(rows: usize) -> usize {
+    rows.div_ceil(STRIP) * (STRIP + 2 * SLACK)
+}
+
+/// The cell for column `x` and frame row `y` of the middle view, filed by a pixel
+/// `row` rows into the band that starts at frame row `first`. `None` too far from its strip.
+#[inline]
+pub(crate) fn cell(w: usize, x: usize, row: usize, y: usize, first: usize) -> Option<usize> {
+    let strip = row / STRIP;
+    let local = (y + SLACK).checked_sub(first + strip * STRIP)?;
+    (local < STRIP + 2 * SLACK).then(|| (strip * (STRIP + 2 * SLACK) + local) * w + x)
+}
 
 /// Samples a spot always gets before it may be reused.
 const MIN_SAMPLES: u32 = 4;
@@ -40,7 +63,7 @@ struct Spot {
 
 #[derive(Default)]
 pub(crate) struct Cache {
-    /// First spot of each cell (pixel of the middle view), index + 1.
+    /// First spot of each cell (pixel of the middle view, see [`cell`]), index + 1.
     head: Vec<u32>,
     spots: Vec<Spot>,
     quick: bool,
@@ -154,6 +177,18 @@ mod tests {
             assert_eq!(seen.last(), Some(&(n - 1)));
             seen.sort_unstable();
             assert_eq!(seen, (0..n).collect::<Vec<_>>());
+        }
+    }
+
+    #[test]
+    fn a_strip_files_the_same_spots_in_any_band() {
+        // Frame row 70 is in the third strip, whether its band starts at row 0, 32 or 64.
+        for y in [0, 55, 56, 63, 64, 95, 103, 104] {
+            let near = (56..104).contains(&y);
+            for first in [0, 32, 64] {
+                let strip = (64 - first) / STRIP * (STRIP + 2 * SLACK);
+                assert_eq!(cell(10, 3, 70 - first, y, first), near.then(|| (strip + y - 56) * 10 + 3), "row {y} from {first}");
+            }
         }
     }
 

@@ -507,7 +507,7 @@ sculta shot intro.json -o new/f_%04d.png --frames 130,240 --timings --compare ol
 | `--photoreal` | `"style": "photoreal"` without editing the shot file (see [Photoreal style](#photoreal-style)). |
 | `--timings` | CPU time per stage (shadows, raster, ao, shade, stars, translucent, post, png), per frame and on average, with the share of samples shaded and the shadow-map memory. |
 | `--compare PATTERN` | After rendering, compare each frame with the same frame of `PATTERN`: PSNR, the worst pixel, and the share of pixels more than 4 levels off. |
-| `--threads N` | With fewer frames than threads, each frame is split into bands, so a single still uses every core. |
+| `--threads N` | With fewer frames than threads, each frame is split into bands, so a single still uses every core. The picture is the same on any number of threads. |
 
 Shadow maps are drawn in 64-texel tiles only where something in view looks them up, so a 4096 map takes a fraction of its 64 MB. A thread that still cannot get memory hands its frame back and stops; the others finish the job.
 
