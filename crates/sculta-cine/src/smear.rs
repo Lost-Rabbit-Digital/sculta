@@ -13,39 +13,50 @@ use crate::{Frame, Renderer, Sub, Target, View};
 /// steps than this already overlap.
 const LEAST: f32 = 1.5;
 
+/// Rows above and below a spot in which something nearer can hide its streak. Bands
+/// draw this many rows past their own, so the answer is the same in any band.
+pub(crate) fn reach(subs: usize) -> usize {
+    // A lone sample draws the whole shutter as one long streak.
+    if subs == 1 { 160 } else { 48 }
+}
+
+/// Steps per unit in the sums of streaks. Whole numbers add up the same in any
+/// order, and streaks from several bands meet in no fixed order.
+const STEPS: f64 = (1u64 << 32) as f64;
+
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Cell {
     still: V3,
     /// Sub-frames in `still`.
     count: f32,
-    moving: V3,
+    moving: [i64; 3],
     /// Sub-frames' worth of streaks over this pixel.
-    cover: f32,
+    cover: i64,
 }
 
 impl Cell {
     fn sweep(&mut self, c: V3, w: f32) {
-        self.moving = add(self.moving, scale(c, w));
-        self.cover += w;
+        let steps = |v: f32| (f64::from(v) * STEPS) as i64;
+        for (sum, v) in self.moving.iter_mut().zip(scale(c, w)) {
+            *sum = sum.saturating_add(steps(v));
+        }
+        self.cover = self.cover.saturating_add(steps(w));
     }
 }
 
 /// The part of a streak that left its band: frame pixel, colour, share.
 pub(crate) type Spill = Vec<(u32, V3, f32)>;
 
-/// One band's sums, over the rows it shades.
+/// What a band needs besides the sums of the rows it shades.
 #[derive(Default)]
 pub(crate) struct Smear {
-    pub cells: Vec<Cell>,
     pub spill: Spill,
     /// Per part: whether it hardly moves this sub-frame; `None` until asked.
     slow: Vec<Option<bool>>,
 }
 
 impl Smear {
-    pub(crate) fn reset(&mut self, n: usize) {
-        self.cells.clear();
-        self.cells.resize(n, Cell::default());
+    pub(crate) fn reset(&mut self) {
         self.spill.clear();
     }
 }
@@ -69,9 +80,10 @@ impl Layer {
         }
         let n = subs as f32;
         for (out, c) in hdr.iter_mut().zip(&self.cells) {
-            let streak = if c.cover > 1e-6 { scale(c.moving, 1.0 / c.cover) } else { [0.0; 3] };
+            let cover = (c.cover as f64 / STEPS) as f32;
+            let streak = if cover > 1e-6 { c.moving.map(|v| (v as f64 / c.cover as f64) as f32) } else { [0.0; 3] };
             let behind = if c.count > 0.0 { scale(c.still, 1.0 / c.count) } else { streak };
-            let a = (c.cover / n).min(1.0);
+            let a = (cover / n).min(1.0);
             *out = add(scale(streak, a), scale(behind, 1.0 - a));
         }
     }
@@ -129,8 +141,8 @@ impl Renderer<'_> {
         (bend(a) + bend(b)) * a.xf[pi].scale * a.view.focal / near < 0.2 * LEAST
     }
 
-    /// Add sub-frame `k`, just drawn into `t.hdr`, to the band's sums.
-    pub(crate) fn smear(&self, frame: &Frame, k: usize, view: &View, t: &mut Target) {
+    /// Add sub-frame `k`, just drawn into `t.hdr`, to `cells`, the sums of the rows the band shades.
+    pub(crate) fn smear(&self, frame: &Frame, k: usize, view: &View, cells: &mut [Cell], t: &mut Target) {
         let here = &frame.subs[k];
         // Where things go next, or came from in the last sub-frame.
         let (there, way) = match (&frame.after, frame.subs.get(k + 1)) {
@@ -159,7 +171,7 @@ impl Renderer<'_> {
                     ids = base..base + self.scene.parts[pi].tri_mat.len() as u32;
                 }
                 if *sums.slow[pi].get_or_insert_with(|| self.slow(here, there, pi)) {
-                    let cell = &mut sums.cells[i - first * w];
+                    let cell = &mut cells[i - first * w];
                     cell.still = add(cell.still, c);
                     cell.count += 1.0;
                     continue;
@@ -174,7 +186,7 @@ impl Renderer<'_> {
             }
             let len = v[0].hypot(v[1]);
             if len.is_nan() || len < LEAST {
-                let cell = &mut sums.cells[i - first * w];
+                let cell = &mut cells[i - first * w];
                 cell.still = add(cell.still, c);
                 cell.count += 1.0;
                 continue;
@@ -184,15 +196,16 @@ impl Renderer<'_> {
             }
             // Anything clearly nearer than the spot hides its streak.
             let before = 1.05 * t.inv_z[i];
+            let (from, reach) = (y as isize, reach(frame.subs.len()) as isize);
             let Target { inv_z, rows, h, top, .. } = &*t;
             let last = self.shot.height as isize;
-            let Smear { cells, spill, .. } = &mut sums;
+            let spill = &mut sums.spill;
             sweep(x, y, v, |x, y, share| {
                 if x < 0 || x >= w as isize {
                     return;
                 }
                 let held = y >= 0 && y < *h as isize;
-                if held && inv_z[y as usize * w + x as usize] > before {
+                if held && (y - from).abs() <= reach && inv_z[y as usize * w + x as usize] > before {
                     return;
                 }
                 if held && rows.contains(&(y as usize)) {

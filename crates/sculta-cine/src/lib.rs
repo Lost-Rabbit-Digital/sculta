@@ -874,8 +874,8 @@ struct Canvas {
 impl Canvas {
     /// `threads` threads share each frame.
     fn new(w: usize, h: usize, threads: usize) -> Self {
-        // More bands than threads, as some rows cost far more than others.
-        let bands = if threads > 1 { (2 * threads).min(h) } else { 1 };
+        // More bands than threads, as some rows cost far more than others; each a whole number of strips.
+        let bands = if threads > 1 { (2 * threads).min(h.div_ceil(reuse::STRIP)) } else { 1 };
         Canvas {
             w,
             h,
@@ -1281,8 +1281,8 @@ impl<'a> Renderer<'a> {
         let (w, h) = (t.w, t.h);
         let margin = if self.shot.ao.is_some() { atmos::reach_px(h).ceil() as usize + 2 } else { 0 };
         let smooth = self.smooth();
-        // Streaks look at what is in front of them a little past the band.
-        let margin = if smooth { margin.max(48) } else { margin };
+        // Streaks look at what is in front of them past the band.
+        let margin = if smooth { margin.max(smear::reach(frame.subs.len())) } else { margin };
         let spilled = std::sync::Mutex::new(Vec::new());
         t.smear.fit(if smooth { w * h } else { 0 });
         let count = t.bands.len();
@@ -1291,7 +1291,10 @@ impl<'a> Renderer<'a> {
         let (mut hdr, mut inv_z) = (&mut t.hdr[..], &mut t.inv_z[..]);
         let mut layer = &mut t.smear.cells[..];
         for (i, band) in t.bands.iter_mut().enumerate() {
-            let rows = h * i / count..h * (i + 1) / count;
+            // Edges fall between strips, so no strip's shared shading is split.
+            let strips = h.div_ceil(reuse::STRIP);
+            let edge = |i: usize| (strips * i / count * reuse::STRIP).min(h);
+            let rows = edge(i)..edge(i + 1);
             let (a, rest) = hdr.split_at_mut(rows.len() * w);
             let (b, rest_z) = inv_z.split_at_mut(rows.len() * w);
             (hdr, inv_z) = (rest, rest_z);
@@ -1304,7 +1307,7 @@ impl<'a> Renderer<'a> {
             let job = jobs.lock().ok().and_then(|mut j| j.pop());
             let Some((band, rows, hdr, inv_z, layer)) = job else { return };
             band.fit(w, h, rows, margin);
-            self.render_band(&frame, band);
+            self.render_band(&frame, band, layer);
             let span = band.span();
             let inv = 1.0 / frame.subs.len() as f32;
             for (c, a) in hdr.iter_mut().zip(&band.accum[span.clone()]) {
@@ -1312,7 +1315,6 @@ impl<'a> Renderer<'a> {
             }
             inv_z.copy_from_slice(&band.inv_z[span]);
             if smooth {
-                layer.copy_from_slice(&band.smear.cells);
                 if let Ok(mut all) = spilled.lock() {
                     all.append(&mut band.smear.spill);
                 }
@@ -1352,16 +1354,16 @@ impl<'a> Renderer<'a> {
         Ok(())
     }
 
-    /// Sum every sub-frame of `t`'s rows into `t.accum`.
-    fn render_band(&self, frame: &Frame, t: &mut Target) {
+    /// Sum every sub-frame of `t`'s rows into `t.accum`, or with smooth motion blur into `cells`.
+    fn render_band(&self, frame: &Frame, t: &mut Target, cells: &mut [smear::Cell]) {
         // Row 0 of the band's buffers is frame row `top`.
         let top = t.top as f32;
         let shift = |v: &View| View { cy: v.cy - top, ..*v };
         let mid = shift(&frame.mid.view);
         let views: Vec<View> = frame.subs.iter().map(|s| shift(&s.view)).collect();
-        t.cache.reset(if self.reuses(frame) { t.w * t.h } else { 0 }, self.shot.shading == "quick");
+        t.cache.reset(if self.reuses(frame) { t.w * reuse::rows_held(t.rows.len()) } else { 0 }, self.shot.shading == "quick");
         let smooth = self.smooth();
-        t.smear.reset(if smooth { t.rows.len() * t.w } else { 0 });
+        t.smear.reset();
         for &k in &frame.order {
             let (view, s) = (&views[k], &frame.subs[k]);
             let mut clock = Instant::now();
@@ -1373,7 +1375,7 @@ impl<'a> Renderer<'a> {
                 atmos::occlusion(ao, &t.inv_z, t.w, t.h, rows, view, seed, &mut t.ao);
                 t.time.lap(Stage::Occlusion, &mut clock);
             }
-            self.shade(view, &mid, s, frame, t);
+            self.shade(view, s, frame, t);
             t.time.lap(Stage::Shade, &mut clock);
             self.splat_stars(view, &frame.stars, &frame.look, t);
             t.time.lap(Stage::Stars, &mut clock);
@@ -1381,7 +1383,7 @@ impl<'a> Renderer<'a> {
             particle_pass(view, &s.puffs, &self.scene.sheets, &frame.lights, &frame.look, if smooth { frame.gap } else { 0.0 }, t);
             t.time.lap(Stage::Translucent, &mut clock);
             if smooth {
-                self.smear(frame, k, view, t);
+                self.smear(frame, k, view, cells, t);
             } else {
                 let span = t.span();
                 for (a, c) in t.accum[span.clone()].iter_mut().zip(&t.hdr[span]) {
@@ -1593,7 +1595,8 @@ impl<'a> Renderer<'a> {
             return;
         }
         let mut list = std::mem::take(&mut t.translucent);
-        list.sort_unstable_by(|a, b| b.0.total_cmp(&a.0));
+        // Ties go by part and triangle: bands list different triangles, so an unstable order would not match.
+        list.sort_unstable_by(|a, b| b.0.total_cmp(&a.0).then((a.1, a.2).cmp(&(b.1, b.2))));
         for &(_, pi, ti) in &list {
             let (pi, ti) = (pi as usize, ti as usize);
             let part = s.part(self.scene, pi);
@@ -1961,8 +1964,11 @@ impl<'a> Renderer<'a> {
 
     /// Colour `t`'s rows: the sky, or each pixel's surface, reused from earlier
     /// sub-frames where its colour has settled.
-    fn shade(&self, view: &View, mid: &View, s: &Sub, frame: &Frame, t: &mut Target) {
+    fn shade(&self, view: &View, s: &Sub, frame: &Frame, t: &mut Target) {
         let (sky, look) = (&self.scene.sky, &frame.look);
+        // Frame rows, not the band's: a spot then rounds to the same cell in any band.
+        let (mid, first) = (&frame.mid.view, t.top + t.rows.start);
+        let last = (t.w as f32, self.shot.height as f32);
         let (cx, cy) = (view.cx, view.cy);
         let inv_f = 1.0 / view.focal;
         let moves = if self.reuses(frame) { self.to_middle(view, s, frame) } else { Vec::new() };
@@ -1997,14 +2003,14 @@ impl<'a> Renderer<'a> {
             // The cell of the middle view this spot sits in, and its depth there.
             let cell = match moves.get(pi) {
                 None | Some(Shift::Far) => None,
-                Some(Shift::None) => Some((i, inv_z)),
+                Some(Shift::None) => reuse::cell(t.w, i % t.w, i / t.w - t.rows.start, i / t.w + t.top, first).map(|c| (c, inv_z)),
                 Some(Shift::Slides(m)) => {
                     let z = 1.0 / inv_z;
                     let q = m.map(|(a, d)| dot(a, [dx * z, dy * z, z]) + d);
                     let iz = 1.0 / q[2];
                     let (qx, qy) = (mid.cx + q[0] * mid.focal * iz, mid.cy - q[1] * mid.focal * iz);
-                    let inside = q[2] >= mid.near && qx >= 0.0 && qy >= 0.0 && qx < t.w as f32 && qy < t.h as f32;
-                    inside.then(|| (qy as usize * t.w + qx as usize, iz))
+                    let inside = q[2] >= mid.near && qx >= 0.0 && qy >= 0.0 && qx < last.0 && qy < last.1;
+                    inside.then(|| reuse::cell(t.w, qx as usize, i / t.w - t.rows.start, qy as usize, first)).flatten().map(|c| (c, iz))
                 }
                 Some(Shift::Bends) => {
                     let (part, [b1, b2]) = (&self.scene.parts[pi], t.bary[i]);
@@ -2014,8 +2020,9 @@ impl<'a> Renderer<'a> {
                     let q = [dot(d, mid.right), dot(d, mid.up), dot(d, mid.fwd)];
                     let iz = 1.0 / q[2];
                     let (qx, qy) = (mid.cx + q[0] * mid.focal * iz, mid.cy - q[1] * mid.focal * iz);
-                    let inside = q[2] >= mid.near && qx >= 0.0 && qy >= 0.0 && qx < t.w as f32 && qy < t.h as f32;
-                    (inside && (qx - x).hypot(qy - y) <= FAST).then(|| (qy as usize * t.w + qx as usize, iz))
+                    let inside = q[2] >= mid.near && qx >= 0.0 && qy >= 0.0 && qx < last.0 && qy < last.1;
+                    let near = (qx - x).hypot(qy - (y + t.top as f32)) <= FAST;
+                    (inside && near).then(|| reuse::cell(t.w, qx as usize, i / t.w - t.rows.start, qy as usize, first)).flatten().map(|c| (c, iz))
                 }
             };
             let mats = &self.scene.parts[pi].tri_mat;
