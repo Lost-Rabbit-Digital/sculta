@@ -5857,10 +5857,15 @@ impl<'a> Parser<'a> {
                     let mut groups = vec![0u64; mesh.faces.len()];
                     let mut paths = Vec::new();
                     if let Some(v) = kw.get("seams") {
-                        let shape = || format!("{ctx}: seams is a list of planes (x, y, z, nx, ny, nz), up to 32, and edge paths [(x, y, z), ...]");
+                        let shape = || format!("{ctx}: seams is a list of planes (x, y, z, nx, ny, nz), up to 32, edge paths [(x, y, z), ...] and edge selectors \"sharp:40\"");
                         let Val::List(items) = v else { return Err(shape()) };
                         let mut bit = 0;
                         for item in items {
+                            // A string picks edges by name: "sharp:40", "top_rim", "between(top,sides)".
+                            if let Val::Str(selector) | Val::BareAxis(selector) = item {
+                                paths.push(sculta_core::uv::seam_selector_edges(&mesh, selector).map_err(|e| format!("{ctx}: {e}"))?);
+                                continue;
+                            }
                             let Val::List(numbers) = item else { return Err(shape()) };
                             // A list of points is a path over edges; a list of numbers is a plane.
                             if matches!(numbers.first(), Some(Val::List(_))) {
@@ -5874,10 +5879,17 @@ impl<'a> Parser<'a> {
                             let n: Vec<f64> = numbers.iter().map(|x| x.as_num(&ctx)).collect::<Result<_, _>>()?;
                             let [x, y, z, nx, ny, nz] = n[..] else { return Err(shape()) };
                             let (point, across) = (Vec3::new(x, y, z), Vec3::new(nx, ny, nz));
+                            let mut beyond = 0;
                             for (fi, group) in groups.iter_mut().enumerate() {
                                 if (mesh.face_centroid(fi) - point).dot(across) > 0.0 {
                                     *group |= 1 << bit;
+                                    beyond += 1;
                                 }
+                            }
+                            if beyond == 0 || beyond == mesh.faces.len() {
+                                self.scene.push_warning(format!(
+                                    "{ctx}: seam plane ({x}, {y}, {z}, {nx}, {ny}, {nz}) has every face on one side, so it cuts nothing"
+                                ));
                             }
                             bit += 1;
                         }
