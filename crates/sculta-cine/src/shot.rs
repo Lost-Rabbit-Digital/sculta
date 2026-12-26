@@ -21,6 +21,12 @@ pub struct Shot {
     #[serde(default)]
     pub root: Option<String>,
     pub models: Vec<Model>,
+    /// Several characters who fight each other; [`crate::read_shot`] works it out into `groups` and `clips`.
+    #[serde(default)]
+    pub fight: Option<crate::fight::Fight>,
+    /// What [`crate::read_shot`] found worth saying about the shot.
+    #[serde(skip)]
+    pub notes: Vec<String>,
     /// Named transforms that whole models follow, keyed over frames.
     #[serde(default)]
     pub groups: BTreeMap<String, Group>,
@@ -417,6 +423,16 @@ pub struct Model {
     /// and other meshes their nodes, re-posed every frame.
     #[serde(default)]
     pub clip: Option<ClipRef>,
+    /// Or several, one after the other, each from its own `start`.
+    #[serde(default)]
+    pub clips: Vec<ClipRef>,
+}
+
+impl Model {
+    /// What the model plays, in order.
+    pub fn plays(&self) -> &[ClipRef] {
+        self.clip.as_ref().map_or(&self.clips, std::slice::from_ref)
+    }
 }
 
 /// Which animation in a `.glb` to play, from when and how fast.
@@ -435,6 +451,9 @@ pub struct ClipRef {
     /// Play it again from the start (default), or hold the last pose.
     #[serde(default = "yes", rename = "loop")]
     pub looped: bool,
+    /// Frames in which it takes over from the clip before it in `clips`.
+    #[serde(default)]
+    pub blend: f32,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1250,8 +1269,18 @@ impl Shot {
             return Err("frames must be [first, last] with last >= first".into());
         }
         for m in &self.models {
-            if m.clip.as_ref().is_some_and(|c| !(c.speed.is_finite() && c.speed > 0.0)) {
+            if m.plays().iter().any(|c| !(c.speed.is_finite() && c.speed > 0.0)) {
                 return Err(format!("model {}: clip speed must be above 0", m.glb));
+            }
+            if m.plays().iter().any(|c| !(c.blend.is_finite() && c.blend >= 0.0)) {
+                return Err(format!("model {}: clip blend must be 0 or more frames", m.glb));
+            }
+            if m.clip.is_some() && !m.clips.is_empty() {
+                return Err(format!("model {}: give `clip` or `clips`, not both", m.glb));
+            }
+            let first = self.frames[0] as f32;
+            if m.clips.windows(2).any(|w| w[1].start.unwrap_or(first) <= w[0].start.unwrap_or(first)) {
+                return Err(format!("model {}: each of `clips` must start later than the one before it", m.glb));
             }
         }
         for s in &self.speech {

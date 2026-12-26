@@ -129,7 +129,7 @@ sculta motion show "kaykit/Throw" --on hero.sculta -o throw.png     # on your ow
 sculta motion mannequin > hero.sculta            # a whole rigged humanoid to edit
 ```
 
-`show` draws one row per clip on the built-in mannequin (the figure's left is blue, its right orange). `pack` rebuilds the built-in library; use `tools/lrd/pack_motion.py`.
+`show` draws one row per clip on the built-in mannequin (the figure's left is blue, its right orange). `pack` rebuilds the built-in library; use `tools/lrd/pack_motion.py`. With `--onto FILE` it adds packs to a library file, or replaces those of the same name, and leaves the others as they are.
 
 ## Pose, rig and clip rendering
 

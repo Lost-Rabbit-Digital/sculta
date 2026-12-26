@@ -82,7 +82,7 @@ cargo build --release
 
 ## Rig conventions
 
-For humanoids, start from the 240 built-in CC0 clips instead of keying by hand: `motion("walk", "kaykit/Walking_A")` after the bones, `motion_pose("aim", "kaykit/Ranged_Bow_Aiming_Idle", 0.5)`, `sculta motion mannequin|list|show`. See `sculta spec --topic motion`.
+For humanoids, start from the 303 built-in CC0 clips instead of keying by hand: `motion("walk", "kaykit/Walking_A")` after the bones, `motion_pose("aim", "kaykit/Ranged_Bow_Aiming_Idle", 0.5)`, `sculta motion mannequin|list|show`. See `sculta spec --topic motion`.
 
 Load the full rig syntax with `sculta spec --topic rig`. These are the sign and orientation rules a rig depends on:
 

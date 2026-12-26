@@ -16,7 +16,7 @@ Capabilities in this repo beyond the upstream core:
 
 - **Rigs, poses and clips:** `sculta eval --rigged` writes a skinned `.glb` with skeleton and animation clips. `sculta render --rig`, `--pose` and `--frames` sample poses into single images or contact sheets. `sculta spec --topic rig` is the rig reference.
 - **Ready-made humanoid motion:** 240 CC0 clips (KayKit, Quaternius) that `motion("walk", "kaykit/Walking_A")` retargets onto a script's own rig, a mannequin to start from, and `sculta motion list|show` to browse them. Any skinned humanoid `.glb` works as a source. See `sculta spec --topic motion`.
-- **Shot renderer:** `sculta shot SHOT.json` renders animated shots (camera tracks and part keys) from Sculta scenes, many frames per process.
+- **Shot renderer:** `sculta shot SHOT.json` renders animated shots (camera tracks, part keys, and characters who fight each other) from Sculta scenes, many frames per process.
 - **Game-asset compiler:** `sculta-gamedev` compiles scripts and meshes into engine-ready `.glb` files with LODs, convex colliders, `.tscn` and manifest output, and a QA gate. Targets are Godot 4, Unity, Unreal Engine 5, Three.js and Bevy. It also has a `bake-light` command.
 - **Language features for games:** `fracture()` makes watertight Voronoi chunks for destruction, `retopo` retopologizes a mesh, and `character`/`soft` build soft-character modelling.
 - **Print and CAD addons:** `sculta-print` (3D printing DFM and `.3mf`) and `sculta-cad` (STEP/NURBS import and CNC DFM).
