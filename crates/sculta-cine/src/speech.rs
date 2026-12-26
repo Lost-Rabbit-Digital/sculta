@@ -247,6 +247,9 @@ pub fn write_audio(shot: &Shot, root: &Path, first: i32, last: i32, out: &Path) 
     if shot.speech.is_empty() {
         return Err("--audio: the shot has no speech".into());
     }
+    if !shot.edit.is_empty() {
+        return Err("--audio: does not follow an edit".into());
+    }
     let mut rate = 0;
     let mut mix: Vec<f32> = Vec::new();
     for s in &shot.speech {

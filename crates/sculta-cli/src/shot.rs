@@ -125,7 +125,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
     let per_camera = per_camera.unwrap_or(2);
     let mut frames: Vec<i32> = match range.as_deref() {
         None if sheet_path.is_some() => sculta_cine::sheet::pick_frames(&shot, per_camera),
-        None => (shot.frames[0]..=shot.frames[1]).collect(),
+        None => (shot.written()[0]..=shot.written()[1]).collect(),
         Some(r) => parse_frames(r, if sheet_path.is_some() { MAX_SHEET_FRAMES } else { usize::MAX })?,
     };
     // Laid out before the models load, so a bad request fails at once.
@@ -212,7 +212,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
         let unused = sculta_cine::sheet::unused_cameras(&shot);
         if range.is_none() && !unused.is_empty() {
             let list: Vec<String> = unused.iter().map(usize::to_string).collect();
-            println!("sheet: camera {} never on in frames {}..{}, so not shown", list.join(", "), shot.frames[0], shot.frames[1]);
+            println!("sheet: camera {} never on in frames {}..{}, so not shown", list.join(", "), shot.written()[0], shot.written()[1]);
         }
     }
     if let Some(reference) = compare {

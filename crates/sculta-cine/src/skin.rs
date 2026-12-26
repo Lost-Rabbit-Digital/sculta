@@ -198,13 +198,13 @@ impl<'a> Glb<'a> {
 }
 
 /// One animated property of one node.
-struct Channel {
-    node: usize,
+pub(crate) struct Channel {
+    pub(crate) node: usize,
     /// 0 translation, 1 rotation, 2 scale.
-    path: u8,
-    times: Vec<f32>,
-    values: Vec<[f32; 4]>,
-    step: bool,
+    pub(crate) path: u8,
+    pub(crate) times: Vec<f32>,
+    pub(crate) values: Vec<[f32; 4]>,
+    pub(crate) step: bool,
 }
 
 impl Channel {
@@ -350,16 +350,16 @@ fn slerp(a: [f32; 4], mut b: [f32; 4], u: f32) -> [f32; 4] {
 
 /// A model's node tree, skins and chosen clip.
 pub struct Rig {
-    parent: Vec<Option<usize>>,
+    pub(crate) parent: Vec<Option<usize>>,
     /// Rest translation, rotation and scale per node.
-    rest: Vec<(V3, [f32; 4], V3)>,
+    pub(crate) rest: Vec<(V3, [f32; 4], V3)>,
     /// Nodes given as a matrix, which no clip may move.
     fixed: Vec<Option<M4>>,
     /// Parents before children.
-    order: Vec<usize>,
-    channels: Vec<Channel>,
+    pub(crate) order: Vec<usize>,
+    pub(crate) channels: Vec<Channel>,
     weights: Vec<Weights>,
-    duration: f32,
+    pub(crate) duration: f32,
     /// Per skin: its joints and their inverse bind matrices.
     skins: Vec<(Vec<usize>, Vec<M4>)>,
     clip: ClipRef,
@@ -384,6 +384,20 @@ impl Rig {
 
     /// Every node's model-space matrix at clip time `t`.
     fn worlds(&self, t: f32) -> Vec<M4> {
+        let local = self.locals(t);
+        let mut world = vec![IDENTITY; self.parent.len()];
+        for &n in &self.order {
+            let m = self.fixed[n].unwrap_or_else(|| compose(local[n].0, local[n].1, local[n].2));
+            world[n] = match self.parent[n] {
+                Some(p) => mul(&world[p], &m),
+                None => m,
+            };
+        }
+        world
+    }
+
+    /// Every node's translation, rotation and scale under its parent at clip time `t`.
+    pub(crate) fn locals(&self, t: f32) -> Vec<(V3, [f32; 4], V3)> {
         let mut local: Vec<(V3, [f32; 4], V3)> = self.rest.clone();
         for c in &self.channels {
             let v = c.at(t);
@@ -394,15 +408,7 @@ impl Rig {
                 _ => l.2 = [v[0], v[1], v[2]],
             }
         }
-        let mut world = vec![IDENTITY; self.parent.len()];
-        for &n in &self.order {
-            let m = self.fixed[n].unwrap_or_else(|| compose(local[n].0, local[n].1, local[n].2));
-            world[n] = match self.parent[n] {
-                Some(p) => mul(&world[p], &m),
-                None => m,
-            };
-        }
-        world
+        local
     }
 }
 
@@ -598,7 +604,7 @@ fn rig(g: &Glb, clip: Option<&ClipRef>, start: f32, hash: u64) -> Result<Rig, St
         weights: weight_channels,
         duration,
         skins,
-        clip: clip.cloned().unwrap_or(ClipRef { name: None, start: None, speed: 1.0, looped: false }),
+        clip: clip.cloned().unwrap_or(ClipRef { name: None, start: None, speed: 1.0, looped: false, springs: None }),
         start,
         hash,
     })
@@ -606,10 +612,17 @@ fn rig(g: &Glb, clip: Option<&ClipRef>, start: f32, hash: u64) -> Result<Rig, St
 
 /// Read `bytes` as an animated model: one part per mesh node, posed at
 /// `frame`, and the record to pose them again later. Without a `clip` it stays at rest.
-pub fn load(scene: &mut Scene, bytes: &[u8], clip: Option<&ClipRef>, start: f32, group: Option<String>, fps: f32, frame: f32) -> Result<(), String> {
+/// `springs` is the model's `.springs.json`, for a clip that lets them swing.
+#[expect(clippy::too_many_arguments, reason = "one call site; the inputs are independent")]
+pub fn load(scene: &mut Scene, bytes: &[u8], clip: Option<&ClipRef>, springs: Option<&[u8]>, start: f32, group: Option<String>, fps: f32, frame: f32) -> Result<(), String> {
     let g = Glb::parse(bytes)?;
     let nodes = g.json["nodes"].as_array().cloned().unwrap_or_default();
-    let rig = Arc::new(rig(&g, clip, start, crate::keys::Fnv::default().bytes(bytes).finish())?);
+    let mut rig = rig(&g, clip, start, crate::keys::Fnv::default().bytes(bytes).bytes(springs.unwrap_or(&[])).finish())?;
+    if let (Some(json), Some(set)) = (springs, clip.and_then(|c| c.springs.as_ref())) {
+        let names: Vec<&str> = nodes.iter().map(|n| n["name"].as_str().unwrap_or("")).collect();
+        crate::swing::bake(&mut rig, &names, json, set, clip.is_some_and(|c| c.looped))?;
+    }
+    let rig = Arc::new(rig);
 
     // Materials, shared by every part of the model.
     let mats = g.json["materials"].as_array().cloned().unwrap_or_default();

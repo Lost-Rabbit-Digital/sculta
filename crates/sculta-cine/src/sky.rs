@@ -16,6 +16,92 @@ pub struct Sky {
     pub ambient: V3,
     /// Unit direction and linear brightness.
     pub stars: Vec<(V3, f32)>,
+    /// With `sky_light`: what each side of the sky sends.
+    pub(crate) light: Option<SkyLight>,
+}
+
+/// The sky blurred for soft light: over the half a surface faces, and over what
+/// surfaces of a few roughnesses mirror.
+#[derive(Clone)]
+pub(crate) struct SkyLight {
+    /// Average over all directions.
+    mean: V3,
+    /// Light on a surface facing each way, as the radiance that would light it evenly.
+    facing: Vec<V3>,
+    /// Per [`ROUGH`]: what is mirrored towards each way.
+    mirrored: Vec<Vec<V3>>,
+}
+
+/// Directions by longitude and latitude.
+const LONG: usize = 64;
+const LAT: usize = 32;
+const ROUGH: [f32; 5] = [0.15, 0.3, 0.5, 0.7, 1.0];
+
+impl SkyLight {
+    fn new(sky: &Sky) -> SkyLight {
+        let dirs: Vec<V3> = (0..LONG * LAT)
+            .map(|i| {
+                let a = ((i % LONG) as f32 + 0.5) / LONG as f32 * std::f32::consts::TAU;
+                let (s, c) = (((i / LONG) as f32 + 0.5) / LAT as f32 * std::f32::consts::PI).sin_cos();
+                [s * a.cos(), s * a.sin(), c]
+            })
+            .collect();
+        // Share of the sphere, and the colour there.
+        let from: Vec<(V3, f32, V3)> = dirs.iter().map(|&d| (d, (1.0 - d[2] * d[2]).max(0.0).sqrt(), sky.sample(d))).collect();
+        let blur = |weight: &(dyn Fn(f32) -> f32 + Sync)| -> Vec<V3> {
+            crate::par_map(&dirs, |&n| {
+                let (mut sum, mut all) = ([0.0; 3], 0.0);
+                for &(d, area, c) in &from {
+                    let w = area * weight(crate::math::dot(n, d));
+                    sum = add(sum, scale(c, w));
+                    all += w;
+                }
+                scale(sum, 1.0 / all.max(1e-6))
+            })
+        };
+        let mirrored = ROUGH
+            .iter()
+            .map(|r| {
+                // The width of the highlight of this roughness, as a power of the cosine.
+                let a2 = r.powi(4);
+                let power = (0.5 / a2 - 0.5).max(1.0);
+                blur(&move |c| ((c - 1.0) * power).exp())
+            })
+            .collect();
+        let all: f32 = from.iter().map(|f| f.1).sum();
+        let mean = scale(from.iter().fold([0.0; 3], |s, &(_, a, c)| add(s, scale(c, a))), 1.0 / all);
+        SkyLight { mean, facing: blur(&|c| c.max(0.0)), mirrored }
+    }
+
+    fn at(map: &[V3], d: V3) -> V3 {
+        let x = (d[1].atan2(d[0]) / std::f32::consts::TAU).rem_euclid(1.0) * LONG as f32 - 0.5;
+        let y = (d[2].clamp(-1.0, 1.0).acos() / std::f32::consts::PI * LAT as f32 - 0.5).clamp(0.0, LAT as f32 - 1.0);
+        let (x0, y0) = (x.floor(), y.floor());
+        let (i, j) = ((x0 as isize).rem_euclid(LONG as isize) as usize, y0 as usize);
+        let (i1, j1) = ((i + 1) % LONG, (j + 1).min(LAT - 1));
+        let row = |j: usize| crate::math::lerp(map[j * LONG + i], map[j * LONG + i1], x - x0);
+        crate::math::lerp(row(j), row(j1), y - y0)
+    }
+
+    /// The soft light `s` sends to `v`, facing `n`, when the sky averages `ambient`. `through`
+    /// is what the air makes of a colour from a direction.
+    pub(crate) fn on(&self, s: &crate::light::Surface, n: V3, v: V3, ambient: V3, through: impl Fn(V3, V3) -> V3) -> V3 {
+        use crate::math::{dot, lerp, mul, sub};
+        let level = [0, 1, 2].map(|k| ambient[k] / self.mean[k].max(1e-6));
+        let matte = mul(mul(scale(s.base, 1.0 - s.metallic), SkyLight::at(&self.facing, n)), level);
+        let nv = dot(n, v).clamp(0.0, 1.0);
+        let r = sub(scale(n, 2.0 * dot(n, v)), v);
+        let i = ROUGH.iter().rposition(|&q| q <= s.roughness).unwrap_or(0).min(ROUGH.len() - 2);
+        let t = ((s.roughness - ROUGH[i]) / (ROUGH[i + 1] - ROUGH[i])).clamp(0.0, 1.0);
+        let seen = lerp(SkyLight::at(&self.mirrored[i], r), SkyLight::at(&self.mirrored[i + 1], r), t);
+        // Karis's fit of how much a rough surface mirrors.
+        let q = s.roughness.clamp(0.0, 1.0);
+        let (a, b, c, d) = (1.0 - q, 0.0425 - 0.0275 * q, 1.04 - 0.572 * q, 0.022 * q - 0.04);
+        let k = (a * a).min(2f32.powf(-9.28 * nv)) * a + b;
+        let f0 = lerp([0.04; 3], s.base, s.metallic);
+        let share = f0.map(|f| f * (c - 1.04 * k) + 1.04 * k + d);
+        scale(add(matte, mul(share.map(|x| x.max(0.0)), through(mul(seen, level), r))), s.ao)
+    }
 }
 
 /// An 8-bit or 16-bit PNG decoded to linear RGB (sRGB unless `linear`).
@@ -424,7 +510,7 @@ fn sample_equirect(img: &Image, d: V3) -> V3 {
 
 impl Sky {
     pub fn flat(color: V3) -> Sky {
-        Sky { faces: vec![color], ambient: color, stars: Vec::new() }
+        Sky { faces: vec![color], ambient: color, stars: Vec::new(), light: None }
     }
 
     /// The sky as it is on frame `f0`; keyed `color` and `ambient` are applied per frame by the renderer.
@@ -475,8 +561,11 @@ impl Sky {
                 }
             }
             let n = faces.len() as f64;
-            Sky { faces, ambient: mean.map(|m| (m / n) as f32), stars: Vec::new() }
+            Sky { faces, ambient: mean.map(|m| (m / n) as f32), stars: Vec::new(), light: None }
         };
+        if world.sky_light > 0.0 {
+            sky.light = Some(SkyLight::new(&sky));
+        }
         if let Some(a) = &world.ambient {
             sky.ambient = a.at(f0);
         }

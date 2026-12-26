@@ -169,7 +169,13 @@ pub(crate) struct FrameFog {
     pub start: f32,
     pub sky_distance: f32,
     pub glow: f32,
+    /// Share of a sun's light scattered to the camera, and how much of it goes forwards.
+    pub sun: f32,
+    pub forwards: f32,
 }
+
+/// Shadow tests along a ray for the shafts between a sun's shadows.
+const SHAFT_STEPS: usize = 4;
 
 impl FrameFog {
     pub(crate) fn new(fog: &crate::shot::Fog, f: f32) -> Self {
@@ -181,6 +187,8 @@ impl FrameFog {
             start: fog.start,
             sky_distance: fog.sky_distance,
             glow: fog.glow.at(f).max(0.0),
+            sun: fog.sun.at(f).max(0.0),
+            forwards: fog.forwards,
         }
     }
 
@@ -213,6 +221,11 @@ impl FrameFog {
     /// Light the point lamps scatter into the ray: the integral of 1/r^2 along it.
     pub(crate) fn halo(&self, eye: V3, dir: V3, len: f32, lights: &[FrameLight]) -> V3 {
         let mut out = [0.0; 3];
+        if self.sun > 0.0 && self.density > 0.0 {
+            for l in lights.iter().filter(|l| !l.point && l.shadow.is_some()) {
+                out = add(out, self.shafts(eye, dir, len, l));
+            }
+        }
         if self.glow <= 0.0 {
             return out;
         }
@@ -228,6 +241,40 @@ impl FrameFog {
             out = add(out, scale(l.rgb, self.glow * integral.max(0.0)));
         }
         out
+    }
+
+    /// Sunlight that the fog along the ray scatters to the camera, but for what the sun's
+    /// shadow map keeps out. Jittered steps, which sub-frames average.
+    fn shafts(&self, eye: V3, dir: V3, len: f32, l: &FrameLight) -> V3 {
+        // Henyey-Greenstein.
+        let g = self.forwards;
+        let phase = (1.0 - g * g) / (4.0 * std::f32::consts::PI * (1.0 + g * g - 2.0 * g * dot(dir, l.vec)).max(1e-4).powf(1.5));
+        let (from, room) = (self.start, len - self.start);
+        if room <= 0.0 {
+            return [0.0; 3];
+        }
+        let all = 1.0 - self.transmittance(eye, dir, len);
+        let share = match &l.shadow {
+            // Too little fog on the way to show.
+            Some(map) if all > 1e-3 => {
+                let jitter = (dot(dir, [12.989_8, 78.233, 37.719]).sin() * 43_758.547).fract().abs();
+                // Shadows are near; the rest of the way is taken as open. Longer steps farther out.
+                let near = room.min(40.0);
+                let at = |u: f32| from + near * u * u;
+                let (mut before, mut sum) = (1.0, 0.0);
+                for k in 0..SHAFT_STEPS {
+                    let after = self.transmittance(eye, dir, at((k + 1) as f32 / SHAFT_STEPS as f32));
+                    let p = add(eye, scale(dir, at((k as f32 + jitter) / SHAFT_STEPS as f32)));
+                    if map.reaches(p) {
+                        sum += before - after;
+                    }
+                    before = after;
+                }
+                sum + (before - (1.0 - all)).max(0.0)
+            }
+            _ => all,
+        };
+        scale(l.rgb, self.sun * phase * share)
     }
 
     /// A spot's visible beam: the same 1/r^2 scattering as [`halo`](Self::halo), but only

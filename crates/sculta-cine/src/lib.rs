@@ -27,6 +27,8 @@ pub mod photoreal;
 pub mod post;
 pub mod ps1;
 mod reuse;
+mod smear;
+mod swing;
 pub mod sheet;
 pub mod shot;
 pub mod skin;
@@ -147,6 +149,10 @@ pub struct Scene {
     /// Strands of hair and eyes (photoreal style).
     pub grooms: Vec<std::sync::Arc<strands::Groom>>,
     pub eyes: Vec<eye::Eye>,
+    /// Per particle emitter: the pictures its puffs are drawn with.
+    pub sheets: Vec<Option<std::sync::Arc<particles::Sheet>>>,
+    /// The contents of the files those came from, hashed (0 without any).
+    pub sheet_hash: u64,
 }
 
 pub fn srgb_to_linear(c: f32) -> f32 {
@@ -222,7 +228,7 @@ fn to_v3(p: sculta_core::math::Vec3) -> V3 {
 
 impl Scene {
     pub fn new() -> Self {
-        Scene { parts: Vec::new(), mats: Vec::new(), sky: sky::Sky::flat([0.0; 3]), sky_hash: 0, posed: Vec::new(), grooms: Vec::new(), eyes: Vec::new() }
+        Scene { parts: Vec::new(), mats: Vec::new(), sky: sky::Sky::flat([0.0; 3]), sky_hash: 0, posed: Vec::new(), grooms: Vec::new(), eyes: Vec::new(), sheets: Vec::new(), sheet_hash: 0 }
     }
 
     /// Add a mesh as a part. Smooth corner normals follow the mesh's `smooth_angle_deg`.
@@ -458,6 +464,23 @@ fn load_scene_as(shot: &Shot, root: &Path, at_rest: bool) -> Result<Scene, Strin
     if let Some(img) = shot.world.as_ref().and_then(|w| w.image.as_ref()) {
         scene.sky_hash = keys::file_hash(&root.join(img));
     }
+    let mut read: Vec<(&shot::PuffSheet, std::sync::Arc<particles::Sheet>)> = Vec::new();
+    for (i, e) in shot.particles.iter().enumerate() {
+        let sheet = match &e.sheet {
+            None => None,
+            Some(s) => Some(match read.iter().find(|r| r.0.image == s.image && r.0.grid == s.grid) {
+                Some(r) => std::sync::Arc::clone(&r.1),
+                None => {
+                    let path = root.join(&s.image);
+                    let sheet = std::sync::Arc::new(particles::Sheet::load(&path, s.grid).map_err(|e| format!("particles {i}: {e}"))?);
+                    scene.sheet_hash = scene.sheet_hash.rotate_left(7) ^ keys::file_hash(&path);
+                    read.push((s, std::sync::Arc::clone(&sheet)));
+                    sheet
+                }
+            }),
+        };
+        scene.sheets.push(sheet);
+    }
     // Texture sets to read, by directory, pattern, material, AO and alpha flags, and the materials that use each.
     type TexKey = (PathBuf, String, String, bool, bool);
     let mut wanted: Vec<(TexKey, Vec<usize>)> = Vec::new();
@@ -477,7 +500,15 @@ fn load_scene_as(shot: &Shot, root: &Path, at_rest: bool) -> Result<Scene, Strin
         };
         if let Some(bytes) = posed {
             let start = m.clip.as_ref().and_then(|c| c.start).unwrap_or(shot.frames[0] as f32);
-            skin::load(&mut scene, &bytes, m.clip.as_ref().filter(|_| !at_rest), start, m.group.clone(), shot.fps, shot.frames[0] as f32)
+            // `sculta eval --rigged` writes the spring bones beside the model.
+            let springs = match m.clip.as_ref().and_then(|c| c.springs.as_ref()).filter(|_| !at_rest) {
+                Some(_) => {
+                    let side = root.join(format!("{}.springs.json", m.glb));
+                    Some(std::fs::read(&side).map_err(|e| format!("{}: {e}", side.display()))?)
+                }
+                None => None,
+            };
+            skin::load(&mut scene, &bytes, m.clip.as_ref().filter(|_| !at_rest), springs.as_deref(), start, m.group.clone(), shot.fps, shot.frames[0] as f32)
                 .map_err(|e| format!("{}: {e}", path.display()))?;
         } else {
             let parts = sculta_core::import::read_glb_parts_file(&path, None)
@@ -792,6 +823,7 @@ struct Target {
     /// Ambient visibility per pixel.
     ao: Vec<f32>,
     accum: Vec<V3>,
+    smear: smear::Smear,
     /// Translucent triangles of the current sample: view depth, part, triangle.
     translucent: Vec<(f32, u32, u32)>,
     cache: reuse::Cache,
@@ -834,6 +866,7 @@ struct Canvas {
     bloom: Vec<Vec<V3>>,
     dof: Vec<V3>,
     flare: Vec<Vec<V3>>,
+    smear: smear::Layer,
     time: Timings,
 }
 
@@ -852,6 +885,7 @@ impl Canvas {
             bloom: Vec::new(),
             dof: Vec::new(),
             flare: Vec::new(),
+            smear: smear::Layer::default(),
             time: Timings::default(),
         }
     }
@@ -875,6 +909,8 @@ pub struct Look {
     pub tint: V3,
     pub ambient: V3,
     pub exposure: f32,
+    /// The time, in the shot's frames.
+    pub now: f32,
     pub(crate) fog: Option<atmos::FrameFog>,
 }
 
@@ -932,6 +968,10 @@ struct Frame {
     lights: Vec<light::FrameLight>,
     /// Stars that any sub-frame can see.
     stars: Vec<(V3, f32)>,
+    /// With smooth motion blur and one sub-frame: the scene when the shutter closes.
+    after: Option<Sub>,
+    /// Frames between sub-frames.
+    gap: f32,
 }
 
 /// A part's corners welded by position, so each is transformed once.
@@ -1022,7 +1062,7 @@ pub struct Renderer<'a> {
     /// Content hashes for `--changed`.
     part_hash: Vec<u64>,
     mat_hash: Vec<u64>,
-    decals: Vec<decal::Placed>,
+    decals: decal::Layers,
     /// Per part: whether any of its triangles is translucent.
     see_through: Vec<bool>,
 }
@@ -1076,7 +1116,7 @@ impl<'a> Renderer<'a> {
         }
         let part_hash = scene.parts.iter().map(|p| keys::part_hash(p)).collect();
         let mat_hash = scene.mats.iter().map(keys::mat_hash).collect();
-        let decals = shot.decals.iter().map(decal::Placed::new).collect();
+        let decals = decal::Layers::new(&shot.decals);
         let see_through = scene.parts.iter().map(|p| p.tri_mat.iter().any(|&m| scene.mats[m as usize].is_translucent())).collect();
         Renderer { shot, scene, tri_base, welded: Vec::new(), face_n: Vec::new(), part_hash, mat_hash, decals, see_through }
     }
@@ -1117,7 +1157,7 @@ impl<'a> Renderer<'a> {
             None => math::mul(self.scene.sky.ambient, tint),
         };
         let fog = shot.fog.as_ref().map(|g| atmos::FrameFog::new(g, f));
-        Look { alpha, base, tint, ambient, exposure: shot.post.exposure.at(f), fog }
+        Look { alpha, base, tint, ambient, exposure: shot.post.exposure.at(f), now: f, fog }
     }
 
     fn part_xforms(&self, f: f32) -> Vec<Xform> {
@@ -1156,10 +1196,11 @@ impl<'a> Renderer<'a> {
             .collect()
     }
 
-    pub(crate) fn sub_frame(&self, f: i32, time: f32, jitter: [f32; 2], look: &Look) -> Sub {
-        let view = view_at_time(self.shot, f, time, jitter);
+    /// The sub-frame at `time` of a frame whose own time is `now`, seen by the camera of frame `cut`.
+    pub(crate) fn sub_frame(&self, cut: i32, now: f32, time: f32, jitter: [f32; 2], look: &Look) -> Sub {
+        let view = view_at_time(self.shot, cut, time, jitter);
         let xf = self.part_xforms(time);
-        let (bent, bend) = self.bend(time - f as f32, time);
+        let (bent, bend) = self.bend(time - now, time);
         let seen = self.seen(&view, &xf, look, bent.as_deref());
         let puffs = if self.shot.particles.is_empty() { Vec::new() } else { particles::at(self.shot, time) };
         Sub { view, xf, seen, puffs, bent, bend }
@@ -1187,8 +1228,10 @@ impl<'a> Renderer<'a> {
         let mut clock = Instant::now();
         let shot = self.shot;
         let n = shot.samples.max(1);
-        let look = self.look_at(f as f32);
-        let mid = self.sub_frame(f, f as f32, [0.0; 2], &look);
+        let shot::Moment { cut, at: now, speed } = shot.moment(f);
+        let shutter = shot.shutter * speed;
+        let look = self.look_at(now);
+        let mid = self.sub_frame(cut, now, now, [0.0; 2], &look);
         let jitter: Vec<[f32; 2]> = match n {
             1 => vec![[0.0; 2]],
             _ => (0..n).map(|k| [halton(k + 1, 2) - 0.5, halton(k + 1, 3) - 0.5]).collect(),
@@ -1197,10 +1240,11 @@ impl<'a> Renderer<'a> {
             .iter()
             .enumerate()
             .map(|(k, &j)| {
-                let time = if n == 1 { f as f32 } else { f as f32 + shot.shutter * ((k as f32 + 0.5) / n as f32 - 0.5) };
-                self.sub_frame(f, time, j, &look)
+                let time = if n == 1 { now } else { now + shutter * ((k as f32 + 0.5) / n as f32 - 0.5) };
+                self.sub_frame(cut, now, time, j, &look)
             })
             .collect();
+        let after = (n == 1 && shutter > 0.0 && self.smooth()).then(|| self.sub_frame(cut, now, now + shutter, [0.0; 2], &look));
         let order = reuse::spread_order(&jitter);
         // Stars inside the cone around the image corners, widened by how far the camera turns.
         let tan = [0.5 * t.w as f32 / mid.view.focal, 0.5 * t.h as f32 / mid.view.focal];
@@ -1220,9 +1264,9 @@ impl<'a> Renderer<'a> {
             nearest: self.nearest(),
             receivers: &receivers,
         };
-        let lights = light::frame_lights(shot, &casters, f as f32, threads)?;
+        let lights = light::frame_lights(shot, &casters, now, threads)?;
         t.time.lap(Stage::Shadows, &mut clock);
-        Ok(Frame { mid, subs, order, look, lights, stars })
+        Ok(Frame { mid, subs, order, look, lights, stars, after, gap: shutter / n as f32 })
     }
 
     /// Render frame `f` into `t.rgb` (8-bit sRGB) on `threads` threads: `samples`
@@ -1235,21 +1279,29 @@ impl<'a> Renderer<'a> {
         let frame = self.prepare(f, threads, t)?;
         let (w, h) = (t.w, t.h);
         let margin = if self.shot.ao.is_some() { atmos::reach_px(h).ceil() as usize + 2 } else { 0 };
+        let smooth = self.smooth();
+        // Streaks look at what is in front of them a little past the band.
+        let margin = if smooth { margin.max(48) } else { margin };
+        let spilled = std::sync::Mutex::new(Vec::new());
+        t.smear.fit(if smooth { w * h } else { 0 });
         let count = t.bands.len();
         // Each band draws itself, then hands its rows to the frame.
         let mut jobs = Vec::with_capacity(count);
         let (mut hdr, mut inv_z) = (&mut t.hdr[..], &mut t.inv_z[..]);
+        let mut layer = &mut t.smear.cells[..];
         for (i, band) in t.bands.iter_mut().enumerate() {
             let rows = h * i / count..h * (i + 1) / count;
             let (a, rest) = hdr.split_at_mut(rows.len() * w);
             let (b, rest_z) = inv_z.split_at_mut(rows.len() * w);
             (hdr, inv_z) = (rest, rest_z);
-            jobs.push((band, rows, a, b));
+            let (c, rest_l) = layer.split_at_mut(if smooth { rows.len() * w } else { 0 });
+            layer = rest_l;
+            jobs.push((band, rows, a, b, c));
         }
         let jobs = std::sync::Mutex::new(jobs);
         let work = || loop {
             let job = jobs.lock().ok().and_then(|mut j| j.pop());
-            let Some((band, rows, hdr, inv_z)) = job else { return };
+            let Some((band, rows, hdr, inv_z, layer)) = job else { return };
             band.fit(w, h, rows, margin);
             self.render_band(&frame, band);
             let span = band.span();
@@ -1258,6 +1310,12 @@ impl<'a> Renderer<'a> {
                 *c = scale(*a, inv);
             }
             inv_z.copy_from_slice(&band.inv_z[span]);
+            if smooth {
+                layer.copy_from_slice(&band.smear.cells);
+                if let Ok(mut all) = spilled.lock() {
+                    all.append(&mut band.smear.spill);
+                }
+            }
         };
         if count == 1 {
             work();
@@ -1273,15 +1331,19 @@ impl<'a> Renderer<'a> {
             t.time.merge(&std::mem::take(&mut b.time));
         }
         let mut clock = Instant::now();
+        if smooth {
+            t.smear.finish(&mut t.hdr, spilled.into_inner().unwrap_or_default(), frame.subs.len());
+        }
         t.time.shadow_bytes = frame.lights.iter().filter_map(|l| l.shadow.as_ref()).map(light::Shadow::bytes).sum();
         drop(frame.lights);
-        let cam = self.shot.camera_at(f);
+        let moment = self.shot.moment(f);
+        let (cam, now) = (self.shot.camera_at(moment.cut), moment.at);
         if let (Some(focus), Some(aperture)) = (&cam.focus, &cam.aperture) {
             // Depth is the last sub-frame's, within a pixel of the average.
-            atmos::depth_of_field(&mut t.hdr, &t.inv_z, w, h, frame.mid.view.focal, focus.at(f as f32), aperture.at(f as f32), &mut t.dof, threads);
+            atmos::depth_of_field(&mut t.hdr, &t.inv_z, w, h, frame.mid.view.focal, focus.at(now), aperture.at(now), &mut t.dof, threads);
         }
         t.rgb.resize(3 * w * h, 0);
-        self.resolve(t, f, frame.look.exposure, threads);
+        self.resolve(t, f, now, frame.look.exposure, threads);
         if let Some(retro) = &self.shot.retro {
             retro.finish(&mut t.rgb, w, h);
         }
@@ -1296,7 +1358,9 @@ impl<'a> Renderer<'a> {
         let shift = |v: &View| View { cy: v.cy - top, ..*v };
         let mid = shift(&frame.mid.view);
         let views: Vec<View> = frame.subs.iter().map(|s| shift(&s.view)).collect();
-        t.cache.reset(if self.reuses(frame) { t.w * t.h } else { 0 });
+        t.cache.reset(if self.reuses(frame) { t.w * t.h } else { 0 }, self.shot.shading == "quick");
+        let smooth = self.smooth();
+        t.smear.reset(if smooth { t.rows.len() * t.w } else { 0 });
         for &k in &frame.order {
             let (view, s) = (&views[k], &frame.subs[k]);
             let mut clock = Instant::now();
@@ -1313,19 +1377,28 @@ impl<'a> Renderer<'a> {
             self.splat_stars(view, &frame.stars, &frame.look, t);
             t.time.lap(Stage::Stars, &mut clock);
             self.translucent_pass(view, s, &frame.lights, &frame.look, t);
-            particle_pass(view, &s.puffs, &frame.lights, &frame.look, t);
+            particle_pass(view, &s.puffs, &self.scene.sheets, &frame.lights, &frame.look, if smooth { frame.gap } else { 0.0 }, t);
             t.time.lap(Stage::Translucent, &mut clock);
-            let span = t.span();
-            for (a, c) in t.accum[span.clone()].iter_mut().zip(&t.hdr[span]) {
-                *a = add(*a, *c);
+            if smooth {
+                self.smear(frame, k, view, t);
+            } else {
+                let span = t.span();
+                for (a, c) in t.accum[span.clone()].iter_mut().zip(&t.hdr[span]) {
+                    *a = add(*a, *c);
+                }
             }
             t.time.lap(Stage::Post, &mut clock);
         }
     }
 
+    /// Whether fast things are drawn along their way.
+    fn smooth(&self) -> bool {
+        self.shot.motion_blur == "smooth" && self.shot.shutter > 0.0 && self.shot.retro.is_none()
+    }
+
     /// Whether sub-frames share shading.
     fn reuses(&self, frame: &Frame) -> bool {
-        self.shot.shading == "adaptive" && frame.subs.len() > 4 && self.per_triangle().is_none()
+        self.shot.shading != "full" && frame.subs.len() > 4 && self.per_triangle().is_none()
     }
 
     /// The shot's lighting where it is per vertex or per face, not per pixel.
@@ -1684,7 +1757,15 @@ impl<'a> Renderer<'a> {
     fn surface(&self, view: &View, s: &Sub, frame: &Frame, pi: usize, ti: usize, bary: [f32; 2], textured_at: [f32; 2], ray: V3) -> (V3, V3, bool) {
         let (p, n, surf) = self.spot(view, s, &frame.look, pi, ti, bary, textured_at, ray);
         let v = scale(ray, -1.0);
-        let (a, d) = light::shade(&surf, p, n, v, &frame.lights, frame.look.ambient);
+        let (mut a, d) = light::shade(&surf, p, n, v, &frame.lights, frame.look.ambient);
+        if let (Some(sky), Some(w)) = (&self.scene.sky.light, &self.shot.world) {
+            let look = &frame.look;
+            let soft = sky.on(&surf, n, v, look.ambient, |c, r| match &look.fog {
+                Some(fog) => fog.apply(math::mul(c, look.tint), p, r, fog.sky_distance),
+                None => math::mul(c, look.tint),
+            });
+            a = math::lerp(a, soft, w.sky_light);
+        }
         (a, d, dot(n, v) < GRAZING)
     }
 
@@ -1786,7 +1867,7 @@ impl<'a> Renderer<'a> {
             }
         }
         if !self.decals.is_empty() {
-            decal::apply(&self.decals, &self.shot.decals, p, n, &mut surf);
+            n = self.decals.apply(&self.shot.decals, look.now, p, n, &mut surf);
         }
         (p, n, surf)
     }
@@ -2023,11 +2104,11 @@ impl<'a> Renderer<'a> {
     }
 
     /// HDR to 8-bit sRGB.
-    fn resolve(&self, t: &mut Canvas, f: i32, exposure: f32, threads: usize) {
+    fn resolve(&self, t: &mut Canvas, f: i32, now: f32, exposure: f32, threads: usize) {
         let post = &self.shot.post;
         post::bloom(&mut t.hdr, t.w, t.h, post, &mut t.bloom, threads);
         post::flare(&mut t.hdr, t.w, t.h, post, &mut t.flare);
-        post::lens(&mut t.hdr, t.w, t.h, post, f as f32, &mut t.dof);
+        post::lens(&mut t.hdr, t.w, t.h, post, now, &mut t.dof);
         let grain = post::Grain::at(post, f);
         let (hdr, w) = (&t.hdr, t.w);
         post::par_rows(&mut t.rgb, 3 * w, threads, |top, rgb| {
@@ -2270,8 +2351,9 @@ fn procedural(pr: &shot::Procedural, lp: V3, n: V3, xp: &Xform, part: &Part) -> 
 
 /// Blend the puffs over `t`, far to near. Each is a soft disc facing the
 /// camera, lit once at its centre (shadows included), with a noise grain, and
-/// thinned where it passes into the surfaces behind it.
-fn particle_pass(view: &View, puffs: &[particles::Puff], lights: &[light::FrameLight], look: &Look, t: &mut Target) {
+/// thinned where it passes into the surfaces behind it, or a picture from its emitter's sheet lit the same way.
+/// `gap` frames pass until the next sub-frame: small puffs are drawn along their way there.
+fn particle_pass(view: &View, puffs: &[particles::Puff], sheets: &[Option<std::sync::Arc<particles::Sheet>>], lights: &[light::FrameLight], look: &Look, gap: f32, t: &mut Target) {
     if puffs.is_empty() {
         return;
     }
@@ -2294,10 +2376,20 @@ fn particle_pass(view: &View, puffs: &[particles::Puff], lights: &[light::FrameL
         let px = p.radius * view.focal / z;
         // Below a pixel or so, draw a pixel-sized disc with the same coverage.
         let (reach, thin) = if px < 0.75 { (0.75, (px / 0.75).powi(2)) } else { (px, 1.0) };
-        let x0 = (sx - reach).floor().max(0.0) as usize;
-        let y0 = ((sy - reach).floor().max(0.0) as usize).max(t.top);
-        let x1 = ((sx + reach).ceil() as isize).min(t.w as isize - 1);
-        let y1 = ((sy + reach).ceil() as isize).min((t.top + t.h) as isize - 1);
+        // The half of its way on screen before now, and after.
+        let way = if gap > 0.0 && p.step != [0.0; 3] {
+            let q = to_view(add(p.pos, scale(p.step, 0.5 * gap)));
+            if q[2] > view.near { [view.cx + q[0] * view.focal / q[2] - sx, (view.cy + t.top as f32) - q[1] * view.focal / q[2] - sy] } else { [0.0; 2] }
+        } else {
+            [0.0; 2]
+        };
+        let long = 2.0 * way[0].hypot(way[1]);
+        // Its light is spread over the streak.
+        let thin = if long > 0.5 { thin * 2.0 * reach / (2.0 * reach + long) } else { thin };
+        let x0 = (sx - reach - way[0].abs()).floor().max(0.0) as usize;
+        let y0 = ((sy - reach - way[1].abs()).floor().max(0.0) as usize).max(t.top);
+        let x1 = ((sx + reach + way[0].abs()).ceil() as isize).min(t.w as isize - 1);
+        let y1 = ((sy + reach + way[1].abs()).ceil() as isize).min((t.top + t.h) as isize - 1);
         if x1 < x0 as isize || y1 < y0 as isize || p.alpha * thin <= 1e-4 {
             continue;
         }
@@ -2308,19 +2400,33 @@ fn particle_pass(view: &View, puffs: &[particles::Puff], lights: &[light::FrameL
             col = fog.apply(col, view.eye, norm(d), math::len(d));
         }
         let seed = p.id as f32 * 0.618;
+        let sheet = p.pic.as_ref().and_then(|pic| Some((pic, sheets.get(pic.emitter)?.as_ref()?)));
         for y in y0..=y1 as usize {
             for x in x0..=x1 as usize {
-                let (dx, dy) = ((x as f32 + 0.5 - sx) / reach, (y as f32 + 0.5 - sy) / reach);
+                let (mut dx, mut dy) = (x as f32 + 0.5 - sx, y as f32 + 0.5 - sy);
+                if long > 0.5 {
+                    // From the nearest point of the way.
+                    let u = ((dx * way[0] + dy * way[1]) / (0.25 * long * long)).clamp(-1.0, 1.0);
+                    (dx, dy) = (dx - u * way[0], dy - u * way[1]);
+                }
+                let (dx, dy) = (dx / reach, dy / reach);
                 let d2 = dx * dx + dy * dy;
-                if d2 >= 1.0 {
+                // A picture fills its square, turned within the circle.
+                if d2 >= 1.0 && sheet.is_none() {
                     continue;
                 }
                 let i = (y - t.top) * t.w + x;
                 // The share of the puff's depth through this pixel that is in front of the surface.
-                let half = p.radius * (1.0 - d2).sqrt();
+                let half = p.radius * (1.0 - d2).max(0.04).sqrt();
                 let behind = if t.inv_z[i] > 0.0 { 1.0 / t.inv_z[i] } else { f32::INFINITY };
                 let front = ((behind - (z - half)) / (2.0 * half).max(1e-4)).clamp(0.0, 1.0);
                 if front <= 0.0 {
+                    continue;
+                }
+                if let Some((pic, sheet)) = sheet {
+                    let c = sheet.sample(pic, dx, dy, reach);
+                    let k = p.alpha * thin * front;
+                    t.hdr[i] = std::array::from_fn(|n| t.hdr[i][n] * (1.0 - c[3] * k) + col[n] * c[n] * k);
                     continue;
                 }
                 let grain = 0.45 + 1.1 * particles::grain(1.6 * dx + seed, 1.6 * dy + 0.37 * seed);
@@ -2579,7 +2685,7 @@ fn render_to(
             let posed_now;
             let r = match &mut local {
                 Some(s) => {
-                    skin::pose(s, shot.fps, f as f32);
+                    skin::pose(s, shot.fps, shot.moment(f).at);
                     posed_now = shared.reposed(s);
                     &posed_now
                 }
@@ -2622,7 +2728,7 @@ pub fn render_rgb_on(shot: &Shot, scene: &Scene, f: i32, threads: usize) -> Vec<
     let mut posed = None;
     if !scene.posed.is_empty() {
         let mut s = scene.clone();
-        skin::pose(&mut s, shot.fps, f as f32);
+        skin::pose(&mut s, shot.fps, shot.moment(f).at);
         posed = Some(s);
     }
     let r = Renderer::new(shot, posed.as_ref().unwrap_or(scene));

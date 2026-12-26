@@ -58,6 +58,14 @@ pub struct Shot {
     /// Shutter in frames (Blender's motion blur Shutter); 0 = no motion blur.
     #[serde(default)]
     pub shutter: f32,
+    /// `samples` shows fast things once per sub-frame; `smooth` draws each fast spot
+    /// along the way it travels, so there are no separate copies.
+    #[serde(default = "sampled")]
+    pub motion_blur: String,
+    /// Stretches of the shot to show one after another, each at its own speed. With
+    /// these, the frames written are numbered from 1 and `frames` is only what can be shown.
+    #[serde(default)]
+    pub edit: Vec<Take>,
     /// Bloom, exposure and view transform.
     #[serde(default)]
     pub post: Post,
@@ -95,6 +103,35 @@ pub struct Shot {
     #[serde(skip)]
     pub real: Option<crate::photoreal::Photoreal>,
 }
+
+/// A stretch of the shot in the edit: frames `from` up to but not including `to`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Take {
+    pub from: f32,
+    pub to: f32,
+    /// Frames of the shot per frame shown, keyed over the shot's frames: 0.25 is slow motion.
+    #[serde(default = "one_scalar")]
+    pub speed: Scalar,
+}
+
+fn one_scalar() -> Scalar {
+    Scalar::Const(1.0)
+}
+
+/// What a written frame shows.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Moment {
+    /// The shot's frame that picks the camera.
+    pub cut: i32,
+    /// Time in the shot's frames.
+    pub at: f32,
+    /// How fast the shot's time passes; the shutter is open for this much less.
+    pub speed: f32,
+}
+
+/// The slowest an edit may run.
+const SLOWEST: f32 = 0.02;
 
 /// A spoken line and the parts it moves.
 #[derive(Debug, Clone, Deserialize)]
@@ -220,6 +257,10 @@ pub struct World {
     /// A clear daylight sky, and the sun that goes with it.
     #[serde(default)]
     pub daylight: Option<Daylight>,
+    /// How far the soft light follows the sky, 0..=1. At 0 it is the same from every side; at 1
+    /// each surface takes it from the part of the sky it faces, and metals mirror the sky.
+    #[serde(default)]
+    pub sky_light: f32,
 }
 
 /// The sky for a height of the sun, scattered by air, dust and ozone, and that sun as a light.
@@ -394,6 +435,10 @@ fn one_sample() -> usize {
     1
 }
 
+fn sampled() -> String {
+    "samples".into()
+}
+
 fn adaptive() -> String {
     "adaptive".into()
 }
@@ -435,6 +480,37 @@ pub struct ClipRef {
     /// Play it again from the start (default), or hold the last pose.
     #[serde(default = "yes", rename = "loop")]
     pub looped: bool,
+    /// Let the bones listed in the model's `.springs.json` swing behind the clip.
+    #[serde(default)]
+    pub springs: Option<Springs>,
+}
+
+/// What acts on a model's spring bones besides their own stiffness, drag and gravity.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Springs {
+    /// Bones that cloth and hair stay outside of.
+    #[serde(default)]
+    pub colliders: Vec<Collider>,
+    /// Height in the model's space that nothing swings below, metres.
+    #[serde(default)]
+    pub floor: Option<f32>,
+    /// Steady push, Z up, in the units of a spring's gravity.
+    #[serde(default)]
+    pub wind: V3,
+    /// Share of the wind that comes and goes.
+    #[serde(default)]
+    pub gust: f32,
+}
+
+/// A capsule from bone `bone`'s head to bone `to`'s (default: a ball at the head).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Collider {
+    pub bone: String,
+    #[serde(default)]
+    pub to: Option<String>,
+    pub radius: f32,
 }
 
 #[derive(Debug, Deserialize)]
@@ -705,6 +781,13 @@ pub struct Decal {
     /// Picks the edge shape.
     #[serde(default)]
     pub seed: u32,
+    /// The frame it appears on (default: always there).
+    #[serde(default)]
+    pub from: Option<f32>,
+    /// Metres the surface looks pressed in at the centre, as a footprint in snow; only
+    /// the shading changes. Negative stands out.
+    #[serde(default)]
+    pub dent: f32,
 }
 
 fn decal_dir() -> V3 {
@@ -746,7 +829,7 @@ pub struct Emitter {
     pub spread: f32,
     /// Puffs start up to this far from `pos` on each axis, metres.
     #[serde(default)]
-    pub radius: f32,
+    pub radius: Extent,
     /// Air velocity, metres per second, that drag carries puffs towards.
     #[serde(default)]
     pub wind: V3,
@@ -770,8 +853,60 @@ pub struct Emitter {
     /// Self-glow: the colour times this is added to the light (fire, sparks).
     #[serde(default)]
     pub glow: f32,
+    /// Pictures to draw the puffs with, instead of soft discs.
+    #[serde(default)]
+    pub sheet: Option<PuffSheet>,
     #[serde(default)]
     pub seed: u32,
+}
+
+/// A sheet of pictures (a flipbook) that puffs are drawn with. Its brightness
+/// is evened out to 1 on average, so `color` still sets the colour.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PuffSheet {
+    /// A PNG with transparency, relative to `root`.
+    pub image: String,
+    /// Columns and rows of pictures, read left to right and down.
+    #[serde(default = "one_picture")]
+    pub grid: [u32; 2],
+    /// Pictures shown per frame of film, going round from a random one.
+    /// Without it each puff runs through the sheet once in its life; 0 holds one random picture.
+    #[serde(default)]
+    pub play: Option<f32>,
+    /// Each puff is turned by up to this many degrees either way.
+    #[serde(default)]
+    pub turn: f32,
+    /// Whether half of the puffs are mirrored.
+    #[serde(default = "yes")]
+    pub mirror: bool,
+}
+
+fn one_picture() -> [u32; 2] {
+    [1, 1]
+}
+
+/// How far something reaches from its centre: the same each way, or per axis.
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(untagged)]
+pub enum Extent {
+    Each(f32),
+    Axes(V3),
+}
+
+impl Default for Extent {
+    fn default() -> Self {
+        Extent::Each(0.0)
+    }
+}
+
+impl Extent {
+    pub fn axes(self) -> V3 {
+        match self {
+            Extent::Each(r) => [r; 3],
+            Extent::Axes(v) => v,
+        }
+    }
 }
 
 fn emitter_alpha() -> [f32; 2] {
@@ -881,6 +1016,9 @@ pub struct Shake {
     /// Wobbles per second.
     #[serde(default = "shake_speed")]
     pub speed: f32,
+    /// Blows as `[frame, degrees]`: each jolts the view and rings out in half a second.
+    #[serde(default)]
+    pub kicks: Vec<[f32; 2]>,
     #[serde(default)]
     pub seed: u32,
 }
@@ -916,7 +1054,19 @@ impl Shake {
             (noise1(t, s) + 0.5 * noise1(2.13 * t + 17.0, s ^ 0x5bd1)) / 1.5
         };
         let (a, o) = (self.angle.at(f).to_radians(), self.offset.at(f));
-        ([a * n(0), a * n(1), 0.5 * a * n(2)], [o * n(3), o * n(4), o * n(5)])
+        let mut turn = [a * n(0), a * n(1), 0.5 * a * n(2)];
+        for (i, &[at, degrees]) in self.kicks.iter().enumerate() {
+            let s = (f - at) / fps.max(1e-3);
+            if (0.0..0.8).contains(&s) {
+                let ring = degrees.to_radians() * (-6.5 * s).exp() * (std::f32::consts::TAU * 6.0 * s).sin();
+                // Mostly up and down, leaning a different way each time.
+                let lean = 2.4 * i as f32 + self.seed as f32;
+                turn[0] += 0.5 * lean.sin() * ring;
+                turn[1] += ring;
+                turn[2] += 0.4 * lean.cos() * ring;
+            }
+        }
+        (turn, [o * n(3), o * n(4), o * n(5)])
     }
 }
 
@@ -967,6 +1117,18 @@ pub struct Fog {
     /// Scattering per metre around point lights: halos in thick air. Constant or keyed.
     #[serde(default = "zero")]
     pub glow: Scalar,
+    /// How much of the suns' light the fog scatters towards the camera, with shafts
+    /// between their shadows: 1 = as thick white mist would, 0 = none. Constant or keyed.
+    #[serde(default = "zero")]
+    pub sun: Scalar,
+    /// How strongly that light keeps going forwards: 0 = the same every way, towards 1 =
+    /// only bright when looking into the sun.
+    #[serde(default = "forwards")]
+    pub forwards: f32,
+}
+
+fn forwards() -> f32 {
+    0.6
 }
 
 fn sky_distance() -> f32 {
@@ -1314,6 +1476,11 @@ impl Shot {
             if e.alpha.iter().any(|a| !(0.0..=1.0).contains(a)) {
                 return Err(format!("particles {i}: alpha must be in 0..=1"));
             }
+            if let Some(s) = &e.sheet {
+                if s.grid.contains(&0) || s.grid[0] * s.grid[1] > 4096 || s.play.is_some_and(|p| p < 0.0) {
+                    return Err(format!("particles {i}: sheet grid must be at least 1 by 1 (4096 pictures at most) and play at least 0"));
+                }
+            }
             if let Some(g) = &e.group {
                 if !self.groups.contains_key(g) {
                     return Err(format!("particles {i}: unknown group `{g}`"));
@@ -1368,6 +1535,20 @@ impl Shot {
                 return Err("world takes daylight or an image, not both".into());
             }
         }
+        if self.world.as_ref().is_some_and(|w| !(0.0..=1.0).contains(&w.sky_light)) {
+            return Err("world.sky_light must be in 0..=1".into());
+        }
+        if self.fog.as_ref().is_some_and(|g| !(0.0..=0.95).contains(&g.forwards)) {
+            return Err("fog.forwards must be in 0..=0.95".into());
+        }
+        if self.real.is_some() && !self.edit.is_empty() {
+            return Err("an edit does not go with the photoreal style".into());
+        }
+        if let Some(g) = &self.post.grade {
+            if g.shadows.iter().chain(&g.highlights).any(|&c| c <= 0.0) || g.saturation < 0.0 {
+                return Err("post.grade: shadows and highlights must be above 0 and saturation 0 or more".into());
+            }
+        }
         if !["linear", "nearest"].contains(&self.texture_filter.as_str()) {
             return Err(format!("texture_filter `{}`: expected linear or nearest", self.texture_filter));
         }
@@ -1380,8 +1561,19 @@ impl Shot {
         if !(1..=256).contains(&self.samples) || !(0.0..=1.0).contains(&self.shutter) {
             return Err("samples must be in 1..=256 and shutter in 0..=1".into());
         }
-        if !["adaptive", "full"].contains(&self.shading.as_str()) {
-            return Err("shading is adaptive or full".into());
+        if !["samples", "smooth"].contains(&self.motion_blur.as_str()) {
+            return Err("motion_blur is samples or smooth".into());
+        }
+        for (i, t) in self.edit.iter().enumerate() {
+            if t.from < self.frames[0] as f32 || t.to > self.frames[1] as f32 + 1.0 || t.to <= t.from {
+                return Err(format!("edit {i}: from and to must be frames of the shot, in order"));
+            }
+            if t.speed.values().any(|s| !(SLOWEST..=16.0).contains(&s)) {
+                return Err(format!("edit {i}: speed must be in {SLOWEST}..=16"));
+            }
+        }
+        if !["adaptive", "quick", "full"].contains(&self.shading.as_str()) {
+            return Err("shading is adaptive, quick or full".into());
         }
         if !(16..=8192).contains(&self.shadows.size) || !(16..=8192).contains(&self.shadows.local_size) {
             return Err("shadows.size and shadows.local_size must be in 16..=8192".into());
@@ -1394,6 +1586,35 @@ impl Shot {
             }
         }
         Ok(())
+    }
+
+    /// What each written frame shows, in order, when the shot has an `edit`.
+    pub fn edited(&self) -> Vec<Moment> {
+        let mut out = Vec::new();
+        for t in &self.edit {
+            let mut at = t.from;
+            while at < t.to - 1e-3 {
+                let speed = t.speed.at(at).max(SLOWEST);
+                out.push(Moment { cut: (at + 1e-3).floor() as i32, at, speed });
+                // By the speed half a step on, so ramps come out as long either way.
+                at += t.speed.at(at + 0.5 * speed).max(SLOWEST);
+            }
+        }
+        out
+    }
+
+    /// The first and last frame to write.
+    pub fn written(&self) -> [i32; 2] {
+        if self.edit.is_empty() { self.frames } else { [1, self.edited().len() as i32] }
+    }
+
+    /// What written frame `f` shows.
+    pub fn moment(&self, f: i32) -> Moment {
+        if self.edit.is_empty() {
+            return Moment { cut: f, at: f as f32, speed: 1.0 };
+        }
+        let all = self.edited();
+        all[(f.max(1) as usize - 1).min(all.len() - 1)]
     }
 
     /// The world transform of group `name` at frame `f` (parents applied).
@@ -1499,6 +1720,23 @@ pub struct Post {
     pub grain_seed: u32,
     #[serde(default)]
     pub flare: Option<Flare>,
+    /// Colour grade, after the view transform.
+    #[serde(default)]
+    pub grade: Option<Grade>,
+}
+
+/// Tints dark and bright parts apart, keeping how bright they are.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Grade {
+    /// Colour the darks lean to; [1, 1, 1] leaves them alone.
+    #[serde(default = "white")]
+    pub shadows: V3,
+    #[serde(default = "white")]
+    pub highlights: V3,
+    /// 0 = black and white, 1 = as is.
+    #[serde(default = "one")]
+    pub saturation: f32,
 }
 
 impl Default for Post {
@@ -1511,6 +1749,7 @@ impl Default for Post {
             contrast: 1.0,
             bloom: None,
             flare: None,
+            grade: None,
             vignette: zero(),
             chromatic: zero(),
             grain: zero(),

@@ -614,9 +614,9 @@ impl<'a> World<'a> {
         let (shot, scene, time) = (r.shot, r.scene, f as f32);
         let look = r.look_at(time);
         let at = |k: usize, n: usize| time + shot.shutter * ((k as f32 + 0.5) / n as f32 - 0.5);
-        let mut subs = vec![r.sub_frame(f, time, [0.0; 2], &look)];
+        let mut subs = vec![r.sub_frame(f, f as f32, time, [0.0; 2], &look)];
         if shot.shutter > 0.0 {
-            let poses: Vec<Sub> = (0..POSES).map(|k| r.sub_frame(f, at(k, POSES), [0.0; 2], &look)).collect();
+            let poses: Vec<Sub> = (0..POSES).map(|k| r.sub_frame(f, f as f32, at(k, POSES), [0.0; 2], &look)).collect();
             let watching = scene.eyes.iter().any(|e| e.look.target.is_some());
             let still = !watching && poses.iter().all(|s| s.bent.is_none() && s.xf.iter().zip(&subs[0].xf).all(|(a, b)| a.rot == b.rot && a.t == b.t && a.scale == b.scale));
             if !still {
@@ -1594,7 +1594,7 @@ impl Renderer<'_> {
         drop(px);
         self.lay_over(&stage, f, mid, t);
         t.rgb.resize(3 * w * h, 0);
-        self.resolve(t, f, stage.look.exposure, threads);
+        self.resolve(t, f, f as f32, stage.look.exposure, threads);
         t.time.lap(Stage::Post, &mut clock);
     }
 
@@ -1626,7 +1626,7 @@ impl Renderer<'_> {
             .into_iter()
             .map(|l| light::FrameLight { vec: l.vec, point: l.point, rgb: l.rgb, cone: l.cone, range: l.range, shadow: None })
             .collect();
-        crate::particle_pass(view, &puffs, &lights, look, &mut over);
+        crate::particle_pass(view, &puffs, &self.scene.sheets, &lights, look, 0.0, &mut over);
         t.hdr.copy_from_slice(&over.hdr);
     }
 }

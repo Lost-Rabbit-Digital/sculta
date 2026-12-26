@@ -19,6 +19,9 @@ fn number(shot: &Shot, cut: &CameraCut) -> usize {
 /// in time order. Picture `k` of `n` is `(k + 0.7) / n` of the way through, so
 /// two sit at 35 % and 85 %. A camera on for only a few frames gives fewer.
 pub fn pick_frames(shot: &Shot, per_camera: usize) -> Vec<i32> {
+    if !shot.edit.is_empty() {
+        return pick_edited(shot, per_camera);
+    }
     let [first, last] = shot.frames.map(i64::from);
     let mut starts: Vec<i64> = shot.cameras.iter().map(|c| i64::from(c.start)).collect();
     starts.sort_unstable();
@@ -43,11 +46,37 @@ pub fn pick_frames(shot: &Shot, per_camera: usize) -> Vec<i32> {
     out
 }
 
+/// As [`pick_frames`], from an edited shot: `each` frames of every take, or of
+/// every camera's part of one.
+fn pick_edited(shot: &Shot, each: usize) -> Vec<i32> {
+    let all = shot.edited();
+    let mut out: Vec<i32> = Vec::new();
+    let mut from = 0;
+    for i in 1..=all.len() {
+        // A new take jumps; a new camera is another one.
+        let same = all.get(i).is_some_and(|m| {
+            let step = m.at - all[i - 1].at;
+            step > 0.0 && step <= 2.0 * all[i - 1].speed.max(m.speed) && std::ptr::eq(shot.camera_at(m.cut), shot.camera_at(all[i - 1].cut))
+        });
+        if same {
+            continue;
+        }
+        for k in 0..each {
+            let f = (from + ((i - from) * (10 * k + 7) / (10 * each)).min(i - from - 1)) as i32 + 1;
+            if out.last() != Some(&f) {
+                out.push(f);
+            }
+        }
+        from = i;
+    }
+    out
+}
+
 /// The cameras (numbered from 1) that are not on in any of the shot's frames.
 pub fn unused_cameras(shot: &Shot) -> Vec<usize> {
     let mut used = vec![false; shot.cameras.len()];
     for f in pick_frames(shot, 1) {
-        if let Some(u) = number(shot, shot.camera_at(f)).checked_sub(1) {
+        if let Some(u) = number(shot, shot.camera_at(shot.moment(f).cut)).checked_sub(1) {
             used[u] = true;
         }
     }
@@ -86,7 +115,7 @@ impl Sheet {
     /// `cell_width` pixels wide. Without `cols` the sheet comes out near 16:9,
     /// with a multiple of `group` pictures to a row.
     pub fn new(shot: &Shot, frames: &[i32], cell_width: usize, cols: Option<usize>, group: usize) -> Result<Self, String> {
-        let [first, last] = shot.frames;
+        let [first, last] = shot.written();
         if let Some(f) = frames.iter().find(|f| !(first..=last).contains(f)) {
             return Err(format!("sheet: frame {f} is outside the shot's frames {first}..{last}"));
         }
@@ -134,7 +163,7 @@ impl Sheet {
                 MAX_PIXELS / 1_000_000
             ));
         }
-        let cameras = frames.iter().map(|&f| number(shot, shot.camera_at(f))).collect();
+        let cameras = frames.iter().map(|&f| number(shot, shot.camera_at(shot.moment(f).cut))).collect();
         let sheet = Sheet { frames: frames.to_vec(), cameras, source, shrink, picture, cols, label, letters, size, rgb: Mutex::new(vec![PAPER; 3 * size[0] * size[1]]) };
         sheet.draw_labels()?;
         Ok(sheet)

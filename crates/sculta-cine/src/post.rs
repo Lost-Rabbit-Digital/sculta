@@ -246,10 +246,22 @@ pub fn to_display(c: V3, post: &Post, exposure: f32) -> V3 {
         let k = (luma.max(1e-6) / 0.18).powf(post.contrast - 1.0);
         c = c.map(|x| x * k);
     }
-    match post.view.as_str() {
+    let c = match post.view.as_str() {
         "agx" => agx(c, post.look == "punchy"),
         _ => c,
-    }
+    };
+    post.grade.as_ref().map_or(c, |g| graded(c, g))
+}
+
+/// `c` with the grade's tints over its darks and brights.
+fn graded(c: V3, g: &crate::shot::Grade) -> V3 {
+    let luma = |c: V3| 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+    let y = luma(c).max(0.0);
+    // Dark to bright as the eye sees it.
+    let t = crate::math::smoothstep(0.0, 1.0, y.min(1.0).sqrt());
+    let tint = crate::math::lerp(g.shadows, g.highlights, t);
+    let tint = tint.map(|v| v / luma(tint).max(1e-3));
+    [0, 1, 2].map(|k| ((y + (c[k] - y) * g.saturation) * tint[k]).max(0.0))
 }
 
 /// Lens effects on the HDR image at frame `f`: lateral chromatic aberration,

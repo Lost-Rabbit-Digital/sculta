@@ -64,8 +64,10 @@ SHOT FILE KEYS (docs/shot.md):
   width height fps frames root background models groups cameras cull
   world lights shadows materials post samples shutter ao fog
   speech               lines said on screen: [{"track": "halt.mouth.json", "start": 12, "group": "guard"}]
+  edit                 cuts and slow motion: [{"from": 10, "to": 60, "speed": 0.5}], see docs/shot.md
+  motion_blur          "samples" (default) or "smooth": streaks instead of a copy per sub-frame
   shading              "adaptive" (default): reuse a spot's colour across sub-frames once they agree;
-                       "full": shade every sub-frame (exact, slower; use it for references)
+                       "quick": settle sooner, for grainy film; "full": shade every sub-frame (exact, slower; use it for references)
   texture_filter       "linear" (default) or "nearest" (hard-edged texels, for pixel art)"#;
 
 /// Run the speech program with `args`: a program of its own, so Sculta carries no voice model.
