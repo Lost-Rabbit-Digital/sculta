@@ -1,0 +1,27 @@
+{
+  "width": 1280, "height": 720, "fps": 30, "frames": [1, 390],
+  "models": [
+    {"glb": "fighter.glb", "group": "red"},
+    {"glb": "fighter.glb", "group": "blue"},
+    {"glb": "fighter.glb", "group": "gold"}
+  ],
+  "fight": {
+    "fighters": {
+      "red":  {"at": [0, 2],     "idle": "idle", "walk": ["forward", "back", "left", "right"]},
+      "blue": {"at": [0, -1],    "idle": "idle", "walk": ["forward", "back", "left", "right"]},
+      "gold": {"at": [4, -1.5],  "idle": "idle", "walk": ["forward", "back", "left", "right"], "face": "blue"}
+    },
+    "beats": [
+      {"start": 60,  "who": "red",  "on": "blue", "clip": "exchange_a", "answer": "exchange_b"},
+      {"start": 195, "who": "gold", "on": "blue", "clip": "high_a", "answer": "high_b"},
+      {"start": 240, "who": "blue", "on": "gold", "clip": "cut", "answer": "stagger", "after": 14},
+      {"start": 300, "who": "red",  "on": "blue", "clip": "finish_a", "answer": "finish_b", "down": ["blue"]}
+    ]
+  },
+  "cameras": [
+    {"start": 1,   "lens": 35, "eye": [5.5, 3.5, 1.8], "target": [0.5, -0.4, 1]},
+    {"start": 290, "lens": 35, "eye": [-3.5, 2.5, 1.5], "target": [0, 0, 0.9]}
+  ],
+  "lights": [{"type": "sun", "rot": [40, 10, 30], "energy": 3}],
+  "world": {"color": [0.6, 0.62, 0.66]}
+}

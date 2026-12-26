@@ -15,6 +15,7 @@ pub mod cook;
 mod denoise;
 pub mod eye;
 mod fibre;
+pub mod fight;
 pub mod flesh;
 pub mod human;
 pub mod light;
@@ -469,15 +470,15 @@ fn load_scene_as(shot: &Shot, root: &Path, at_rest: bool) -> Result<Scene, Strin
         // A model with a clip, or with a mouth or face shapes that talk, is posed again every frame.
         // So is one that default morph weights shape, which the plain importer does not read.
         let (talking, shapes) = (speech::prefixes(shot, m.group.as_deref()), speech::shapes(shot, m.group.as_deref()));
-        let bytes = if at_rest || m.clip.is_some() || !talking.is_empty() { Some(std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?) } else { None };
+        let bytes = if at_rest || !m.plays().is_empty() || !talking.is_empty() { Some(std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?) } else { None };
         let talks = |b: &[u8]| skin::has_node(b, &talking).and_then(|part| Ok(part || skin::has_shape(b, &shapes)?)).map_err(|e| format!("{}: {e}", path.display()));
         let posed = match bytes {
-            Some(b) if at_rest || m.clip.is_some() || talks(&b)? || skin::has_default_weights(&b) => Some(b),
+            Some(b) if at_rest || !m.plays().is_empty() || talks(&b)? || skin::has_default_weights(&b) => Some(b),
             _ => std::fs::read(&path).ok().filter(|b| skin::has_default_weights(b)),
         };
         if let Some(bytes) = posed {
-            let start = m.clip.as_ref().and_then(|c| c.start).unwrap_or(shot.frames[0] as f32);
-            skin::load(&mut scene, &bytes, m.clip.as_ref().filter(|_| !at_rest), start, m.group.clone(), shot.fps, shot.frames[0] as f32)
+            let first = shot.frames[0] as f32;
+            skin::load(&mut scene, &bytes, if at_rest { &[] } else { m.plays() }, first, m.group.clone(), shot.fps, first)
                 .map_err(|e| format!("{}: {e}", path.display()))?;
         } else {
             let parts = sculta_core::import::read_glb_parts_file(&path, None)
@@ -2697,10 +2698,11 @@ pub fn parse_shot(text: &str, style: Option<&str>) -> Result<Shot, String> {
 /// As [`read_shot`], with the style [`parse_shot`] is to turn on.
 pub fn read_shot_styled(path: &Path, style: Option<&str>) -> Result<(Shot, PathBuf), String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("read {}: {e}", path.display()))?;
-    let shot = parse_shot(&text, style).map_err(|e| format!("shot {}: {e}", path.display()))?;
-    shot.validate()?;
+    let mut shot = parse_shot(&text, style).map_err(|e| format!("shot {}: {e}", path.display()))?;
     let dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
     let root = shot.root.as_ref().map_or(dir.clone(), |r| dir.join(r));
+    shot.notes = fight::stage(&mut shot, &root)?;
+    shot.validate()?;
     Ok((shot, root))
 }
 

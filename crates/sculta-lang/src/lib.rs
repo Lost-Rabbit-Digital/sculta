@@ -389,7 +389,7 @@ pub fn spec_topic(topic: &str) -> Result<&'static str, String> {
 
 const SPEC_MOTION: &str = r#"Sculta-Pipe // Ready-Made Humanoid Motion (start from these, then edit; hand-keyed walks look wrong):
 - `motion("walk", "kaykit/Walking_A")` retargets a clip onto the script's rig as clip "walk". Write it after the bones. Any size and proportions, T-pose, A-pose or arms hanging; the hips' travel is scaled and the lower foot kept at the source's height.
-- The rig needs humanoid bone names: Hips, Spine, Chest, UpperChest, Neck, Head, then Left/Right + Shoulder, UpperArm, LowerArm, Hand, UpperLeg, LowerLeg, Foot, Toes. Hips and both UpperArms are required, the rest optional. Mixamo, Unreal, KayKit and Blender spellings work too. Z up, facing -Y, the figure's left at +X. Extra bones (tail, prop, fingers) are left alone.
+- The rig needs humanoid bone names: Hips, Spine, Chest, UpperChest, Neck, Head, then Left/Right + Shoulder, UpperArm, LowerArm, Hand, UpperLeg, LowerLeg, Foot, Toes. Hips and both UpperArms are required, the rest optional. Mixamo, Unreal, KayKit and Blender spellings work too. Z up, either way round: the left arm says which way it faces (-Y with its left at +X, +Y with it at -X). Extra bones (tail, prop, fingers) are left alone.
 - Options: `speed=1`, `start=0`, `end=` (source seconds), `at=0` (where it starts in the clip), `mirror=true`, `in_place=true` (no drift), `bones="all"|"upper"|"lower"|"arms"|"legs"` or a list of bones.
 - Layer: `motion("carry", "ual1/Walk", bones="lower")` then `motion("carry", "ual2/Walk_Carry", bones="upper")`. Chain: a second `motion(..., at=1.2)` on the same clip. Keys already there for the same bones and times are replaced. Give layered loops equal lengths with `speed=`.
 - `motion_pose("aim", "kaykit/Ranged_Bow_Aiming_Idle", 0.5)` stores one moment as a named pose (t in seconds; `mirror=`, `bones=`). Then `pose("aim", "Head", (0,0,20))` overrides a bone.
@@ -397,6 +397,7 @@ const SPEC_MOTION: &str = r#"Sculta-Pipe // Ready-Made Humanoid Motion (start fr
 - Look before you export: `sculta motion show "kaykit/Throw,ual1/Jump" -o sheet.png` draws clips on a mannequin, one row each; `sculta render --pose walk --frames 8 --cols 8 --view right -o walk.png my.sculta` draws your model. Add `--view front` for arms and lean.
 - `sculta motion mannequin > hero.sculta` prints a whole humanoid to start from (the figure's left blue, right orange). `sculta motion list walk` filters names with lengths.
 - Clips turn bones only: no fingers or faces, and held props are yours to add (bind them to a Hand). glTF has no loop flag; set it in the engine.
+- Weapons: `fight/` clips hold a weapon that, with the right arm hanging, has its grip in the fist and its point straight ahead: bind it to RightHand. `Duel_*_A` and `Duel_*_B` are pairs whose blades meet when the two stand 1.8 m apart. `sculta shot` films several fighters in step (`"fight"`, docs/shot.md).
 
 Built-in clips, all CC0 (* ends in the pose it starts in, so it can repeat):
 "#;

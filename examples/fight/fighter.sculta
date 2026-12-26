@@ -1,0 +1,108 @@
+# A figure with a longsword and what it needs for a fight; fight.json films three of them.
+#   sculta eval --scene --rigged --out fighter.glb fighter.sculta
+#   sculta shot fight.json --sheet sheet.png --draft
+# A plain 1.8 m figure on the full humanoid skeleton: copy it, swap the parts, keep the bones.
+# Z up, soles at z 0, facing -Y, arms hanging. The figure's LEFT (+X) is blue, its RIGHT orange,
+# and the visor marks the front, so a pose reads at a glance. Bones use Godot's
+# SkeletonProfileHumanoid names, which motion(...) needs.
+units("m")
+
+_body = (0.80, 0.79, 0.76)
+_dark = (0.30, 0.31, 0.34)
+_left = (0.24, 0.47, 0.80)
+_right = (0.90, 0.50, 0.20)
+
+# A limb segment from (x, y, top) down to z = bottom: a taper with a ball at the top joint.
+def seg(x, y, top, bottom, r0, r1) = cone(r1, r0, top - bottom, segs=20) | move(x, y, (top + bottom) / 2) | add(sphere(r0 * 1.04, segs=20) | move(x, y, top))
+
+# --- torso and head ---
+pelvis = sphere(0.15, segs=28) | scale(1.0, 0.72, 0.72) | move(0, 0, 0.95) | mat("dark", color=_dark)
+belly = cyl(0.115, 0.20, segs=28) | scale(1.05, 0.78, 1) | move(0, 0, 1.10) | mat("body", color=_body)
+ribs = sphere(0.18, segs=28) | scale(1.0, 0.68, 1.0) | move(0, 0, 1.31) | mat("body", color=_body)
+neck = cyl(0.05, 0.12, segs=20) | move(0, 0, 1.51) | mat("dark", color=_dark)
+head = sphere(0.115, segs=28) | scale(0.86, 1.0, 1.12) | move(0, -0.01, 1.67) | mat("body", color=_body)
+visor = box(0.15, 0.07, 0.05) | move(0, -0.115, 1.69) | mat("dark", color=_dark)
+
+# --- arms ---
+shoulder_l = sphere(0.062, segs=20) | move(0.15, 0, 1.42) | mat("left", color=_left)
+shoulder_r = sphere(0.062, segs=20) | move(-0.15, 0, 1.42) | mat("right", color=_right)
+upper_arm_l = seg(0.20, 0, 1.42, 1.15, 0.052, 0.042) | mat("left", color=_left)
+upper_arm_r = seg(-0.20, 0, 1.42, 1.15, 0.052, 0.042) | mat("right", color=_right)
+lower_arm_l = seg(0.20, 0, 1.15, 0.90, 0.043, 0.030) | mat("left", color=_left)
+lower_arm_r = seg(-0.20, 0, 1.15, 0.90, 0.043, 0.030) | mat("right", color=_right)
+hand_l = box(0.035, 0.085, 0.17) | move(0.20, 0, 0.815) | add(box(0.03, 0.03, 0.08) | move(0.20, -0.05, 0.85)) | mat("left", color=_left)
+hand_r = box(0.035, 0.085, 0.17) | move(-0.20, 0, 0.815) | add(box(0.03, 0.03, 0.08) | move(-0.20, -0.05, 0.85)) | mat("right", color=_right)
+
+# --- legs ---
+upper_leg_l = seg(0.095, 0, 0.92, 0.50, 0.080, 0.055) | mat("left", color=_left)
+upper_leg_r = seg(-0.095, 0, 0.92, 0.50, 0.080, 0.055) | mat("right", color=_right)
+lower_leg_l = seg(0.095, 0, 0.50, 0.09, 0.057, 0.038) | mat("left", color=_left)
+lower_leg_r = seg(-0.095, 0, 0.50, 0.09, 0.057, 0.038) | mat("right", color=_right)
+foot_l = box(0.085, 0.20, 0.08) | move(0.095, -0.045, 0.04) | mat("left", color=_left)
+foot_r = box(0.085, 0.20, 0.08) | move(-0.095, -0.045, 0.04) | mat("right", color=_right)
+toes_l = box(0.085, 0.08, 0.05) | move(0.095, -0.18, 0.025) | mat("dark", color=_dark)
+toes_r = box(0.085, 0.08, 0.05) | move(-0.095, -0.18, 0.025) | mat("dark", color=_dark)
+
+# --- skeleton: bone(name, parent, head, tail) ---
+bone("Hips", "", (0, 0, 0.95), (0, 0, 1.02))
+bone("Spine", "Hips", (0, 0, 1.02), (0, 0, 1.19))
+bone("Chest", "Spine", (0, 0, 1.19), (0, 0, 1.46))
+bone("Neck", "Chest", (0, 0, 1.46), (0, 0, 1.56))
+bone("Head", "Neck", (0, 0, 1.56), (0, 0, 1.80))
+bone("LeftShoulder", "Chest", (0.04, 0, 1.42), (0.20, 0, 1.42))
+bone("LeftUpperArm", "LeftShoulder", (0.20, 0, 1.42), (0.20, 0, 1.15))
+bone("LeftLowerArm", "LeftUpperArm", (0.20, 0, 1.15), (0.20, 0, 0.90))
+bone("LeftHand", "LeftLowerArm", (0.20, 0, 0.90), (0.20, 0, 0.73))
+bone("RightShoulder", "Chest", (-0.04, 0, 1.42), (-0.20, 0, 1.42))
+bone("RightUpperArm", "RightShoulder", (-0.20, 0, 1.42), (-0.20, 0, 1.15))
+bone("RightLowerArm", "RightUpperArm", (-0.20, 0, 1.15), (-0.20, 0, 0.90))
+bone("RightHand", "RightLowerArm", (-0.20, 0, 0.90), (-0.20, 0, 0.73))
+bone("LeftUpperLeg", "Hips", (0.095, 0, 0.92), (0.095, 0, 0.50))
+bone("LeftLowerLeg", "LeftUpperLeg", (0.095, 0, 0.50), (0.095, 0, 0.09))
+bone("LeftFoot", "LeftLowerLeg", (0.095, 0, 0.09), (0.095, -0.145, 0.025))
+bone("LeftToes", "LeftFoot", (0.095, -0.145, 0.025), (0.095, -0.22, 0.025))
+bone("RightUpperLeg", "Hips", (-0.095, 0, 0.92), (-0.095, 0, 0.50))
+bone("RightLowerLeg", "RightUpperLeg", (-0.095, 0, 0.50), (-0.095, 0, 0.09))
+bone("RightFoot", "RightLowerLeg", (-0.095, 0, 0.09), (-0.095, -0.145, 0.025))
+bone("RightToes", "RightFoot", (-0.095, -0.145, 0.025), (-0.095, -0.22, 0.025))
+
+bind("pelvis", "Hips")
+bind("belly", "Spine")
+bind("ribs", "Chest")
+bind("neck", "Neck")
+bind("head", "Head")
+bind("visor", "Head")
+bind("shoulder_l", "LeftShoulder")
+bind("upper_arm_l", "LeftUpperArm")
+bind("lower_arm_l", "LeftLowerArm")
+bind("hand_l", "LeftHand")
+bind("shoulder_r", "RightShoulder")
+bind("upper_arm_r", "RightUpperArm")
+bind("lower_arm_r", "RightLowerArm")
+bind("hand_r", "RightHand")
+bind("upper_leg_l", "LeftUpperLeg")
+bind("lower_leg_l", "LeftLowerLeg")
+bind("foot_l", "LeftFoot")
+bind("toes_l", "LeftToes")
+bind("upper_leg_r", "RightUpperLeg")
+bind("lower_leg_r", "RightLowerLeg")
+bind("foot_r", "RightFoot")
+bind("toes_r", "RightToes")
+
+# The sword lies in the hanging right hand and points ahead; every fight/ clip holds it there.
+sword = [box(0.045,0.012,0.95) | move(0,0,0.60), box(0.03,0.22,0.03) | move(0,0,0.11), cyl(0.015,0.32) | move(0,0,-0.07)] | rot(90,0,0) | move(-0.20,0,0.815) | mat("steel", color=(0.7,0.72,0.78), metallic=0.6, roughness=0.35)
+bind("sword", "RightHand")
+
+motion("idle", "fight/Longsword_Idle")
+motion("forward", "fight/Longsword_Advance")
+motion("back", "fight/Longsword_Retreat")
+motion("left", "fight/Longsword_Circle_Left")
+motion("right", "fight/Longsword_Circle_Right")
+motion("cut", "fight/Longsword_Cut_Right")
+motion("stagger", "fight/Longsword_Stagger")
+motion("exchange_a", "fight/Duel_Exchange_A")
+motion("exchange_b", "fight/Duel_Exchange_B")
+motion("high_a", "fight/Duel_High_A")
+motion("high_b", "fight/Duel_High_B")
+motion("finish_a", "fight/Duel_Finish_A")
+motion("finish_b", "fight/Duel_Finish_B")

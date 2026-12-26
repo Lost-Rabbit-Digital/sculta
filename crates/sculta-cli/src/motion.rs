@@ -16,8 +16,9 @@ pub const HELP: &str = r#"COMMANDS:
       Several clips from one file: show FILE.glb --from CLIP[,CLIP..]
   mannequin
       Print the mannequin script: a whole humanoid rig to start a character from.
-  pack -o FILE [--skip NAME,..] NAME=CREDIT=FILE.glb[,FILE.glb..] ...
-      Build the library file (see tools/lrd/pack_motion.py).
+  pack -o FILE [--onto FILE] [--skip NAME,..] NAME=CREDIT=FILE.glb[,FILE.glb..] ...
+      Build the library file (see tools/lrd/pack_motion.py). --onto keeps the packs of another
+      library file and adds these to it, or replaces those of the same name.
 
 In a script: motion("walk", "kaykit/Walking_A") after the bones. `sculta spec --topic motion`."#;
 
@@ -141,7 +142,7 @@ fn show(args: &[String]) -> Result<String, String> {
 }
 
 fn pack(args: &[String]) -> Result<String, String> {
-    let (specs, flags) = split(args, &["-o", "--out", "--skip"], &[])?;
+    let (specs, flags) = split(args, &["-o", "--out", "--onto", "--skip"], &[])?;
     let out = value(&flags, &["-o", "--out"]).ok_or("pack needs -o FILE")?;
     let skip: Vec<&str> = value(&flags, &["--skip"]).map_or(Vec::new(), |s| s.split(',').collect());
     let mut packs = Vec::new();
@@ -166,7 +167,10 @@ fn pack(args: &[String]) -> Result<String, String> {
         clips.sort_by(|a, b| a.name.cmp(&b.name));
         packs.push(Pack { name: name.into(), credit: credit.into(), clips });
     }
-    let bytes = motion::pack(&packs)?;
+    let bytes = match value(&flags, &["--onto"]) {
+        Some(old) => motion::pack_onto(&fs::read(old).map_err(|e| format!("read {old}: {e}"))?, &packs)?,
+        None => motion::pack(&packs)?,
+    };
     fs::write(Path::new(out), &bytes).map_err(|e| format!("write {out}: {e}"))?;
     Ok(format!("{out}: {} clips, {} bytes", packs.iter().map(|p| p.clips.len()).sum::<usize>(), bytes.len()))
 }

@@ -256,8 +256,8 @@ It joins the bound parts and bakes their colours into one atlas of up to 2048 px
 
 ![Four clips on the mannequin](assets/rig/motion.png)
 
-`motion("walk", "kaykit/Walking_A")` after the bones lays a ready-made clip on the rig. The 240 built-in clips are CC0 (KayKit
-Character Animations, Quaternius Universal Animation Library 1 and 2) and go by the names used in GodotLibrary's
+`motion("walk", "kaykit/Walking_A")` after the bones lays a ready-made clip on the rig. The 303 built-in clips are CC0: KayKit
+Character Animations, Quaternius Universal Animation Library 1 and 2, and our own `fight/` moves. The first three go by the names used in GodotLibrary's
 `Godot Humanoid Retarget` pack, so `ual1/Walk` here and there are the same motion. `sculta spec --topic motion` has the options.
 
 - **How it fits.** Each limb is turned to point where the source's did, so arms-down, A-pose and T-pose rigs, and rigs with more or
@@ -268,6 +268,10 @@ Character Animations, Quaternius Universal Animation Library 1 and 2) and go by 
   names, resting in a standing T- or A-pose. Convert `.fbx` files first. Our own procedural moves come this way too:
   `lrd_npc_actions/tools/bake_animations.gd` writes `humanoid_moves.glb`.
 - **Keep licensed clips out of this repo.** It is public and the library ships in the binary: CC0 only. Mixamo files stay on disk.
+- **Fighting.** `fight/` has guards, steps, cuts, thrusts, parries and combinations for longsword, greatsword, spear, and sword with or
+  without a shield, and `Duel_` pairs whose blades meet when two figures stand 1.8 m apart. `tools/lrd/fight_moves.py` makes them from where the hilt
+  is and which way the blade points; `--check` measures grips, joints and contacts. To film a fight, see [Fights](shot.md#fights).
+- **Facing.** Rigs may face either way (or sideways): the clip is turned to where the left arm says the front is.
 - **Travel.** Most clips are in place. Dodges, some deaths and rolls move the hips; `in_place=true` takes out the drift.
 
 ### Weights

@@ -262,6 +262,17 @@ impl Motion {
         }
     }
 
+    /// The same clip by a figure turned `yaw` radians about the vertical.
+    fn turned(&self, yaw: f64) -> Self {
+        let r = [0.0, 0.0, (yaw * 0.5).sin(), (yaw * 0.5).cos()];
+        Self {
+            rest: self.rest.map(|v| v.map(|v| q_rot(r, v))),
+            turns: self.turns.iter().map(|k| k.iter().map(|&(t, q)| (t, q_mul(q_mul(r, q), q_conj(r)))).collect()).collect(),
+            travel: self.travel.iter().map(|&(t, v)| (t, q_rot(r, v))).collect(),
+            ..self.clone()
+        }
+    }
+
     /// The same clip with its sideways and forward drift taken out: it ends over the spot it started on.
     pub fn in_place(&self) -> Self {
         self.without_drift(0.0, self.length)
@@ -352,10 +363,13 @@ impl Default for MotionOptions {
 }
 
 impl MotionOptions {
-    fn applied(&self, m: &Motion) -> Motion {
+    /// The clip as asked for, facing the way `rig` does.
+    fn applied(&self, m: &Motion, rig: &Rig) -> Motion {
         let m = if self.mirror { m.mirrored() } else { m.clone() };
         let end = self.end.unwrap_or(m.length).min(m.length);
-        if self.in_place { m.without_drift(self.start, end) } else { m }
+        let m = if self.in_place { m.without_drift(self.start, end) } else { m };
+        let yaw = rig.faces();
+        if yaw == 0.0 { m } else { m.turned(yaw) }
     }
 }
 
@@ -536,11 +550,23 @@ impl<'a> Target<'a> {
 }
 
 impl Rig {
+    /// Which way the figure looks, by where its left arm is: radians from -Y, in quarter turns.
+    fn faces(&self) -> f64 {
+        let head = |want: usize| self.bones.iter().find(|b| slot(&b.name) == Some(want)).map(|b| b.head);
+        let Some((l, r)) = head(7).zip(head(11)) else { return 0.0 };
+        let (x, y) = (l[0] - r[0], l[1] - r[1]);
+        if x.hypot(y) < 1e-9 {
+            return 0.0;
+        }
+        let quarter = std::f64::consts::FRAC_PI_2;
+        (y.atan2(x) / quarter).round() * quarter
+    }
+
     /// Lay `motion` onto this rig as (part of) clip `clip`. Keys the clip already has for the same
     /// bones in the same stretch of time are replaced; everything else in it is kept. Returns the
     /// seconds the clip now lasts.
     pub fn add_motion(&mut self, clip: &str, motion: &Motion, opts: &MotionOptions) -> Result<f64, String> {
-        let m = &opts.applied(motion);
+        let m = &opts.applied(motion, self);
         let end = opts.end.unwrap_or(m.length).min(m.length);
         let numbers = [opts.at, opts.speed, opts.start, end];
         if numbers.iter().any(|v| !v.is_finite()) || opts.at < 0.0 || opts.speed <= 0.0 || opts.start < 0.0 {
@@ -659,7 +685,7 @@ impl Rig {
         if !t.is_finite() || t < 0.0 || t > motion.length + 1e-6 {
             return Err(format!("t= must be 0 to {:.3} (the clip's length in seconds)", motion.length));
         }
-        let m = &opts.applied(motion);
+        let m = &opts.applied(motion, self);
         let target = Target::new(self, m, &opts.bones)?;
         let set: Vec<(String, Vec<f64>)> = target
             .frame(m, t)
@@ -995,7 +1021,7 @@ pub struct Pack {
     pub clips: Vec<Motion>,
 }
 
-/// The packs built into this binary: CC0 clips by Quaternius and Kay Lousberg.
+/// The packs built into this binary: CC0 clips by Quaternius, Kay Lousberg and Lost Rabbit Digital.
 pub fn library() -> &'static [Pack] {
     static PACKS: std::sync::OnceLock<Vec<Pack>> = std::sync::OnceLock::new();
     PACKS.get_or_init(|| unpack(LIBRARY).expect("the built-in motion library is valid; a test reads it"))
@@ -1110,7 +1136,23 @@ pub fn pack(packs: &[Pack]) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
+/// `old`, a packed library, with `packs` added to it or put in place of those of the same name.
+/// The others stay as they are, byte for byte: their sources are not needed.
+pub fn pack_onto(old: &[u8], packs: &[Pack]) -> Result<Vec<u8>, String> {
+    let kept: Vec<_> = unpack_spans(old)?.into_iter().filter(|(p, _)| packs.iter().all(|n| n.name != p.name)).collect();
+    let mut out = pack(packs)?;
+    out[MAGIC.len()] = u8::try_from(kept.len() + packs.len()).map_err(|_| "too many packs")?;
+    let at = MAGIC.len() + 1;
+    out.splice(at..at, kept.iter().flat_map(|(_, span)| old[span.clone()].iter().copied()));
+    Ok(out)
+}
+
 fn unpack(bytes: &[u8]) -> Result<Vec<Pack>, String> {
+    Ok(unpack_spans(bytes)?.into_iter().map(|(p, _)| p).collect())
+}
+
+/// Each pack with the bytes it takes up.
+fn unpack_spans(bytes: &[u8]) -> Result<Vec<(Pack, std::ops::Range<usize>)>, String> {
     struct Reader<'a>(&'a [u8]);
     impl<'a> Reader<'a> {
         fn take(&mut self, n: usize) -> Result<&'a [u8], String> {
@@ -1153,6 +1195,7 @@ fn unpack(bytes: &[u8]) -> Result<Vec<Pack>, String> {
     let mut r = Reader(&bytes[MAGIC.len()..]);
     let mut packs = Vec::new();
     for _ in 0..r.byte()? {
+        let from = bytes.len() - r.0.len();
         let (name, credit) = (r.text()?, r.text()?);
         let b = r.take(4)?;
         let mask = u32::from_le_bytes([b[0], b[1], b[2], b[3]]);
@@ -1190,7 +1233,7 @@ fn unpack(bytes: &[u8]) -> Result<Vec<Pack>, String> {
             }
             clips.push(Motion { name, length, looped, rest, turns, travel });
         }
-        packs.push(Pack { name, credit, clips });
+        packs.push((Pack { name, credit, clips }, from..bytes.len() - r.0.len()));
     }
     Ok(packs)
 }
@@ -1405,6 +1448,86 @@ mod tests {
         for t in [0.0, 0.25, 0.45, 1.05, 1.5, 2.0] {
             let (a, b) = (at(&old, "swing", t, "LeftUpperArm").1, at(&rig, "swing", t, "LeftUpperArm").1);
             assert!((a - b).len() < 2e-3, "t={t}: {a:?} {b:?}");
+        }
+    }
+
+    #[test]
+    fn a_rig_may_face_the_other_way() {
+        let cut = find("fight/Longsword_Cut_Right").expect("clip");
+        let mut rig = figure(1.0);
+        let mut back = figure(1.0);
+        for b in &mut back.bones {
+            b.head = [-b.head[0], -b.head[1], b.head[2]];
+            b.tail = [-b.tail[0], -b.tail[1], b.tail[2]];
+        }
+        rig.add_motion("cut", cut, &MotionOptions::default()).expect("cut");
+        back.add_motion("cut", cut, &MotionOptions::default()).expect("cut");
+        for t in [0.0, 0.3, 0.5, 0.8] {
+            for bone in ["LeftLowerArm", "RightLowerArm", "RightFoot", "Head"] {
+                let (a, b) = (at(&rig, "cut", t, bone).1, at(&back, "cut", t, bone).1);
+                assert!((a - Vec3::new(-b.x, -b.y, b.z)).len() < 1e-3, "{bone} at {t}: {a:?} {b:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn adding_a_pack_leaves_the_others_alone() {
+        let old = LIBRARY;
+        let pack = |name: &str, clip: &str| Pack { name: name.into(), credit: "me".into(), clips: vec![find(clip).expect("clip").clone()] };
+        let grown = pack_onto(old, &[pack("extra", "ual1/Walk")]).expect("pack");
+        assert_eq!(grown[MAGIC.len()], old[MAGIC.len()] + 1);
+        assert_eq!(&grown[MAGIC.len() + 1..old.len()], &old[MAGIC.len() + 1..]);
+        assert_eq!(unpack(&grown).expect("reads").last().map(|p| p.name.as_str()), Some("extra"));
+        // One of the same name takes its place.
+        let again = pack_onto(&grown, &[pack("extra", "ual1/Idle")]).expect("pack");
+        let packs = unpack(&again).expect("reads");
+        assert_eq!(packs.len(), library().len() + 1);
+        assert_eq!(packs[packs.len() - 1].clips[0].name, "Idle");
+        assert!(pack_onto(b"SMOT1", &[]).is_err());
+    }
+
+    /// Both hands stay on a two-handed weapon, and the swords of a duel meet, after packing.
+    #[test]
+    fn weapons_stay_in_hand_and_duels_meet() {
+        // The fist's middle and the way the weapon points, in the hanging hand of `figure`.
+        let grip = |rig: &Rig, clip: &str, t: f64, side: &str| {
+            let (wrist, end) = at(rig, clip, t, &format!("{side}Hand"));
+            wrist + (end - wrist).normalized() * 0.085
+        };
+        let mut rig = figure(1.0);
+        for (side, x) in [("Left", 1.0), ("Right", -1.0)] {
+            rig.bones.push(Bone { name: format!("{side}Shoulder"), parent: "Spine".into(), head: [0.04 * x, 0.0, 1.42], tail: [0.2 * x, 0.0, 1.42], rest: None, orient: false });
+            rig.bones.push(Bone { name: format!("{side}Hand"), parent: format!("{side}LowerArm"), head: [0.2 * x, 0.0, 0.9], tail: [0.2 * x, 0.0, 0.73], rest: None, orient: false });
+            for b in rig.bones.iter_mut().filter(|b| b.name == format!("{side}UpperArm")) {
+                (b.parent, b.head[2], b.tail[2]) = (format!("{side}Shoulder"), 1.42, 1.15);
+            }
+            for b in rig.bones.iter_mut().filter(|b| b.name == format!("{side}LowerArm")) {
+                b.head[2] = 1.15;
+            }
+        }
+        let fight = library().iter().find(|p| p.name == "fight").expect("the fight pack");
+        for m in fight.clips.iter().filter(|m| m.name.starts_with("Longsword") || m.name.starts_with("Duel")) {
+            rig.add_motion(&m.name, m, &MotionOptions::default()).expect("motion");
+            for k in 0..=20 {
+                let t = m.length * f64::from(k) / 20.0;
+                let gap = (grip(&rig, &m.name, t, "Left") - grip(&rig, &m.name, t, "Right")).len();
+                assert!((gap - 0.17).abs() < 0.07, "{} at {t:.2} s: hands {gap:.2} m apart", m.name);
+            }
+        }
+        // Each hilt to tip as the line from the left fist through the right one.
+        for pair in ["Right", "Left", "High"] {
+            let blade = |who: &str, across: bool| {
+                let clip = format!("Duel_{pair}_{who}");
+                let turn = |v: Vec3| if across { Vec3::new(-v.x, -1.8 - v.y, v.z) } else { v };
+                let (l, r) = (turn(grip(&rig, &clip, 0.5, "Left")), turn(grip(&rig, &clip, 0.5, "Right")));
+                (r, (r - l).normalized())
+            };
+            let ((p, d), (q, e)) = (blade("A", false), blade("B", true));
+            let near = (0..=110)
+                .flat_map(|i| (0..=110).map(move |j| (i, j)))
+                .map(|(i, j)| (p + d * (f64::from(i) * 0.01) - q - e * (f64::from(j) * 0.01)).len())
+                .fold(f64::INFINITY, f64::min);
+            assert!(near < 0.12, "Duel_{pair}: the blades pass {near:.2} m apart");
         }
     }
 

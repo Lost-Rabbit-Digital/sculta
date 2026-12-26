@@ -80,6 +80,7 @@ To ease a whole track, write `{"ease": "smooth", "keys": [...]}`; that sets ever
 | `models[].glb` | A `.glb` (for example from `sculta eval --scene --out`); each named node is a part, with its materials and UVs. Paths are relative to `root`, itself relative to the shot file. |
 | `models[].group` | The parts follow this group's transform. |
 | `models[].clip` | Play one of the `.glb`'s animations, e.g. `{"name": "Walk", "start": 10, "speed": 1, "loop": true}`. Skinned meshes follow their joints (`JOINTS_0`/`WEIGHTS_0`, up to four per vertex) and other meshes their animated nodes, posed again every frame. Morph targets (shape keys, such as `shape()` in a rigged export) move positions and normals by the clip's `weights` keys, or else by the node's or mesh's default weights, before the skin; a model whose default weights are not all zero is shaped by them without a `clip` too. That covers `sculta eval --rigged` exports and Blender or Godot characters; for poses made at runtime (GDScript, IK), `tools/lrd/bake_clip.gd` records the played scene to a clip (see [the LRD pipeline](lrd-pipeline.md#filming-poses-made-at-runtime)). `name` is case-sensitive and defaults to the first animation (an unknown name fails, listing the file's animations); `start` is the frame the clip's time 0 falls on (default the shot's first frame); `speed` is clip seconds per film second (1); with `"loop": false` the last pose holds. One part per mesh node, with the material factors (base colour, metallic, roughness, emissive, `doubleSided`, `BLEND` alpha), the base colour and emissive images inside the file, and vertex colours (`COLOR_0`); a `textures` folder still applies by material name and wins over the images inside. Clip parts are never `cull`ed or `displace`d. Motion blur follows the pose too: each sub-frame poses the clip at its own time, so swinging limbs smear along their arc. Shading is shared between sub-frames by finding each spot again on its triangle in the frame's pose. Shadow maps use the frame's own pose. |
+| `models[].clips` | Several clips one after the other instead of one `clip`: a list of the same objects, each playing from its own `start` until the next begins. `blend` is how many frames a clip takes to fade in over the one before it (0 = a cut). For characters who fight each other, let [`fight`](#fights) write these. |
 | vertex colours | A mesh's `COLOR_0` (for example from `vcolor()`) multiplies the base colour, textured or not, as glTF defines it. A procedural material's `colors` replace the result. Alpha in `COLOR_0` is ignored. |
 | `groups.NAME` | `loc`, `rot` (XYZ Euler degrees, Blender's default order) and an optional `parent` group. |
 | `groups.NAME.scale` | Uniform scale about the group's origin (its pivot), constant or keyed; `0` draws nothing. Grows a model in place: `{"scale": [[1, 0], [60, 1]]}`. Children inherit it. |
@@ -88,6 +89,58 @@ To ease a whole track, write `{"ease": "smooth", "keys": [...]}`; that sets ever
 | `cameras[]` | A cut holds from `start` until the next cut, and frames before the first cut use the first cut (`Shot::camera_at`, `shot.rs:1157-1168`). Each cut needs one of `lens` or `fov_y`, and one of `target` or `target_group` (`Shot::validate`). `lens` is mm on a 36 mm sensor fitted to the longer image side (Blender's Auto fit); `fov_y` (degrees) is the alternative. `target` or `target_group`; `parent` puts `eye` and `target` in a group's space; `up` defaults to `+Z`; `clip` to `[0.1, 2000]`. `shake` adds smooth noise on top of the keyed camera: `{"angle": 0.5, "offset": 0.02, "speed": 2, "seed": 0}`, where `angle` is the typical turn in degrees (roll gets half), `offset` the typical eye movement in metres (both constant or keyed, so a hit can be keyed in and out), and `speed` the wobbles per second. Motion blur sees the shake, because it is smooth within the shutter. |
 | `cull[]` | Drops parts whose name starts with `prefix` and whose bounds centre is within `radius` of a segment, to keep lines of sight clear. |
 | `background` | Display sRGB colour behind everything. |
+
+## Fights
+
+`fight` films several characters who fight each other. You list who strikes whom and when; Sculta works out where
+everybody stands, walks them there in step with the ground, turns them to face each other, starts both halves of a matched
+pair on the same frame and fades from clip to clip. [`examples/fight`](../examples/fight/fight.json) is a whole shot with three.
+
+```json
+"models": [{"glb": "knight.glb", "group": "red"}, {"glb": "knight.glb", "group": "blue"}],
+"fight": {
+  "fighters": {
+    "red":  {"at": [0, 2],  "idle": "idle", "walk": ["forward", "back", "left", "right"]},
+    "blue": {"at": [0, -1], "idle": "idle", "walk": ["forward", "back", "left", "right"]}
+  },
+  "beats": [
+    {"start": 60,  "who": "red",  "on": "blue", "clip": "exchange_a", "answer": "exchange_b"},
+    {"start": 200, "who": "blue", "on": "red",  "clip": "cut", "answer": "stagger", "after": 15},
+    {"start": 260, "who": "red",  "on": "blue", "clip": "finish_a", "answer": "finish_b", "down": ["blue"]}
+  ]
+}
+```
+
+A fighter's name is the `group` of their model, whose `.glb` holds the clips named here. The fight writes that model's clips
+and that group's `loc` and `rot`, so leave those out; `scale`, `visible`, `alpha` and `parent` still work, and
+cameras can use `target_group`. Two models may share a file. Characters may be made facing either way.
+
+| Field | Meaning |
+|---|---|
+| `fighters.NAME.at` | Where they stand at first, `[x, y]` in metres. |
+| `.idle` | The clip that loops while they have nothing to do. |
+| `.walk` | Clips that walk on the spot. The one whose steps go the way they have to travel is played, at the speed that keeps the lower foot still. Measured on bones named `LeftFoot` and `RightFoot`; without them, or without `walk`, they glide. |
+| `.pace` | Metres per second between beats. Default: 1.3 times the walk clip's own. They hurry if a beat leaves less time. |
+| `.face` | Whom they look at first, or degrees (0 looks along -Y, 90 along +X). Default: the first they meet. |
+| `beats[].start` | The frame `clip` starts on. They walk up **before** it, as late as they can. |
+| `.who`, `.clip` | Who does what. |
+| `.on` | Whom it is done to. `who` stands `distance` from them, facing them. Several fighters may take on one. |
+| `.answer`, `.after` | What `on` plays, turned to face `who`, and how many frames after `start`: 0 for a matched pair, the moment of the blow for a hit. Without an `answer`, `on` carries on with their own business. |
+| `.distance` | Metres between the two. Default: 1.8 for figures 1.8 m tall, more or less with their height: what the `fight/Duel_` pairs are made for. |
+| `.from` | The side of `on` they come from, degrees as in `face`. Default: the side they are on. Use it to spread out several who go for one. |
+| `.to` | Instead of a `clip`: walk to `[x, y]`, leaving at `start`; with `on`, looking at them. |
+| `.speed` | Clip seconds per second, for both. |
+| `.down` | Names of those who stay as their clip leaves them and are out of the fight. |
+| `.interrupt` | `true` cuts short what the two are doing. Without it, a beat for somebody busy fails and says until which frame. |
+| `blend` | Frames each clip takes to fade in (5). |
+
+The command says so when two fighters come within 0.6 m of each other. Check a fight with `--sheet` before rendering it.
+
+The built-in `fight/` clips (`sculta motion list fight`) are made for this, for longsword, greatsword, spear, and sword with or without
+a shield. In `Duel_High`, `Duel_Right` and `Duel_Left` the blades meet 0.5 s in; in `Duel_Exchange` at 0.5, 1.12, 1.84, 2.52 and
+3.26 s; `Duel_Finish` is a parry at 0.5 s and a thrust at 1.28 s that brings `_B` to their knees. The single cuts land at about 0.5 s, the
+one-handed `Sword_Light` ones at 0.24 s. Put sounds and sparks there. Weapons are yours to add: grip in the middle of the fist, and with the arm hanging
+the blade points straight ahead ([`fighter.sculta`](../examples/fight/fighter.sculta)).
 
 ## Lights and world (step 2)
 
