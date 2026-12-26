@@ -348,28 +348,20 @@ fn slerp(a: [f32; 4], mut b: [f32; 4], u: f32) -> [f32; 4] {
     q.map(|v| v / l)
 }
 
-/// A model's node tree, skins and chosen clip.
-pub struct Rig {
-    pub(crate) parent: Vec<Option<usize>>,
-    /// Rest translation, rotation and scale per node.
-    pub(crate) rest: Vec<(V3, [f32; 4], V3)>,
-    /// Nodes given as a matrix, which no clip may move.
-    fixed: Vec<Option<M4>>,
-    /// Parents before children.
-    pub(crate) order: Vec<usize>,
+/// A node's own translation, rotation and scale.
+pub(crate) type Local = (V3, [f32; 4], V3);
+
+/// One clip a model plays, and what it moves.
+pub(crate) struct Play {
+    pub(crate) clip: ClipRef,
+    /// The frame its time 0 falls on.
+    start: f32,
+    pub(crate) duration: f32,
     pub(crate) channels: Vec<Channel>,
     weights: Vec<Weights>,
-    pub(crate) duration: f32,
-    /// Per skin: its joints and their inverse bind matrices.
-    skins: Vec<(Vec<usize>, Vec<M4>)>,
-    clip: ClipRef,
-    /// The frame the clip starts on.
-    start: f32,
-    /// The file's contents, hashed (for `--changed`).
-    pub hash: u64,
 }
 
-impl Rig {
+impl Play {
     /// Clip seconds at frame time `f`.
     fn time(&self, f: f32, fps: f32) -> f32 {
         let t = (f - self.start) * self.clip.speed / fps.max(1e-3);
@@ -382,23 +374,9 @@ impl Rig {
         }
     }
 
-    /// Every node's model-space matrix at clip time `t`.
-    fn worlds(&self, t: f32) -> Vec<M4> {
-        let local = self.locals(t);
-        let mut world = vec![IDENTITY; self.parent.len()];
-        for &n in &self.order {
-            let m = self.fixed[n].unwrap_or_else(|| compose(local[n].0, local[n].1, local[n].2));
-            world[n] = match self.parent[n] {
-                Some(p) => mul(&world[p], &m),
-                None => m,
-            };
-        }
-        world
-    }
-
-    /// Every node's translation, rotation and scale under its parent at clip time `t`.
-    pub(crate) fn locals(&self, t: f32) -> Vec<(V3, [f32; 4], V3)> {
-        let mut local: Vec<(V3, [f32; 4], V3)> = self.rest.clone();
+    /// Every node's own transform at clip time `t`.
+    pub(crate) fn locals(&self, rest: &[Local], t: f32) -> Vec<Local> {
+        let mut local = rest.to_vec();
         for c in &self.channels {
             let v = c.at(t);
             let l = &mut local[c.node];
@@ -410,6 +388,154 @@ impl Rig {
         }
         local
     }
+}
+
+/// A model's node tree, skins and chosen clips.
+pub struct Rig {
+    pub(crate) parent: Vec<Option<usize>>,
+    /// Rest translation, rotation and scale per node.
+    pub(crate) rest: Vec<Local>,
+    /// Nodes given as a matrix, which no clip may move.
+    fixed: Vec<Option<M4>>,
+    /// Parents before children.
+    pub(crate) order: Vec<usize>,
+    /// In the order they start.
+    plays: Vec<Play>,
+    /// Per skin: its joints and their inverse bind matrices.
+    skins: Vec<(Vec<usize>, Vec<M4>)>,
+    /// The file's contents, hashed (for `--changed`).
+    pub hash: u64,
+}
+
+impl Rig {
+    /// What plays at frame `f`: the last clip that has started and those it still fades from,
+    /// oldest first, each with the share it takes over from the ones before it.
+    fn mix(&self, f: f32) -> Vec<(&Play, f32)> {
+        let last = self.plays.iter().rposition(|p| p.start <= f).unwrap_or(0);
+        let mut out = Vec::new();
+        for (i, p) in self.plays.iter().enumerate().take(last + 1).rev() {
+            let u = if i > 0 && p.clip.blend > 0.0 { ((f - p.start) / p.clip.blend).clamp(0.0, 1.0) } else { 1.0 };
+            out.push((p, u * u * (3.0 - 2.0 * u)));
+            if u >= 1.0 {
+                break;
+            }
+        }
+        out.reverse();
+        out
+    }
+
+    /// Every node's model-space matrix at frame `f`.
+    fn worlds(&self, f: f32, fps: f32) -> Vec<M4> {
+        let mut local: Option<Vec<Local>> = None;
+        for (p, u) in self.mix(f) {
+            let next = p.locals(&self.rest, p.time(f, fps));
+            local = Some(match local {
+                None => next,
+                Some(was) => {
+                    let lerp = |a: V3, b: V3| [0, 1, 2].map(|k| a[k] + (b[k] - a[k]) * u);
+                    was.iter().zip(&next).map(|(a, b)| (lerp(a.0, b.0), slerp(a.1, b.1, u), lerp(a.2, b.2))).collect()
+                }
+            });
+        }
+        self.place(local.as_ref().unwrap_or(&self.rest))
+    }
+
+    fn place(&self, local: &[Local]) -> Vec<M4> {
+        let mut world = vec![IDENTITY; self.parent.len()];
+        for &n in &self.order {
+            let m = self.fixed[n].unwrap_or_else(|| compose(local[n].0, local[n].1, local[n].2));
+            world[n] = match self.parent[n] {
+                Some(p) => mul(&world[p], &m),
+                None => m,
+            };
+        }
+        world
+    }
+
+    /// The morph weights of `node` at frame `f`; `rest` where no clip moves them.
+    fn morphs(&self, node: usize, rest: &[f32], f: f32, fps: f32) -> Vec<f32> {
+        let mut out = rest.to_vec();
+        for (i, (p, u)) in self.mix(f).into_iter().enumerate() {
+            let next = p.weights.iter().find(|c| c.node == node).map_or_else(|| rest.to_vec(), |c| c.at(p.time(f, fps)));
+            out = if i == 0 { next } else { out.iter().zip(&next).map(|(a, b)| a + (b - a) * u).collect() };
+        }
+        out
+    }
+}
+
+/// What a fight needs to know of a character's clips.
+pub(crate) struct Moves {
+    /// How high the hips are at rest, metres.
+    pub hips: f32,
+    /// The heading the model looks along as it is made, degrees (0 along -Y).
+    pub front: f32,
+    clips: Vec<(String, f32, [f32; 2])>,
+}
+
+impl Moves {
+    fn get(&self, name: &str) -> Option<&(String, f32, [f32; 2])> {
+        self.clips.iter().find(|c| c.0 == name)
+    }
+
+    /// Seconds.
+    pub fn duration(&self, name: &str) -> f32 {
+        self.get(name).map_or(0.0, |c| c.1)
+    }
+
+    /// Metres per second, along the model's X and Y, that hold the foot on the ground still.
+    pub fn stride(&self, name: &str) -> [f32; 2] {
+        self.get(name).map_or([0.0; 2], |c| c.2)
+    }
+}
+
+/// Whether the model has animations.
+pub(crate) fn has_clips(bytes: &[u8]) -> Result<bool, String> {
+    Ok(Glb::parse(bytes)?.json["animations"].as_array().is_some_and(|a| !a.is_empty()))
+}
+
+/// How long each of `names` lasts and where its steps would carry the model.
+pub(crate) fn moves(bytes: &[u8], names: &[&str]) -> Result<Moves, String> {
+    let g = Glb::parse(bytes)?;
+    let clips: Vec<ClipRef> = names.iter().map(|n| ClipRef { name: Some((*n).into()), start: None, speed: 1.0, looped: true, blend: 0.0, springs: None }).collect();
+    let rig = rig(&g, &clips, 0.0, 0)?;
+    let node = |n: &str| g.json["nodes"].as_array().into_iter().flatten().position(|v| v["name"].as_str() == Some(n));
+    let origin = |world: &[M4], n: usize| zup([world[n][3][0], world[n][3][1], world[n][3][2]]);
+    let still = rig.place(&rig.rest);
+    let hips = node("LeftUpperLeg").or_else(|| node("Hips")).map(|n| origin(&still, n)[2]).filter(|h| *h > 0.01).unwrap_or(0.92);
+    // Its left side tells which way it looks.
+    let front = match (node("LeftUpperLeg"), node("RightUpperLeg")) {
+        (Some(l), Some(r)) => {
+            let (l, r) = (origin(&still, l), origin(&still, r));
+            let left = [l[0] - r[0], l[1] - r[1]];
+            if left[0].hypot(left[1]) > 1e-3 { left[1].atan2(left[0]).to_degrees() } else { 0.0 }
+        }
+        _ => 0.0,
+    };
+    let feet: Vec<usize> = ["LeftFoot", "RightFoot"].iter().filter_map(|n| node(n)).collect();
+    let clips = rig
+        .plays
+        .iter()
+        .zip(names)
+        .map(|(p, n)| {
+            const STEPS: usize = 60;
+            let mut way = [0.0f32; 2];
+            if feet.len() == 2 && p.duration > 0.0 {
+                let at: Vec<Vec<V3>> = (0..=STEPS)
+                    .map(|k| {
+                        let world = rig.place(&p.locals(&rig.rest, p.duration * k as f32 / STEPS as f32));
+                        feet.iter().map(|&n| origin(&world, n)).collect()
+                    })
+                    .collect();
+                for w in at.windows(2) {
+                    // The lower foot carries the weight.
+                    let k = usize::from(w[0][1][2] + w[1][1][2] < w[0][0][2] + w[1][0][2]);
+                    way = [0, 1].map(|c| way[c] - (w[1][k][c] - w[0][k][c]));
+                }
+            }
+            ((*n).to_string(), p.duration, way.map(|v| v / p.duration.max(1e-3)))
+        })
+        .collect();
+    Ok(Moves { hips, front, clips })
 }
 
 /// A part that a rig poses, with its rest data per corner (glTF space).
@@ -479,8 +605,8 @@ fn f3(v: &Value, d: V3) -> V3 {
     v.as_array().map_or(d, |a| [0, 1, 2].map(|k| a.get(k).and_then(Value::as_f64).map_or(d[k], |x| x as f32)))
 }
 
-/// The node tree, skins and chosen clip of a model whose bytes hash to `hash`.
-fn rig(g: &Glb, clip: Option<&ClipRef>, start: f32, hash: u64) -> Result<Rig, String> {
+/// The node tree, skins and chosen clips of a model whose bytes hash to `hash`. A clip without a `start` starts at `first`.
+fn rig(g: &Glb, clips: &[ClipRef], first: f32, hash: u64) -> Result<Rig, String> {
     let nodes = g.json["nodes"].as_array().map_or(&[][..], Vec::as_slice);
     let n = nodes.len();
     let mut parent = vec![None; n];
@@ -525,57 +651,60 @@ fn rig(g: &Glb, clip: Option<&ClipRef>, start: f32, hash: u64) -> Result<Rig, St
     order.sort_by_key(|&i| depth[i]);
 
     let anims = g.json["animations"].as_array().cloned().unwrap_or_default();
-    let anim = match clip.map(|c| &c.name) {
-        None => None,
-        Some(Some(name)) => Some(anims.iter().find(|a| a["name"].as_str() == Some(name)).ok_or_else(|| {
-            let names: Vec<&str> = anims.iter().filter_map(|a| a["name"].as_str()).collect();
-            format!("no animation `{name}` (it has {names:?})")
-        })?),
-        Some(None) => anims.first(),
-    };
-    let mut channels = Vec::new();
-    let mut weight_channels = Vec::new();
-    let mut duration = 0.0f32;
-    if let Some(a) = anim {
-        let samplers = a["samplers"].as_array().cloned().unwrap_or_default();
-        for ch in a["channels"].as_array().into_iter().flatten() {
-            let Some(node) = ch["target"]["node"].as_u64().map(|v| v as usize).filter(|&v| v < n) else { continue };
-            let path = match ch["target"]["path"].as_str() {
-                Some("translation") => 0,
-                Some("rotation") => 1,
-                Some("scale") => 2,
-                Some("weights") => 3,
-                _ => continue,
-            };
-            let s = samplers.get(ch["sampler"].as_u64().unwrap_or(u64::MAX) as usize).ok_or("animation channel without a sampler")?;
-            let (times, _) = g.floats(s["input"].as_u64().ok_or("sampler without input")? as usize)?;
-            let (vals, per) = g.floats(s["output"].as_u64().ok_or("sampler without output")? as usize)?;
-            let interp = s["interpolation"].as_str().unwrap_or("LINEAR");
-            // Cubic splines store in-tangent, value, out-tangent per key: keep the values.
-            let (skip, off) = if interp == "CUBICSPLINE" { (3, 1) } else { (1, 0) };
-            if path == 3 {
-                // One scalar per morph target at every key.
-                let per = vals.len() / (times.len() * skip).max(1);
-                if per == 0 || times.is_empty() {
+    let mut plays = Vec::with_capacity(clips.len());
+    for clip in clips {
+        let anim = match &clip.name {
+            Some(name) => Some(anims.iter().find(|a| a["name"].as_str() == Some(name)).ok_or_else(|| {
+                let names: Vec<&str> = anims.iter().filter_map(|a| a["name"].as_str()).collect();
+                format!("no animation `{name}` (it has {names:?})")
+            })?),
+            None => anims.first(),
+        };
+        let mut channels = Vec::new();
+        let mut weight_channels = Vec::new();
+        let mut duration = 0.0f32;
+        if let Some(a) = anim {
+            let samplers = a["samplers"].as_array().cloned().unwrap_or_default();
+            for ch in a["channels"].as_array().into_iter().flatten() {
+                let Some(node) = ch["target"]["node"].as_u64().map(|v| v as usize).filter(|&v| v < n) else { continue };
+                let path = match ch["target"]["path"].as_str() {
+                    Some("translation") => 0,
+                    Some("rotation") => 1,
+                    Some("scale") => 2,
+                    Some("weights") => 3,
+                    _ => continue,
+                };
+                let s = samplers.get(ch["sampler"].as_u64().unwrap_or(u64::MAX) as usize).ok_or("animation channel without a sampler")?;
+                let (times, _) = g.floats(s["input"].as_u64().ok_or("sampler without input")? as usize)?;
+                let (vals, per) = g.floats(s["output"].as_u64().ok_or("sampler without output")? as usize)?;
+                let interp = s["interpolation"].as_str().unwrap_or("LINEAR");
+                // Cubic splines store in-tangent, value, out-tangent per key: keep the values.
+                let (skip, off) = if interp == "CUBICSPLINE" { (3, 1) } else { (1, 0) };
+                if path == 3 {
+                    // One scalar per morph target at every key.
+                    let per = vals.len() / (times.len() * skip).max(1);
+                    if per == 0 || times.is_empty() {
+                        continue;
+                    }
+                    let values = (0..times.len()).flat_map(|k| &vals[(k * skip + off) * per..][..per]).copied().collect();
+                    duration = duration.max(times[times.len() - 1]);
+                    weight_channels.push(Weights { node, times, values, per, step: interp == "STEP" });
                     continue;
                 }
-                let values = (0..times.len()).flat_map(|k| &vals[(k * skip + off) * per..][..per]).copied().collect();
+                let values: Vec<[f32; 4]> = (0..times.len())
+                    .map(|k| {
+                        let b = (k * skip + off) * per;
+                        [0, 1, 2, 3].map(|c| if c < per { vals.get(b + c).copied().unwrap_or(0.0) } else { 0.0 })
+                    })
+                    .collect();
+                if times.is_empty() || values.len() != times.len() {
+                    continue;
+                }
                 duration = duration.max(times[times.len() - 1]);
-                weight_channels.push(Weights { node, times, values, per, step: interp == "STEP" });
-                continue;
+                channels.push(Channel { node, path, times, values, step: interp == "STEP" });
             }
-            let values: Vec<[f32; 4]> = (0..times.len())
-                .map(|k| {
-                    let b = (k * skip + off) * per;
-                    [0, 1, 2, 3].map(|c| if c < per { vals.get(b + c).copied().unwrap_or(0.0) } else { 0.0 })
-                })
-                .collect();
-            if times.is_empty() || values.len() != times.len() {
-                continue;
-            }
-            duration = duration.max(times[times.len() - 1]);
-            channels.push(Channel { node, path, times, values, step: interp == "STEP" });
         }
+        plays.push(Play { clip: clip.clone(), start: clip.start.unwrap_or(first), duration, channels, weights: weight_channels });
     }
     let mut skins = Vec::new();
     for s in g.json["skins"].as_array().into_iter().flatten() {
@@ -600,27 +729,27 @@ fn rig(g: &Glb, clip: Option<&ClipRef>, start: f32, hash: u64) -> Result<Rig, St
         rest,
         fixed,
         order,
-        channels,
-        weights: weight_channels,
-        duration,
+        plays,
         skins,
-        clip: clip.cloned().unwrap_or(ClipRef { name: None, start: None, speed: 1.0, looped: false, springs: None }),
-        start,
         hash,
     })
 }
 
 /// Read `bytes` as an animated model: one part per mesh node, posed at
-/// `frame`, and the record to pose them again later. Without a `clip` it stays at rest.
-/// `springs` is the model's `.springs.json`, for a clip that lets them swing.
+/// `frame`, and the record to pose them again later. Without `clips` it stays at rest;
+/// one without a `start` starts at `first`. `springs` is the model's `.springs.json`, for clips that let them swing.
 #[expect(clippy::too_many_arguments, reason = "one call site; the inputs are independent")]
-pub fn load(scene: &mut Scene, bytes: &[u8], clip: Option<&ClipRef>, springs: Option<&[u8]>, start: f32, group: Option<String>, fps: f32, frame: f32) -> Result<(), String> {
+pub fn load(scene: &mut Scene, bytes: &[u8], clips: &[ClipRef], springs: Option<&[u8]>, first: f32, group: Option<String>, fps: f32, frame: f32) -> Result<(), String> {
     let g = Glb::parse(bytes)?;
     let nodes = g.json["nodes"].as_array().cloned().unwrap_or_default();
-    let mut rig = rig(&g, clip, start, crate::keys::Fnv::default().bytes(bytes).bytes(springs.unwrap_or(&[])).finish())?;
-    if let (Some(json), Some(set)) = (springs, clip.and_then(|c| c.springs.as_ref())) {
+    let mut rig = rig(&g, clips, first, crate::keys::Fnv::default().bytes(bytes).bytes(springs.unwrap_or(&[])).finish())?;
+    if let Some(json) = springs {
         let names: Vec<&str> = nodes.iter().map(|n| n["name"].as_str().unwrap_or("")).collect();
-        crate::swing::bake(&mut rig, &names, json, set, clip.is_some_and(|c| c.looped))?;
+        let mut plays = std::mem::take(&mut rig.plays);
+        for p in &mut plays {
+            crate::swing::bake(&rig, p, &names, json)?;
+        }
+        rig.plays = plays;
     }
     let rig = Arc::new(rig);
 
@@ -825,8 +954,8 @@ pub fn load(scene: &mut Scene, bytes: &[u8], clip: Option<&ClipRef>, springs: Op
 /// The matrix of node `ni` at rest, in the model's space (Y up).
 #[cfg(feature = "cook")]
 pub(crate) fn rest_matrix(g: &Glb, ni: usize) -> Result<M4, String> {
-    let rig = rig(g, None, 0.0, 0)?;
-    rig.worlds(0.0).get(ni).copied().ok_or_else(|| format!("nodes[{ni}] is missing"))
+    let rig = rig(g, &[], 0.0, 0)?;
+    rig.place(&rig.rest).get(ni).copied().ok_or_else(|| format!("nodes[{ni}] is missing"))
 }
 
 /// The corners of a posed part as its mesh has them, sized as the part is now.
@@ -847,18 +976,17 @@ fn pose_range(scene: &mut Scene, from: usize, fps: f32, f: f32) {
 
 /// Pose the parts that `posed` names, in `parts`, for frame time `f`.
 pub(crate) fn pose_parts(posed: &[Posed], parts: &mut [Arc<Part>], fps: f32, f: f32) {
-    let mut cache: Vec<(*const Rig, f32, Vec<M4>)> = Vec::new();
+    let mut cache: Vec<(*const Rig, Vec<M4>)> = Vec::new();
     for p in posed {
         let key = Arc::as_ptr(&p.rig);
         let wi = match cache.iter().position(|(r, ..)| *r == key) {
             Some(i) => i,
             None => {
-                let t = p.rig.time(f, fps);
-                cache.push((key, t, p.rig.worlds(t)));
+                cache.push((key, p.rig.worlds(f, fps)));
                 cache.len() - 1
             }
         };
-        let (t, world) = (cache[wi].1, &cache[wi].2);
+        let world = &cache[wi].1;
         // Copy-on-write: a copy of the scene re-poses its own parts only.
         let part = Arc::make_mut(&mut parts[p.part]);
         part.pos.clear();
@@ -866,7 +994,7 @@ pub(crate) fn pose_parts(posed: &[Posed], parts: &mut [Arc<Part>], fps: f32, f: 
         let bend = p.face.as_ref().map(|s| s.at(f, fps));
         // Morph targets shape the rest mesh, which speech and then the rig move.
         let morphed = (!p.morph.targets.is_empty()).then(|| {
-            let mut weights = p.rig.weights.iter().find(|c| c.node == p.node).map_or_else(|| p.morph.rest.clone(), |c| c.at(t));
+            let mut weights = p.rig.morphs(p.node, &p.morph.rest, f, fps);
             for v in &p.voices {
                 v.speak(&mut weights, f, fps);
             }

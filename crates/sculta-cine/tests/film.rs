@@ -257,7 +257,7 @@ fn puffs_can_be_pictures_from_a_sheet() {
     let pic = |f: f32| at(&held, f)[0].pic.expect("a picture").at;
     assert!(pic(2.0) == pic(19.0) && pic(2.0).fract() == 0.0, "play 0 holds one picture");
     let mut scene = scene();
-    scene.sheets = vec![Some(sheet.clone())];
+    scene.sheets = vec![Some(std::sync::Arc::clone(&sheet))];
     let on = at(&s, 1.5)[0].pic.expect("a picture");
     let (left, right) = (sheet.sample(&on, -0.5, 0.0, 8.0), sheet.sample(&on, 0.5, 0.0, 8.0));
     assert!(left[3] > 0.9 && right[3] < 0.05, "{left:?} {right:?}");
@@ -311,5 +311,22 @@ fn springs_let_bones_swing_behind_the_clip() {
     assert!(hangs[2] < 0.0, "a heavy, limp one hangs: {hangs:?}");
     let kept = tip(r#", "springs": {"wind": [0.5, 0, 0], "floor": 0.6}"#, 1.0);
     assert!(kept[2] > 0.45, "above the floor: {kept:?}");
+    // In a list of clips each swings on its own, and only those that ask for it.
+    sidecar(3.0, 0.0);
+    let second = |springs: &str| {
+        let s = shot(&format!(
+            r#"{{"width": 32, "height": 24, "fps": 24, "frames": [1, 97],
+              "models": [{{"glb": "bend.glb", "clips": [{{"name": "bend", "start": 1}}, {{"name": "bend", "start": 49{springs}}}]}}],
+              "cameras": [{{"start": 1, "lens": 35, "eye": [9, 0, 1.4], "target": [0, 0, 1.2]}}]}}"#
+        ));
+        let mut scene = sculta_cine::load_scene(&s, &dir).expect("the rig loads");
+        [19.0, 67.0].map(|f| {
+            sculta_cine::skin::pose(&mut scene, 24.0, f);
+            scene.parts.iter().find(|p| p.name == "tip").expect("part").center
+        })
+    };
+    let ([first, plain], [same, loose]) = (second(""), second(r#", "springs": {}"#));
+    assert!(far(first, same) < 1e-5, "the first clip has no springs");
+    assert!((far(loose, plain) - lag).abs() < 0.01, "the second swings as it does alone");
     std::fs::remove_dir_all(&dir).expect("clean up");
 }

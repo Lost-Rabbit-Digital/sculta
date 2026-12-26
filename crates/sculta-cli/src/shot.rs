@@ -104,6 +104,9 @@ pub fn run(args: &[String]) -> Result<(), String> {
     }
     let t0 = Instant::now();
     let (mut shot, root) = sculta_cine::read_shot_styled(Path::new(&shot_path), style)?;
+    for note in &shot.notes {
+        eprintln!("{note}");
+    }
     if draft {
         // Quick look checks: two sub-frames and coarse shadows, or few paths.
         shot.samples = shot.samples.min(2);

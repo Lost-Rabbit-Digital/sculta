@@ -238,3 +238,20 @@ fn colour_goes_into_a_surface_and_retro_stays_sharp() {
     assert_eq!(retro["samplers"][0]["magFilter"], 9728);
     assert!(error(&dir, &script(", style=\"anime\""), &[]).contains("retro"));
 }
+
+#[test]
+fn one_folder_can_serve_several_materials() {
+    let dir = folder("several");
+    let maps = dir.join("maps");
+    std::fs::create_dir_all(&maps).expect("create folder");
+    let png = |tail: &[u8]| [b"\x89PNG\r\n\x1a\n".as_slice(), tail].concat();
+    std::fs::write(maps.join("mesh_wood_albedo.png"), png(b"light")).expect("write");
+    std::fs::write(maps.join("mesh_dark_wood_albedo.png"), png(b"dark")).expect("write");
+    let script = "a = box(1) | mat(\"wood\", texture=\"maps\")\nb = box(1, at=(3,0,0)) | mat(\"dark_wood\", texture=\"maps\")\n";
+    let doc = json(&export(&dir, script, &["--external-textures"]));
+    // Files of their own names, or one would replace the other.
+    assert_eq!(std::fs::read(dir.join("maps_wood_basecolor.png")).expect("wood"), png(b"light"));
+    assert_eq!(std::fs::read(dir.join("maps_dark_wood_basecolor.png")).expect("dark wood"), png(b"dark"));
+    assert_eq!(count(&doc["images"]), 2);
+    assert!(error(&dir, "a = box(1) | mat(\"stone\", texture=\"maps\")", &[]).contains("none named 'stone'"));
+}

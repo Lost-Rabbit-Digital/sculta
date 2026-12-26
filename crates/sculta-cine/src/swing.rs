@@ -6,8 +6,7 @@
 //! fixed step, and leaves plain rotation keys, so any frame can then be drawn alone.
 
 use crate::math::{add, cross, dot, len, norm, scale, sub, V3};
-use crate::shot::Springs;
-use crate::skin::{Channel, Rig};
+use crate::skin::{Channel, Play, Rig};
 use serde::Deserialize;
 
 type Quat = [f32; 4];
@@ -98,8 +97,10 @@ fn push(p: V3, a: V3, b: V3, radius: f32) -> V3 {
     scale(d, (radius - l) / l)
 }
 
-/// Swing the bones that `json` lists along the rig's clip, and put the result in its channels.
-pub(crate) fn bake(rig: &mut Rig, names: &[&str], json: &[u8], set: &Springs, looped: bool) -> Result<(), String> {
+/// Swing the bones that `json` lists along the clip `play`, if it lets them, and put the result in its channels.
+pub(crate) fn bake(rig: &Rig, play: &mut Play, names: &[&str], json: &[u8]) -> Result<(), String> {
+    let Some(set) = play.clip.springs.clone() else { return Ok(()) };
+    let looped = play.clip.looped;
     let springs: Vec<Spring> = serde_json::from_slice(json).map_err(|e| format!("springs: {e}"))?;
     let find = |name: &str| names.iter().position(|n| *n == name).ok_or_else(|| format!("springs: no bone `{name}`"));
     let mut joints: Vec<Joint> = Vec::new();
@@ -144,7 +145,7 @@ pub(crate) fn bake(rig: &mut Rig, names: &[&str], json: &[u8], set: &Springs, lo
     // To glTF's Y up.
     let wind = [set.wind[0], set.wind[2], -set.wind[1]];
     let dt = 1.0 / RATE;
-    let steps = (rig.duration * RATE).ceil() as i32;
+    let steps = (play.duration * RATE).ceil() as i32;
     // A loop goes round once first, so its end flows into its start.
     let first = if looped { -steps } else { -(SETTLE * RATE) as i32 };
     let mut started = false;
@@ -152,9 +153,9 @@ pub(crate) fn bake(rig: &mut Rig, names: &[&str], json: &[u8], set: &Springs, lo
     let (mut at, mut rot) = (vec![[0.0f32; 3]; n], vec![[0.0, 0.0, 0.0, 1.0f32]; n]);
     let mut size = vec![1.0f32; n];
     for k in first..=steps {
-        let t = if looped { (k as f32 * dt).rem_euclid(rig.duration.max(1e-6)) } else { k.max(0) as f32 * dt };
-        let t = if k == steps { rig.duration } else { t };
-        let mut local = rig.locals(t);
+        let t = if looped { (k as f32 * dt).rem_euclid(play.duration.max(1e-6)) } else { k.max(0) as f32 * dt };
+        let t = if k == steps { play.duration } else { t };
+        let mut local = play.locals(&rig.rest, t);
         // Where the bones of the clip are; the swinging ones follow below, parents first.
         let place = |node: usize, local: &[(V3, Quat, V3)], at: &mut [V3], rot: &mut [Quat], size: &mut [f32]| {
             let (p, q, s) = local[node];
@@ -209,10 +210,10 @@ pub(crate) fn bake(rig: &mut Rig, names: &[&str], json: &[u8], set: &Springs, lo
         }
         started = true;
     }
-    let times: Vec<f32> = (0..=steps).map(|k| (k as f32 * dt).min(rig.duration)).collect();
-    rig.channels.retain(|c| c.path != 1 || !joints.iter().any(|j| j.node == c.node));
+    let times: Vec<f32> = (0..=steps).map(|k| (k as f32 * dt).min(play.duration)).collect();
+    play.channels.retain(|c| c.path != 1 || !joints.iter().any(|j| j.node == c.node));
     for j in joints {
-        rig.channels.push(Channel { node: j.node, path: 1, times: times.clone(), values: j.keys, step: false });
+        play.channels.push(Channel { node: j.node, path: 1, times: times.clone(), values: j.keys, step: false });
     }
     Ok(())
 }

@@ -71,7 +71,7 @@ fn global(r: &Renderer) -> u64 {
     h.text(&text).u64(r.scene.sky_hash).u64(r.scene.sheet_hash);
     // A clip poses its parts from the file and the frame: hash both, and the clip.
     for m in &s.models {
-        if let Some(c) = &m.clip {
+        for c in m.plays() {
             h.text(&format!("{} {c:?}", m.glb));
         }
     }

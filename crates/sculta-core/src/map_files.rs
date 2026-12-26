@@ -17,6 +17,14 @@ pub struct MapFiles {
     pub orm: Option<Arc<[u8]>>,
     /// Metres one repeat covers, where a recipe states it.
     pub meters: Option<f64>,
+    /// Whether the folder also holds the maps of other materials.
+    pub shared: bool,
+}
+
+/// How exporters write a name into a file name: `Metal 01` as `Metal_01`. Lower case here.
+fn plain_name(name: &str) -> String {
+    let name = name.to_lowercase();
+    name.trim_end_matches(|c: char| !c.is_alphanumeric()).replace(|c: char| !c.is_alphanumeric(), "_")
 }
 
 /// What `mat()` says about its texture.
@@ -48,27 +56,54 @@ pub struct Textured {
 impl MapFiles {
     /// Reads `*basecolor.png` (or `*albedo.png`), `*normal.png` and `*orm.png` (or
     /// `*occlusionroughnessmetallic.png`, the name glTF export presets use) from `dir`.
-    pub fn from_dir(dir: &Path) -> Result<Self, String> {
-        Self::from_dir_with(dir, |p| Ok(p.to_path_buf()))
+    ///
+    /// Where `dir` holds the maps of several materials, as TextureCraft exports them, those named
+    /// `<material>_...` or `mesh_<material>_...` are taken.
+    pub fn from_dir(dir: &Path, material: &str) -> Result<Self, String> {
+        Self::from_dir_with(dir, material, |p| Ok(p.to_path_buf()))
     }
 
-    fn from_dir_with(dir: &Path, allowed: impl Fn(&Path) -> Result<PathBuf, String>) -> Result<Self, String> {
+    fn from_dir_with(dir: &Path, material: &str, allowed: impl Fn(&Path) -> Result<PathBuf, String>) -> Result<Self, String> {
         let mut files: Vec<_> = std::fs::read_dir(dir)
             .map_err(|e| format!("texture folder '{}': {e}", dir.display()))?
             .filter_map(|entry| entry.ok().map(|entry| entry.path()))
             .collect();
         files.sort();
-        let find = |suffixes: &[&str]| -> Result<Option<Arc<[u8]>>, String> {
-            let mut hits = files.iter().filter(|p| {
+        // Each kind of map, with whose it is: the file name before the ending.
+        let kinds = [&["basecolor.png", "albedo.png"][..], &["normal.png"], &["orm.png", "occlusionroughnessmetallic.png"]];
+        let mut hits = kinds.map(|endings| {
+            let owner = |p: &PathBuf| {
                 let name = p.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
-                suffixes.iter().any(|s| name.ends_with(s))
-            });
-            let Some(path) = hits.next() else {
+                endings.iter().find_map(|e| name.strip_suffix(e)).map(plain_name)
+            };
+            files.iter().filter_map(|p| Some((owner(p)?, p))).collect::<Vec<_>>()
+        });
+        // One kind with several files makes the whole folder a shared one. Otherwise a material
+        // without a normal map would get that of its neighbour.
+        let shared = hits.iter().any(|h| h.len() > 1);
+        if shared {
+            let mut owners: Vec<String> = hits.iter().flatten().map(|(owner, _)| owner.clone()).collect();
+            owners.sort();
+            owners.dedup();
+            let name = plain_name(material);
+            for (found, endings) in hits.iter_mut().zip(kinds) {
+                found.retain(|(owner, _)| *owner == name || owner.strip_prefix("mesh_") == Some(name.as_str()));
+                if found.len() > 1 {
+                    return Err(format!("texture folder '{}' has more than one {} file for '{material}'", dir.display(), endings[0]));
+                }
+            }
+            if hits.iter().all(Vec::is_empty) {
+                return Err(format!(
+                    "texture folder '{}' has the maps of several materials ({}), but none named '{material}'",
+                    dir.display(),
+                    owners.iter().map(|o| if o.is_empty() { "one without a name" } else { o }).collect::<Vec<_>>().join(", ")
+                ));
+            }
+        }
+        let find = |kind: usize| -> Result<Option<Arc<[u8]>>, String> {
+            let Some((_, path)) = hits[kind].first() else {
                 return Ok(None);
             };
-            if hits.next().is_some() {
-                return Err(format!("texture folder '{}' has more than one {} file", dir.display(), suffixes[0]));
-            }
             let bytes = std::fs::read(allowed(path)?).map_err(|e| format!("{}: {e}", path.display()))?;
             if !bytes.starts_with(PNG) {
                 return Err(format!("{} is not a PNG", path.display()));
@@ -76,10 +111,11 @@ impl MapFiles {
             Ok(Some(bytes.into()))
         };
         let set = Self {
-            base_color: find(&["basecolor.png", "albedo.png"])?,
-            normal: find(&["normal.png"])?,
-            orm: find(&["orm.png", "occlusionroughnessmetallic.png"])?,
+            base_color: find(0)?,
+            normal: find(1)?,
+            orm: find(2)?,
             meters: None,
+            shared,
         };
         if set.base_color.is_none() && set.normal.is_none() && set.orm.is_none() {
             return Err(format!("texture folder '{}' has no *basecolor.png, *normal.png or *orm.png", dir.display()));
@@ -130,7 +166,7 @@ impl Scene {
                 None => {
                     let path = self.resolve_import_path(what.source)?;
                     if path.is_dir() {
-                        MapFiles::from_dir_with(&path, |p| self.resolve_import_path(&p.to_string_lossy()))
+                        MapFiles::from_dir_with(&path, &mat.name, |p| self.resolve_import_path(&p.to_string_lossy()))
                     } else {
                         std::fs::read(&path).map_err(|e| e.to_string()).and_then(MapFiles::image)
                     }
@@ -160,6 +196,9 @@ impl Scene {
             if what.retro {
                 stem += "_retro";
             }
+        }
+        if files.shared {
+            stem += &format!("_{}", plain_name(&mat.name));
         }
         let texture = |map: &str, data: Arc<[u8]>| Texture {
             name: format!("{stem}_{map}"),
@@ -235,6 +274,7 @@ impl Scene {
             normal: maps.normal.map(Into::into),
             orm: maps.orm.map(Into::into),
             meters: recipe.tile(),
+            shared: false,
         };
         if files.base_color.is_none() && files.normal.is_none() && files.orm.is_none() {
             return Err(fail("the recipe has no basecolor, normal, ambient_occlusion, roughness or metallic output".to_string()));

@@ -54,7 +54,7 @@ fn animated_models_sample_textures_like_static_ones() {
             fixed.add_mesh(&name, None, &mesh);
         }
         let mut posed = Scene::new();
-        skin::load(&mut posed, &glb, None, None, 0.0, None, 24.0, 0.0).expect("animated load");
+        skin::load(&mut posed, &glb, &[], None, 0.0, None, 24.0, 0.0).expect("animated load");
         let (a, b) = (&fixed.parts[0].uv, &posed.parts[0].uv);
         assert_eq!(a.len(), b.len());
         let same = a.iter().zip(b).all(|(p, q)| (p[0] - q[0]).abs() < 1e-5 && (p[1] - q[1]).abs() < 1e-5);
