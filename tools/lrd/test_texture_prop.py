@@ -203,7 +203,9 @@ class Wrapper(unittest.TestCase):
         self.check_nothing_survives()
 
     def test_an_interrupt_stops_the_running_program(self):
-        with mock.patch.object(subprocess.Popen, "communicate", side_effect=[KeyboardInterrupt, ("", "")]):
+        # Windows stops it with taskkill, which reads one answer of its own.
+        answers = [KeyboardInterrupt, ("", ""), ("", "")]
+        with mock.patch.object(subprocess.Popen, "communicate", side_effect=answers):
             with mock.patch.object(texture_prop, "stop", wraps=texture_prop.stop) as stopped:
                 with self.assertRaises(KeyboardInterrupt):
                     texture_prop.run([os.environ["SCULTA"], "eval", "--out", str(self.home / "a.glb")], 30)
