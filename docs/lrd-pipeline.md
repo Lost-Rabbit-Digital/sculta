@@ -6,6 +6,7 @@ First-pass models are made in Sculta, then exported for Godot 4.7. This is Lost 
 | --- | --- |
 | Model, UVs, LODs, colliders, sockets | `sculta`, `sculta-gamedev compile` |
 | Pre-broken chunks for destructible props (lrd_destruction) | `fracture("part", n=8)`, then `LRDFractureBake.from_scene()` |
+| Worn and dirty props with TextureCraft | [`tools/lrd/texture_prop.py`](#worn-props-with-texturecraft) |
 | Tiling PBR materials | `sculta-texture cook` ([textures.md](textures.md)) or `tools/lrd/material_maps.py` (MaterialCraft), then `--texture <material>=<folder>` |
 | Occlusion, curvature and other shape maps, and normal maps from a finer model | `sculta-gamedev bake-maps` ([textures.md](textures.md#maps-of-a-models-shape)) |
 | Baked lighting and AO atlas per room | `sculta-gamedev bake-light` |
@@ -20,6 +21,31 @@ First-pass models are made in Sculta, then exported for Godot 4.7. This is Lost 
 `compile` keeps the UVs and images a model came with, so a texture painted on an unwrapped model (TextureCraft, `unwrap()`) still fits. Faces without UVs get a box projection at one repeat per metre. `--box-uv <metres>` replaces all UVs with that projection.
 
 A `--texture` folder may name its packed map `*orm.png` or `*OcclusionRoughnessMetallic.png`, and may hold the maps of [several materials](textures.md#one-folder-for-several-materials), as TextureCraft exports them.
+
+## Worn props with TextureCraft
+
+Sculta paints [layers and masks](textures.md#layers-paint-wear-and-dirt) itself, and that is the first choice: nothing to install, the same file every time, and the parts keep their names. Use `tools/lrd/texture_prop.py` for what only TextureCraft has: its smart materials (`wood_oak`, `iron_rusted`, ...), material normal maps from a layer stack, and a `.tcraft` project to finish by hand.
+
+```sh
+python tools/lrd/texture_prop.py crate.sculta --recipe tools/lrd/recipes/worn_paint.json
+```
+
+This writes `crate_textured.glb` beside the script (`--out` to choose). It needs `sculta`, `sculta-gamedev` and `texturecraft-cli` on `PATH`, or `SCULTA`, `SCULTA_GAMEDEV` and `TEXTURECRAFT_CLI`; it was tried with TextureCraft 0.7.4 (`b7ce09a`). It runs TextureCraft with `--no-prefs`, bakes at the texture size and exports with the `Godot 4 (ORM)` preset.
+
+- Every part needs UVs: end it with `| unwrap()`. The model may also be an unwrapped `.glb`.
+- A bake that fails or takes longer than `--bake-timeout` seconds (120) is run again with `--gpu-raytracing false`. Other steps, that one included, stop after `--timeout` seconds (600).
+- `--open` keeps the project as `crate_textured.tcraft`.
+- Arguments after `--` go to `sculta-gamedev compile`, such as `-- --height 1.2 --collider convex_hull` (the default is no collider). `compile` joins the parts into one mesh and puts the origin at its base.
+- Emission maps are not carried over: `--texture` has no slot for them.
+
+Recipes in `tools/lrd/recipes`: `worn_paint.json`, `rusty_iron.json` and `dirty_wood.json`. They give every material of the model the same look; use `sets` to tell them apart. TextureCraft's material patterns are projected in world space, so a recipe cannot turn the wood grain face by face.
+
+| Key | Meaning |
+| --- | --- |
+| `steps` | TextureCraft commands (`{"id", "params"}`), run on every texture set (one per material). `texturecraft-cli --no-prefs commands` lists them |
+| `sets` | `{"material": steps}`: steps of their own for that material, instead of `steps` |
+| `size` | Texture and bake size: 128 to 4096, default 1024 |
+| `bake` | Extra `bake.settings` parameters. The shipped recipes use `useLowAsHigh` and mesh curvature, so edge wear has edges to find |
 
 ## Script to Godot, end to end
 
@@ -120,6 +146,13 @@ largest and mean distance from the source. `loops=[(x,y,z, nx,ny,nz), ...]` runs
 point across a direction, for a joint that has to bend. Very thin features need a budget high enough to
 resolve them.
 
+A raw scan has noise that reads as sharp edges, so the budget is badly missed (a warning says so), and it
+often has holes and stray scraps. `load("scan.obj") | retopo(faces=4000, denoise=3, fill_holes=64,
+min_shell=0.01)` drops pieces under 1% of the largest one's area, closes open loops of up to 64 edges and
+takes out the noise first (load with `strict` off if the scan is open). `denoise` (1 to 20 rounds) also
+rounds off real edges and bevels about as fine as the noise, so leave it off for a clean model. The reported
+deviation is then measured from the cleaned surface, not from the scan.
+
 Thin shells (a cup or helmet made with `shell`) keep each side on its own surface: a vertex only snaps to
 source faces facing its way, so the inside and outside walls don't trade places. A curved wall still
 self-intersects if its edges sag across the gap: an edge of length `L` on a curve of radius `R` sags
@@ -162,6 +195,12 @@ or more edges to open inside a surface. If the chart still folds or overlaps its
 warning says so. Both kinds mix in one list.
 On a long closed tube (a leg), take the seam most of the way to the closed end: a short slit leaves that
 end crushed to a speck in the map, or cuts the chart into pieces.
+
+A `seams` entry may also be a string: the edge selectors `bevel` takes. `"sharp:40"` cuts every fold of 40
+degrees or more, `"top_rim"`, `"vertical"` and `"seam"` (the line a boolean left) pick those edges, and
+`"between(tag:a,tag:b)"` cuts where two tags meet at a fold of 2 degrees or more (on a flat surface use
+`islands=["tag:a"]`). A selector that matches no edge between two faces is an error, and a plane with every
+face on one side is a warning.
 
 ## Baking a room's lighting
 

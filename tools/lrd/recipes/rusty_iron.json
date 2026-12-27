@@ -1,0 +1,10 @@
+{
+  "description": "Rusted iron with dust on top",
+  "size": 1024,
+  "bake": {"useLowAsHigh": true, "curvatureMethod": "mesh"},
+  "steps": [
+    {"id": "material.apply", "params": {"material": "iron_rusted"}},
+    {"id": "layer.add.fill", "params": {"name": "dust", "color": "#8a7a62", "roughness": 0.95, "metallic": 0}},
+    {"id": "mask.smart.apply", "params": {"name": "dust_top"}}
+  ]
+}

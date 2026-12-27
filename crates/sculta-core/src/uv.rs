@@ -7,6 +7,7 @@
 use crate::math::Vec3;
 use crate::mesh::{edge_key, EdgeAdjacency, PolyMesh};
 use crate::rig_join::for_texels;
+use crate::selector::EdgeSelector;
 use crate::uv_policy::{
     predict_policy_arm_cached, score_split_cut, UvPolicy, SPLIT_FRACS, UV_POLICY_ARMS,
     UV_SPLIT_FEATURE_DIM,
@@ -1715,6 +1716,21 @@ pub fn seam_path_edges(mesh: &PolyMesh, points: &[Vec3]) -> Result<Vec<(usize, u
         return Err("all points of a seam path snap to the same vertex, so it has no edge".into());
     }
     Ok(out)
+}
+
+/// The edges between two faces that an edge selector (`"sharp:40"`, `"top_rim"`, `"between(top,sides)"`,
+/// ...) picks, for use as a seam. A selector that picks none is an error.
+pub fn seam_selector_edges(mesh: &PolyMesh, selector: &str) -> Result<Vec<(usize, usize)>, String> {
+    let picked = EdgeSelector::parse_simple(selector)?.select(mesh);
+    let adj = mesh.build_adjacency();
+    let inner: Vec<(usize, usize)> =
+        picked.into_iter().filter(|e| adj.edge_faces.get(e).is_some_and(|f| f.len() == 2)).collect();
+    if inner.is_empty() {
+        return Err(format!(
+            "seam selector '{selector}' matches no edge between two faces (on a flat surface use islands= for the border of a tag)"
+        ));
+    }
+    Ok(inner)
 }
 
 /// Unwrap `mesh` with an explicit `UvPolicy` (used by `unwrap_lscm` and offline policy evaluation).

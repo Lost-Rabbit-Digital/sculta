@@ -119,3 +119,25 @@ fn a_thin_walled_cup_stays_closed_without_folding_through_itself() {
     assert_closed(&scene, "a");
     assert!(triangles(&scene, "a") <= 3000);
 }
+
+#[test]
+fn scan_options_parse_report_and_reject_bad_values() {
+    let mut scene = Scene::new();
+    let script = "a = sphere(1.0, segs=64, rings=48) | retopo(faces=600, denoise=1, fill_holes=16, min_shell=0.01)";
+    let obs = eval_script_typed(&mut scene, Dialect::Pipe, script).expect("script evaluates");
+    assert!(obs.text.contains("0 stray shell(s) dropped, 0 hole(s) filled, denoise=1"), "{}", obs.text);
+    assert_closed(&scene, "a");
+    assert!(triangles(&scene, "a") <= 600);
+    for bad in ["denoise=99", "min_shell=1", "fill_holes=-1"] {
+        let mut scene = Scene::new();
+        let script = format!("a = sphere(1.0) | retopo(faces=600, {bad})");
+        assert!(eval_script_typed(&mut scene, Dialect::Pipe, &script).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn a_budget_held_back_by_creases_is_warned_about() {
+    // 64 sharp teeth cannot be described by 100 triangles.
+    let (_, warnings) = run("a = gear(64, module=0.1, h=0.2) | retopo(faces=100)");
+    assert!(warnings.iter().any(|w| w.contains("well over faces=100")), "{warnings:?}");
+}
