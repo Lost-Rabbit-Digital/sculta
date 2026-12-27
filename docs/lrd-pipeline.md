@@ -6,6 +6,7 @@ First-pass models are made in Sculta, then exported for Godot 4.7. This is Lost 
 | --- | --- |
 | Model, UVs, LODs, colliders, sockets | `sculta`, `sculta-gamedev compile` |
 | Pre-broken chunks for destructible props (lrd_destruction) | `fracture("part", n=8)`, then `LRDFractureBake.from_scene()` |
+| Worn and dirty props with TextureCraft | [`tools/lrd/texture_prop.py`](#worn-props-with-texturecraft) |
 | Tiling PBR materials | `sculta-texture cook` ([textures.md](textures.md)) or `tools/lrd/material_maps.py` (MaterialCraft), then `--texture <material>=<folder>` |
 | Occlusion, curvature and other shape maps, and normal maps from a finer model | `sculta-gamedev bake-maps` ([textures.md](textures.md#maps-of-a-models-shape)) |
 | Baked lighting and AO atlas per room | `sculta-gamedev bake-light` |
@@ -20,6 +21,31 @@ First-pass models are made in Sculta, then exported for Godot 4.7. This is Lost 
 `compile` keeps the UVs and images a model came with, so a texture painted on an unwrapped model (TextureCraft, `unwrap()`) still fits. Faces without UVs get a box projection at one repeat per metre. `--box-uv <metres>` replaces all UVs with that projection.
 
 A `--texture` folder may name its packed map `*orm.png` or `*OcclusionRoughnessMetallic.png`, and may hold the maps of [several materials](textures.md#one-folder-for-several-materials), as TextureCraft exports them.
+
+## Worn props with TextureCraft
+
+Sculta paints [layers and masks](textures.md#layers-paint-wear-and-dirt) itself, and that is the first choice: nothing to install, the same file every time, and the parts keep their names. Use `tools/lrd/texture_prop.py` for what only TextureCraft has: its smart materials (`wood_oak`, `iron_rusted`, ...), material normal maps from a layer stack, and a `.tcraft` project to finish by hand.
+
+```sh
+python tools/lrd/texture_prop.py crate.sculta --recipe tools/lrd/recipes/worn_paint.json
+```
+
+This writes `crate_textured.glb` beside the script (`--out` to choose). It needs `sculta`, `sculta-gamedev` and `texturecraft-cli` on `PATH`, or `SCULTA`, `SCULTA_GAMEDEV` and `TEXTURECRAFT_CLI`; it was tried with TextureCraft 0.7.4 (`b7ce09a`). It runs TextureCraft with `--no-prefs`, bakes at the texture size and exports with the `Godot 4 (ORM)` preset.
+
+- Every part needs UVs: end it with `| unwrap()`. The model may also be an unwrapped `.glb`.
+- A bake that fails or takes longer than `--bake-timeout` seconds (120) is run again with `--gpu-raytracing false`. Other steps, that one included, stop after `--timeout` seconds (600).
+- `--open` keeps the project as `crate_textured.tcraft`.
+- Arguments after `--` go to `sculta-gamedev compile`, such as `-- --height 1.2 --collider convex_hull` (the default is no collider). `compile` joins the parts into one mesh and puts the origin at its base.
+- Emission maps are not carried over: `--texture` has no slot for them.
+
+Recipes in `tools/lrd/recipes`: `worn_paint.json`, `rusty_iron.json` and `dirty_wood.json`. They give every material of the model the same look; use `sets` to tell them apart. TextureCraft's material patterns are projected in world space, so a recipe cannot turn the wood grain face by face.
+
+| Key | Meaning |
+| --- | --- |
+| `steps` | TextureCraft commands (`{"id", "params"}`), run on every texture set (one per material). `texturecraft-cli --no-prefs commands` lists them |
+| `sets` | `{"material": steps}`: steps of their own for that material, instead of `steps` |
+| `size` | Texture and bake size: 128 to 4096, default 1024 |
+| `bake` | Extra `bake.settings` parameters. The shipped recipes use `useLowAsHigh` and mesh curvature, so edge wear has edges to find |
 
 ## Script to Godot, end to end
 
