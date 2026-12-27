@@ -1,12 +1,21 @@
 {
-  "description": "Oak with grime from the ground and in the corners",
+  "description": "Oak with brown grime, thick at the base and in the seams",
   "size": 1024,
   "bake": {"useLowAsHigh": true, "curvatureMethod": "mesh"},
   "steps": [
     {"id": "material.apply", "params": {"material": "wood_oak"}},
-    {"id": "layer.add.fill", "params": {"name": "grime", "color": "#241a10", "roughness": 0.85, "metallic": 0}},
+    {"id": "layer.add.fill", "params": {"name": "base grime", "color": "#4a2a10", "roughness": 0.9, "metallic": 0}},
     {"id": "mask.smart.apply", "params": {"name": "ground_dirt"}},
-    {"id": "layer.add.fill", "params": {"name": "dirt", "color": "#1c130b", "roughness": 0.9, "metallic": 0}},
-    {"id": "mask.smart.apply", "params": {"name": "dirt_cavities"}}
+    {"id": "effect.add.levels", "params": {"target": "mask", "inLow": 0.0, "inHigh": 0.55, "clamp": true}},
+    {"id": "layer.add.fill", "params": {"name": "seam dirt", "color": "#2e1806", "roughness": 0.92, "metallic": 0}},
+    {"id": "mask.add.black"},
+    {"id": "effect.add.generator", "params": {"target": "mask", "generator": "ambientOcclusion", "sectionInvert": true}},
+    {"id": "effect.add.filter", "params": {"target": "mask", "filter": "blur", "radius": 28}},
+    {"id": "effect.add.levels", "params": {"target": "mask", "inLow": 0.0, "inHigh": 0.25, "clamp": true}},
+    {"id": "layer.add.fill", "params": {"name": "edge grime", "color": "#3d2410", "roughness": 0.8, "metallic": 0}},
+    {"id": "mask.add.black"},
+    {"id": "effect.add.generator", "params": {"target": "mask", "generator": "curvature"}},
+    {"id": "effect.add.fill", "params": {"target": "mask", "procedural": "grunge", "scale": 7, "seed": 9, "blend": "multiply"}},
+    {"id": "effect.add.levels", "params": {"target": "mask", "inLow": 0.2, "inHigh": 0.7, "clamp": true}}
   ]
 }

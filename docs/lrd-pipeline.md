@@ -24,7 +24,7 @@ A `--texture` folder may name its packed map `*orm.png` or `*OcclusionRoughnessM
 
 ## Worn props with TextureCraft
 
-Sculta paints [layers and masks](textures.md#layers-paint-wear-and-dirt) itself, and that is the first choice: nothing to install, the same file every time, and the parts keep their names. Use `tools/lrd/texture_prop.py` for what only TextureCraft has: its smart materials (`steel_painted_worn`, `iron_rusted`, ...), material normal maps from a layer stack, and a `.tcraft` project to finish by hand.
+Sculta paints [layers and masks](textures.md#layers-paint-wear-and-dirt) itself, and that is the first choice: nothing to install, the same file every time, and the parts keep their names. Use `tools/lrd/texture_prop.py` for what only TextureCraft has: its smart materials (`wood_oak`, `iron_rusted`, ...), material normal maps from a layer stack, and a `.tcraft` project to finish by hand.
 
 ```sh
 python tools/lrd/texture_prop.py crate.sculta --recipe tools/lrd/recipes/worn_paint.json
@@ -38,7 +38,7 @@ This writes `crate_textured.glb` beside the script (`--out` to choose). It needs
 - Arguments after `--` go to `sculta-gamedev compile`, such as `-- --height 1.2 --collider convex_hull` (the default is no collider). `compile` joins the parts into one mesh and puts the origin at its base.
 - Emission maps are not carried over: `--texture` has no slot for them.
 
-Recipes in `tools/lrd/recipes`: `worn_paint.json`, `rusty_iron.json` and `dirty_wood.json`.
+Recipes in `tools/lrd/recipes`: `worn_paint.json`, `rusty_iron.json` and `dirty_wood.json`. They give every material of the model the same look; use `sets` to tell them apart. TextureCraft's material patterns are projected in world space, so a recipe cannot turn the wood grain face by face.
 
 | Key | Meaning |
 | --- | --- |

@@ -1,10 +1,23 @@
 {
-  "description": "Painted steel worn to the metal on its edges, with dirt in the corners",
+  "description": "Red painted steel, bare metal along the edges and corners, small chips on the faces and dirt in the seams",
   "size": 1024,
   "bake": {"useLowAsHigh": true, "curvatureMethod": "mesh"},
   "steps": [
-    {"id": "material.apply", "params": {"material": "steel_painted_worn"}},
-    {"id": "layer.add.fill", "params": {"name": "dirt", "color": "#2e2219", "roughness": 0.9, "metallic": 0}},
-    {"id": "mask.smart.apply", "params": {"name": "dirt_cavities"}}
+    {"id": "layer.add.fill", "params": {"name": "paint", "color": "#9c2b1f", "roughness": 0.5, "metallic": 0}},
+    {"id": "layer.add.fill", "params": {"name": "worn edges", "color": "#a9adb3", "roughness": 0.38, "metallic": 1}},
+    {"id": "mask.add.black"},
+    {"id": "effect.add.generator", "params": {"target": "mask", "generator": "curvature"}},
+    {"id": "effect.add.fill", "params": {"target": "mask", "procedural": "grunge", "scale": 12, "seed": 5, "contrast": 1.4, "blend": "multiply"}},
+    {"id": "effect.add.levels", "params": {"target": "mask", "inLow": 0.34, "inHigh": 0.46, "clamp": true}},
+    {"id": "layer.add.fill", "params": {"name": "chips", "color": "#a9adb3", "roughness": 0.38, "metallic": 1}},
+    {"id": "mask.add.black"},
+    {"id": "effect.add.fill", "params": {"target": "mask", "procedural": "perlin", "scale": 22, "seed": 11, "contrast": 1.0}},
+    {"id": "effect.add.levels", "params": {"target": "mask", "inLow": 0.64, "inHigh": 0.66, "clamp": true}},
+    {"id": "layer.add.fill", "params": {"name": "dirt", "color": "#2b1d10", "roughness": 0.92, "metallic": 0}},
+    {"id": "mask.add.black"},
+    {"id": "effect.add.generator", "params": {"target": "mask", "generator": "ambientOcclusion", "sectionInvert": true}},
+    {"id": "effect.add.filter", "params": {"target": "mask", "filter": "blur", "radius": 16}},
+    {"id": "effect.add.fill", "params": {"target": "mask", "procedural": "grunge", "scale": 7, "seed": 21, "blend": "multiply"}},
+    {"id": "effect.add.levels", "params": {"target": "mask", "inLow": 0.0, "inHigh": 0.25, "clamp": true}}
   ]
 }
