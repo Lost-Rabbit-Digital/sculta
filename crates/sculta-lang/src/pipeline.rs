@@ -1304,7 +1304,7 @@ fn allowed_pipe_kwargs(op_name: &str) -> Option<&'static [&'static str]> {
             "points", "width", "w", "smooth", "color", "metallic", "m", "roughness", "r", "opacity", "atlas", "mat",
         ],
         "mask" => &["name", "invert", "amount", "scale", "seed", "mat"],
-        "retopo" => &["faces", "iterations", "crease", "quads", "loops"],
+        "retopo" => &["faces", "iterations", "crease", "quads", "loops", "denoise", "fill_holes", "min_shell"],
         "bisect" => &["normal", "offset", "clear_inner"],
         "group" => &["path", "name", "pivot"],
         "blend" => &["other", "k", "radius", "smooth", "voxel_size", "voxel"],
@@ -5857,10 +5857,15 @@ impl<'a> Parser<'a> {
                     let mut groups = vec![0u64; mesh.faces.len()];
                     let mut paths = Vec::new();
                     if let Some(v) = kw.get("seams") {
-                        let shape = || format!("{ctx}: seams is a list of planes (x, y, z, nx, ny, nz), up to 32, and edge paths [(x, y, z), ...]");
+                        let shape = || format!("{ctx}: seams is a list of planes (x, y, z, nx, ny, nz), up to 32, edge paths [(x, y, z), ...] and edge selectors \"sharp:40\"");
                         let Val::List(items) = v else { return Err(shape()) };
                         let mut bit = 0;
                         for item in items {
+                            // A string picks edges by name: "sharp:40", "top_rim", "between(top,sides)".
+                            if let Val::Str(selector) | Val::BareAxis(selector) = item {
+                                paths.push(sculta_core::uv::seam_selector_edges(&mesh, selector).map_err(|e| format!("{ctx}: {e}"))?);
+                                continue;
+                            }
                             let Val::List(numbers) = item else { return Err(shape()) };
                             // A list of points is a path over edges; a list of numbers is a plane.
                             if matches!(numbers.first(), Some(Val::List(_))) {
@@ -5874,10 +5879,17 @@ impl<'a> Parser<'a> {
                             let n: Vec<f64> = numbers.iter().map(|x| x.as_num(&ctx)).collect::<Result<_, _>>()?;
                             let [x, y, z, nx, ny, nz] = n[..] else { return Err(shape()) };
                             let (point, across) = (Vec3::new(x, y, z), Vec3::new(nx, ny, nz));
+                            let mut beyond = 0;
                             for (fi, group) in groups.iter_mut().enumerate() {
                                 if (mesh.face_centroid(fi) - point).dot(across) > 0.0 {
                                     *group |= 1 << bit;
+                                    beyond += 1;
                                 }
+                            }
+                            if beyond == 0 || beyond == mesh.faces.len() {
+                                self.scene.push_warning(format!(
+                                    "{ctx}: seam plane ({x}, {y}, {z}, {nx}, {ny}, {nz}) has every face on one side, so it cuts nothing"
+                                ));
                             }
                             bit += 1;
                         }
@@ -5944,6 +5956,15 @@ impl<'a> Parser<'a> {
                 if let Some(v) = kw.get("quads") {
                     opts.quads = v.as_bool(&ctx)?;
                 }
+                if let Some(v) = kw.get("denoise") {
+                    opts.denoise = whole_count(v.as_num(&ctx)?, &ctx)?;
+                }
+                if let Some(v) = kw.get("fill_holes") {
+                    opts.fill_holes = whole_count(v.as_num(&ctx)?, &ctx)?;
+                }
+                if let Some(v) = kw.get("min_shell") {
+                    opts.min_shell = v.as_num(&ctx)?;
+                }
                 if let Some(v) = kw.get("loops") {
                     let shape = || format!("{ctx}: loops is a list of (x, y, z, nx, ny, nz): a point on the loop and the direction through it");
                     let Val::List(items) = v else { return Err(shape()) };
@@ -5963,6 +5984,18 @@ impl<'a> Parser<'a> {
                     report.max_deviation,
                     report.mean_deviation
                 ));
+                if opts.denoise > 0 || opts.fill_holes > 0 || opts.min_shell > 0.0 {
+                    self.scene.push_note(format!(
+                        "retopo: {} stray shell(s) dropped, {} hole(s) filled, denoise={}; deviation is from the cleaned surface",
+                        report.cleaned.shells_dropped, report.cleaned.holes_filled, opts.denoise
+                    ));
+                }
+                if report.triangles > opts.faces * 3 / 2 {
+                    self.scene.push_warning(format!(
+                        "{ctx}: {} triangles, well over faces={}: sharp edges, borders or material lines hold them. On a noisy scan try denoise=4, fill_holes=, min_shell= or a higher crease=",
+                        report.triangles, opts.faces
+                    ));
+                }
                 Ok(out)
             }
             "uv_project" => {

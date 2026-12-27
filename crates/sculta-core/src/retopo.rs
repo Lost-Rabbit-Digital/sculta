@@ -8,6 +8,7 @@
 
 use crate::math::Vec3;
 use crate::mesh::{PolyMesh, Tag};
+use crate::retopo_clean::{self, Cleaned};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Clone)]
@@ -21,11 +22,26 @@ pub struct RetopoOptions {
     pub quads: bool,
     /// Planes `(point, normal)` to run an edge loop along, for joints that have to bend.
     pub loops: Vec<(Vec3, Vec3)>,
+    /// Rounds of crease-keeping noise removal before rebuilding, for scans (0 = none).
+    pub denoise: usize,
+    /// Close open loops of at most this many edges first (0 = none).
+    pub fill_holes: usize,
+    /// Drop connected pieces with less than this part of the largest one's area (0 = keep all).
+    pub min_shell: f64,
 }
 
 impl Default for RetopoOptions {
     fn default() -> Self {
-        Self { faces: 2000, iterations: 6, crease_deg: 40.0, quads: false, loops: Vec::new() }
+        Self {
+            faces: 2000,
+            iterations: 6,
+            crease_deg: 40.0,
+            quads: false,
+            loops: Vec::new(),
+            denoise: 0,
+            fill_holes: 0,
+            min_shell: 0.0,
+        }
     }
 }
 
@@ -37,6 +53,8 @@ pub struct RetopoReport {
     /// Largest distance between the two surfaces, sampled both ways, in model units.
     pub max_deviation: f64,
     pub mean_deviation: f64,
+    /// What the clean-up options did. Deviations are measured from the cleaned surface.
+    pub cleaned: Cleaned,
 }
 
 type Edge = (usize, usize);
@@ -605,6 +623,18 @@ impl Attributes {
     }
 }
 
+/// A scan's triangles are too uneven to filter, so even them out first, with no creases to hold them.
+fn regularise(mesh: &PolyMesh, faces: usize) -> Result<PolyMesh, String> {
+    // Four times the budget, so the pre-pass keeps more detail than the result can.
+    let even = RetopoOptions {
+        faces: (faces.max(2000) * 4).min(200_000),
+        iterations: 8,
+        crease_deg: 180.0,
+        ..RetopoOptions::default()
+    };
+    Ok(retopo(mesh, &even)?.0)
+}
+
 /// Rebuild `mesh` to about `opts.faces` triangles.
 pub fn retopo(mesh: &PolyMesh, opts: &RetopoOptions) -> Result<(PolyMesh, RetopoReport), String> {
     if !(8..=200_000).contains(&opts.faces) {
@@ -613,6 +643,26 @@ pub fn retopo(mesh: &PolyMesh, opts: &RetopoOptions) -> Result<(PolyMesh, Retopo
     if !(1..=30).contains(&opts.iterations) || !(opts.crease_deg > 0.0 && opts.crease_deg <= 180.0) {
         return Err("retopo: iterations must be 1 to 30 and crease above 0 up to 180 degrees".into());
     }
+    if opts.denoise > 20 || !(0.0..1.0).contains(&opts.min_shell) {
+        return Err("retopo: denoise must be 0 to 20 and min_shell 0 up to below 1".into());
+    }
+    // Report the triangles that came in, not what the clean-up made of them.
+    let given: usize = mesh.faces.iter().map(|f| f.verts.len().saturating_sub(2)).sum();
+    let tidied;
+    let mut cleaned = Cleaned::default();
+    let tidied_input = opts.denoise > 0 || opts.fill_holes > 0 || opts.min_shell > 0.0;
+    let mesh = if tidied_input {
+        let (mut ready, done) = retopo_clean::clean(mesh, opts.fill_holes, opts.min_shell);
+        cleaned = done;
+        if opts.denoise > 0 {
+            ready = regularise(&ready, opts.faces)?;
+            retopo_clean::denoise(&mut ready, opts.denoise);
+        }
+        tidied = ready;
+        &tidied
+    } else {
+        mesh
+    };
     let mut work = Work {
         pos: mesh.verts.clone(),
         tris: Vec::new(),
@@ -814,9 +864,10 @@ pub fn retopo(mesh: &PolyMesh, opts: &RetopoOptions) -> Result<(PolyMesh, Retopo
     let report = RetopoReport {
         triangles: work.live,
         quads: partner.len(),
-        source_triangles,
+        source_triangles: if tidied_input { given } else { source_triangles },
         max_deviation: distances.iter().copied().fold(0.0, f64::max),
         mean_deviation: distances.iter().sum::<f64>() / distances.len().max(1) as f64,
+        cleaned,
     };
     Ok((out, report))
 }

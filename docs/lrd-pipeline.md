@@ -120,6 +120,13 @@ largest and mean distance from the source. `loops=[(x,y,z, nx,ny,nz), ...]` runs
 point across a direction, for a joint that has to bend. Very thin features need a budget high enough to
 resolve them.
 
+A raw scan has noise that reads as sharp edges, so the budget is badly missed (a warning says so), and it
+often has holes and stray scraps. `load("scan.obj") | retopo(faces=4000, denoise=3, fill_holes=64,
+min_shell=0.01)` drops pieces under 1% of the largest one's area, closes open loops of up to 64 edges and
+takes out the noise first (load with `strict` off if the scan is open). `denoise` (1 to 20 rounds) also
+rounds off real edges and bevels about as fine as the noise, so leave it off for a clean model. The reported
+deviation is then measured from the cleaned surface, not from the scan.
+
 Thin shells (a cup or helmet made with `shell`) keep each side on its own surface: a vertex only snaps to
 source faces facing its way, so the inside and outside walls don't trade places. A curved wall still
 self-intersects if its edges sag across the gap: an edge of length `L` on a curve of radius `R` sags
@@ -162,6 +169,12 @@ or more edges to open inside a surface. If the chart still folds or overlaps its
 warning says so. Both kinds mix in one list.
 On a long closed tube (a leg), take the seam most of the way to the closed end: a short slit leaves that
 end crushed to a speck in the map, or cuts the chart into pieces.
+
+A `seams` entry may also be a string: the edge selectors `bevel` takes. `"sharp:40"` cuts every fold of 40
+degrees or more, `"top_rim"`, `"vertical"` and `"seam"` (the line a boolean left) pick those edges, and
+`"between(tag:a,tag:b)"` cuts where two tags meet at a fold of 2 degrees or more (on a flat surface use
+`islands=["tag:a"]`). A selector that matches no edge between two faces is an error, and a plane with every
+face on one side is a warning.
 
 ## Baking a room's lighting
 

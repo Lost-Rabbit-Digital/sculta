@@ -2,6 +2,7 @@
 
 #![allow(clippy::unwrap_used, reason = "test helpers outside #[test] functions unwrap too")]
 
+use sculta_core::math::Vec3;
 use sculta_core::PolyMesh;
 use sculta_core::Scene;
 use sculta_lang::{eval_script_typed, Dialect};
@@ -228,4 +229,67 @@ fn a_dense_chart_that_must_be_cut_stays_in_few_pieces() {
     let cup = part(&script);
     assert!(charts(&cup) <= 8, "{}", charts(&cup));
     assert_eq!(flipped(&cup), 0);
+}
+
+/// The edges of a unit box, told apart by where their ends are.
+fn box_edges(mesh: &PolyMesh, wanted: impl Fn(Vec3, Vec3) -> bool) -> std::collections::BTreeSet<(usize, usize)> {
+    let mut out = std::collections::BTreeSet::new();
+    for face in &mesh.faces {
+        let n = face.verts.len();
+        for k in 0..n {
+            let (a, b) = (face.verts[k], face.verts[(k + 1) % n]);
+            if wanted(mesh.verts[a], mesh.verts[b]) {
+                out.insert((a.min(b), a.max(b)));
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn an_edge_selector_picks_a_seam() {
+    // Top rim and the four uprights: a lid and a cross-shaped net.
+    let net = part(r#"a = box(1,1,1) | unwrap(seams=["between(top,sides)", "vertical"])"#);
+    let lid = |a: Vec3, b: Vec3| a.z > 0.0 && b.z > 0.0;
+    let upright = |a: Vec3, b: Vec3| (a.z - b.z).abs() > 0.5;
+    assert_eq!(charts(&net), 2);
+    assert_eq!(open_edges(&net), box_edges(&net, |a, b| lid(a, b) || upright(a, b)));
+    assert_eq!(open_edges(&net).len(), 8);
+    assert_clean(&net);
+}
+
+#[test]
+fn a_crease_angle_picks_every_fold_above_it() {
+    let all = part(r#"a = box(1,1,1) | unwrap(seams=["sharp:60"])"#);
+    assert_eq!((charts(&all), open_edges(&all).len()), (6, 12));
+    // The sides of a 16-sided cylinder fold by 22.5 degrees, its rims by 90: only the rims are cut.
+    let rims = part(r#"a = cyl(0.5, 1, segs=16) | unwrap(seams=["sharp:40", [(0.5, 0, -0.5), (0.5, 0, 0.5)]])"#);
+    assert_eq!(charts(&rims), 3);
+    assert_eq!(open_edges(&rims).len(), 33);
+    assert_clean(&rims);
+}
+
+#[test]
+fn a_tag_border_picks_a_seam_and_the_result_repeats() {
+    let borders = r#""between(tag:cap_start,sides)", "between(tag:cap_end,sides)""#;
+    let script = format!("a = tube([(0,0,0),(0,0,1)], r=0.3, segs=12) | unwrap(seams=[{borders}, [(0,0.3,0), (0,0.3,1)]])");
+    let (x, y) = (part(&script), part(&script));
+    assert_eq!(charts(&x), 3);
+    assert_eq!(open_edges(&x).len(), 25);
+    for (a, b) in x.faces.iter().zip(&y.faces) {
+        assert_eq!(a.uvs, b.uvs);
+    }
+}
+
+#[test]
+fn a_selector_or_plane_that_matches_nothing_says_so() {
+    let err = |seam: &str| eval(&format!("a = box(1,1,1) | unwrap(seams=[{seam}])")).err().unwrap();
+    assert!(err(r#""between(top,bottom)""#).contains("matches no edge"));
+    assert!(err(r#""boundary""#).contains("matches no edge"));
+    assert!(err(r#""sharp:120""#).contains("matches no edge"));
+    assert!(err(r#""wobbly""#).contains("unknown edge selector"));
+    let (_, lines) = eval("a = box(1,1,1) | unwrap(seams=[(0, 0, 5, 0, 0, 1)])").unwrap();
+    assert!(lines.iter().any(|l| l.contains("has every face on one side")), "{lines:?}");
+    let (_, lines) = eval("a = box(1,1,1) | unwrap(seams=[(0, 0, 0, 0, 0, 1)])").unwrap();
+    assert!(!lines.iter().any(|l| l.contains("has every face on one side")), "{lines:?}");
 }
