@@ -120,6 +120,13 @@ largest and mean distance from the source. `loops=[(x,y,z, nx,ny,nz), ...]` runs
 point across a direction, for a joint that has to bend. Very thin features need a budget high enough to
 resolve them.
 
+A raw scan has noise that reads as sharp edges, so the budget is badly missed (a warning says so), and it
+often has holes and stray scraps. `load("scan.obj") | retopo(faces=4000, denoise=3, fill_holes=64,
+min_shell=0.01)` drops pieces under 1% of the largest one's area, closes open loops of up to 64 edges and
+takes out the noise first (load with `strict` off if the scan is open). `denoise` (1 to 20 rounds) also
+rounds off real edges and bevels about as fine as the noise, so leave it off for a clean model. The reported
+deviation is then measured from the cleaned surface, not from the scan.
+
 Thin shells (a cup or helmet made with `shell`) keep each side on its own surface: a vertex only snaps to
 source faces facing its way, so the inside and outside walls don't trade places. A curved wall still
 self-intersects if its edges sag across the gap: an edge of length `L` on a curve of radius `R` sags

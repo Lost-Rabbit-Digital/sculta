@@ -1304,7 +1304,7 @@ fn allowed_pipe_kwargs(op_name: &str) -> Option<&'static [&'static str]> {
             "points", "width", "w", "smooth", "color", "metallic", "m", "roughness", "r", "opacity", "atlas", "mat",
         ],
         "mask" => &["name", "invert", "amount", "scale", "seed", "mat"],
-        "retopo" => &["faces", "iterations", "crease", "quads", "loops"],
+        "retopo" => &["faces", "iterations", "crease", "quads", "loops", "denoise", "fill_holes", "min_shell"],
         "bisect" => &["normal", "offset", "clear_inner"],
         "group" => &["path", "name", "pivot"],
         "blend" => &["other", "k", "radius", "smooth", "voxel_size", "voxel"],
@@ -5956,6 +5956,15 @@ impl<'a> Parser<'a> {
                 if let Some(v) = kw.get("quads") {
                     opts.quads = v.as_bool(&ctx)?;
                 }
+                if let Some(v) = kw.get("denoise") {
+                    opts.denoise = whole_count(v.as_num(&ctx)?, &ctx)?;
+                }
+                if let Some(v) = kw.get("fill_holes") {
+                    opts.fill_holes = whole_count(v.as_num(&ctx)?, &ctx)?;
+                }
+                if let Some(v) = kw.get("min_shell") {
+                    opts.min_shell = v.as_num(&ctx)?;
+                }
                 if let Some(v) = kw.get("loops") {
                     let shape = || format!("{ctx}: loops is a list of (x, y, z, nx, ny, nz): a point on the loop and the direction through it");
                     let Val::List(items) = v else { return Err(shape()) };
@@ -5975,6 +5984,18 @@ impl<'a> Parser<'a> {
                     report.max_deviation,
                     report.mean_deviation
                 ));
+                if opts.denoise > 0 || opts.fill_holes > 0 || opts.min_shell > 0.0 {
+                    self.scene.push_note(format!(
+                        "retopo: {} stray shell(s) dropped, {} hole(s) filled, denoise={}; deviation is from the cleaned surface",
+                        report.cleaned.shells_dropped, report.cleaned.holes_filled, opts.denoise
+                    ));
+                }
+                if report.triangles > opts.faces * 3 / 2 {
+                    self.scene.push_warning(format!(
+                        "{ctx}: {} triangles, well over faces={}: sharp edges, borders or material lines hold them. On a noisy scan try denoise=4, fill_holes=, min_shell= or a higher crease=",
+                        report.triangles, opts.faces
+                    ));
+                }
                 Ok(out)
             }
             "uv_project" => {

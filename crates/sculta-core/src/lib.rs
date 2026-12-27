@@ -45,6 +45,7 @@ pub mod paint;
 pub mod primitives;
 pub mod remesh;
 pub mod retopo;
+pub mod retopo_clean;
 pub mod render;
 pub mod rig;
 pub mod rig_export;
