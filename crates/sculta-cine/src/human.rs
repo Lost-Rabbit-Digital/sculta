@@ -376,6 +376,7 @@ fn material(name: String, path: Option<&Path>, looks: &str) -> Result<Mat, Strin
         transmission: 0.0,
         ior: 1.5,
         flesh: None,
+        fuzz: None,
     };
     let Some(path) = path else { return Ok(mat) };
     let text = read(path)?;

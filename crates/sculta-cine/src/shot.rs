@@ -673,6 +673,9 @@ pub struct MatOverride {
     /// Weathering laid over the colour: streaks and grime.
     #[serde(default)]
     pub wear: Option<Wear>,
+    /// Short fibres standing on it, as on a soft toy (default style).
+    #[serde(default)]
+    pub fuzz: Option<crate::fuzz::Fuzz>,
     /// Photo textures tiled over the surface; the first is the bottom one.
     #[serde(default)]
     pub tiles: Vec<Tile>,
@@ -1473,6 +1476,9 @@ impl Shot {
             }
             if m.tiles.iter().any(|t| t.across() <= 0.0 || t.bump < 0.0 || !(0.0..=t.size.unwrap_or(f32::MAX)).contains(&t.depth) || t.tint.iter().any(|&c| c < 0.0) || !(0.0..=1.0).contains(&t.saturation)) {
                 return Err(format!("material {name}: tiles need a size above 0, a depth from 0 to that size, a saturation from 0 to 1, and bump and tint of 0 or more"));
+            }
+            if let Some(f) = &m.fuzz {
+                f.check().map_err(|e| format!("material {name}: {e}"))?;
             }
             if let Some(w) = &m.wear {
                 if !(0.0..=1.0).contains(&w.streaks) || !(0.0..=1.0).contains(&w.strength) || w.streak_scale <= 0.0 || w.corners < 0.0 {

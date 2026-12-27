@@ -665,7 +665,7 @@ pub struct Surface {
 /// Direction to `l` from `p` and the light arriving from it, before shadows and the
 /// surface's angle; none where it is too faint to show (`peak` bounds the highlight).
 #[inline]
-fn arriving(l: &FrameLight, p: V3, peak: f32) -> Option<(V3, V3)> {
+pub(crate) fn arriving(l: &FrameLight, p: V3, peak: f32) -> Option<(V3, V3)> {
     Some(if l.point {
         let d = sub(l.vec, p);
         let r2 = dot(d, d).max(1e-4);

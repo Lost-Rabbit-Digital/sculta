@@ -201,6 +201,9 @@ pub(crate) fn mat_hash(m: &crate::Mat) -> u64 {
     if let Some(w) = &m.wear {
         h.text(&format!("{w:?}"));
     }
+    if let Some(z) = &m.fuzz {
+        h.text(&format!("{z:?}"));
+    }
     if m.alpha_mode != crate::AlphaMode::Opaque {
         h.text(&format!("{:?}", m.alpha_mode));
     }

@@ -17,6 +17,7 @@ pub mod eye;
 mod fibre;
 pub mod fight;
 pub mod flesh;
+pub mod fuzz;
 pub mod human;
 pub mod light;
 pub mod keys;
@@ -77,6 +78,8 @@ pub struct Mat {
     pub ior: f32,
     /// Skin that light wanders through (photoreal style).
     pub flesh: Option<std::sync::Arc<flesh::Flesh>>,
+    /// Short fibres standing on it (default style).
+    pub fuzz: Option<fuzz::Fuzz>,
 }
 
 /// How a material uses its base colour image's alpha (glTF `alphaMode`).
@@ -131,7 +134,7 @@ pub struct Part {
     /// Model-space bounds.
     pub lo: V3,
     pub hi: V3,
-    /// Where the corners are when the part is not posed, for skin that stretches (photoreal style).
+    /// Where the corners are when the part is not posed, for skin that stretches (photoreal style) and for `fuzz`.
     pub rest: Option<std::sync::Arc<Vec<V3>>>,
     /// Per triangle of a part with skin: whether it lines a hollow, see [`flesh`].
     pub hollow: Option<std::sync::Arc<Vec<bool>>>,
@@ -260,6 +263,7 @@ impl Scene {
                 transmission: m.transmission.clamp(0.0, 1.0),
                 ior: m.ior.max(1.0),
                 flesh: None,
+                fuzz: None,
             });
         }
         if mesh.materials.is_empty() {
@@ -283,6 +287,7 @@ impl Scene {
                 transmission: 0.0,
                 ior: 1.5,
                 flesh: None,
+                fuzz: None,
             });
         }
         let nmat = mesh.materials.len().max(1) as u32;
@@ -620,6 +625,7 @@ fn load_scene_as(shot: &Shot, root: &Path, at_rest: bool) -> Result<Scene, Strin
             mat.tiles = o.tiles.iter().filter_map(laid).collect();
             mat.fade = o.fade.clone();
             mat.wear = o.wear.clone();
+            mat.fuzz = o.fuzz.clone();
             if let Some(a) = o.alpha {
                 mat.alpha = a;
             }
@@ -679,6 +685,13 @@ fn load_scene_as(shot: &Shot, root: &Path, at_rest: bool) -> Result<Scene, Strin
     }
     let mut k = keep.iter();
     scene.parts.retain(|_| *k.next().unwrap_or(&true));
+    for p in &scene.posed {
+        let part = &scene.parts[p.part];
+        if part.tri_mat.iter().any(|&m| scene.mats[m as usize].fuzz.is_some()) {
+            let rest = skin::resting(p, part);
+            std::sync::Arc::make_mut(&mut scene.parts[p.part]).rest = Some(std::sync::Arc::new(rest));
+        }
+    }
     if let Some(real) = shot.real.as_ref().filter(|_| !at_rest) {
         flesh::attach(&mut scene, &real.skin)?;
         for (who, made) in &people {
@@ -808,9 +821,14 @@ struct Target {
     rows: std::ops::Range<usize>,
     /// Reciprocal view depth; 0 is empty.
     inv_z: Vec<f32>,
+    /// The nearest that any sub-frame has had there, for the focus blur.
+    near: Vec<f32>,
     /// Global triangle index + 1; 0 is background.
     id: Vec<u32>,
     bary: Vec<[f32; 2]>,
+    /// The copy of a fuzzy surface shown (0: the surface itself), and the one being drawn.
+    layer: Vec<u8>,
+    drawing: u8,
     /// With the PS1 look: the barycentrics that textures are read with.
     uv_bary: Vec<[f32; 2]>,
     /// Scratch: view-space corners of the part being drawn, and the same projected to `[x, y, 1/z]`.
@@ -844,10 +862,13 @@ impl Target {
         self.inv_z.resize(n, 0.0);
         self.id.resize(n, 0);
         self.bary.resize(n, [0.0; 2]);
+        self.layer.resize(n, 0);
         self.uv_bary.resize(n, [0.0; 2]);
         self.hdr.resize(n, [0.0; 3]);
         self.accum.clear();
         self.accum.resize(n, [0.0; 3]);
+        self.near.clear();
+        self.near.resize(n, 0.0);
     }
 
     /// Buffer indices of the rows to shade.
@@ -863,6 +884,7 @@ struct Canvas {
     bands: Vec<Target>,
     hdr: Vec<V3>,
     inv_z: Vec<f32>,
+    near: Vec<f32>,
     rgb: Vec<u8>,
     bloom: Vec<Vec<V3>>,
     dof: Vec<V3>,
@@ -882,6 +904,7 @@ impl Canvas {
             bands: (0..bands).map(|_| Target::default()).collect(),
             hdr: vec![[0.0; 3]; w * h],
             inv_z: vec![0.0; w * h],
+            near: vec![0.0; w * h],
             rgb: vec![0; w * h * 3],
             bloom: Vec::new(),
             dof: Vec::new(),
@@ -1029,6 +1052,13 @@ impl Welded {
             Vec::new()
         };
         Welded { verts, tris, clusters, src }
+    }
+
+    /// The triangles in runs `first..last`, with the ball round each where it is known.
+    fn runs(&self) -> impl Iterator<Item = (usize, usize, Option<(V3, f32)>)> + '_ {
+        let whole = self.clusters.is_empty().then_some((0, self.tris.len(), None));
+        let some = self.clusters.iter().map(|c| (c.first as usize, (c.first as usize + CLUSTER).min(self.tris.len()), Some((c.center, c.radius))));
+        whole.into_iter().chain(some)
     }
 
     /// Weld every part, on all cores.
@@ -1288,7 +1318,7 @@ impl<'a> Renderer<'a> {
         let count = t.bands.len();
         // Each band draws itself, then hands its rows to the frame.
         let mut jobs = Vec::with_capacity(count);
-        let (mut hdr, mut inv_z) = (&mut t.hdr[..], &mut t.inv_z[..]);
+        let (mut hdr, mut inv_z, mut near) = (&mut t.hdr[..], &mut t.inv_z[..], &mut t.near[..]);
         let mut layer = &mut t.smear.cells[..];
         for (i, band) in t.bands.iter_mut().enumerate() {
             // Edges fall between strips, so no strip's shared shading is split.
@@ -1297,15 +1327,16 @@ impl<'a> Renderer<'a> {
             let rows = edge(i)..edge(i + 1);
             let (a, rest) = hdr.split_at_mut(rows.len() * w);
             let (b, rest_z) = inv_z.split_at_mut(rows.len() * w);
-            (hdr, inv_z) = (rest, rest_z);
+            let (n, rest_near) = near.split_at_mut(rows.len() * w);
+            (hdr, inv_z, near) = (rest, rest_z, rest_near);
             let (c, rest_l) = layer.split_at_mut(if smooth { rows.len() * w } else { 0 });
             layer = rest_l;
-            jobs.push((band, rows, a, b, c));
+            jobs.push((band, rows, a, (b, n), c));
         }
         let jobs = std::sync::Mutex::new(jobs);
         let work = || loop {
             let job = jobs.lock().ok().and_then(|mut j| j.pop());
-            let Some((band, rows, hdr, inv_z, layer)) = job else { return };
+            let Some((band, rows, hdr, (inv_z, near), layer)) = job else { return };
             band.fit(w, h, rows, margin);
             self.render_band(&frame, band, layer);
             let span = band.span();
@@ -1313,7 +1344,8 @@ impl<'a> Renderer<'a> {
             for (c, a) in hdr.iter_mut().zip(&band.accum[span.clone()]) {
                 *c = scale(*a, inv);
             }
-            inv_z.copy_from_slice(&band.inv_z[span]);
+            inv_z.copy_from_slice(&band.inv_z[span.clone()]);
+            near.copy_from_slice(&band.near[span]);
             if smooth {
                 if let Ok(mut all) = spilled.lock() {
                     all.append(&mut band.smear.spill);
@@ -1342,8 +1374,8 @@ impl<'a> Renderer<'a> {
         let moment = self.shot.moment(f);
         let (cam, now) = (self.shot.camera_at(moment.cut), moment.at);
         if let (Some(focus), Some(aperture)) = (&cam.focus, &cam.aperture) {
-            // Depth is the last sub-frame's, within a pixel of the average.
-            atmos::depth_of_field(&mut t.hdr, &t.inv_z, w, h, frame.mid.view.focal, focus.at(now), aperture.at(now), &mut t.dof, threads);
+            // Depth is the last sub-frame's, within a pixel of the average unless things move fast.
+            atmos::depth_of_field(&mut t.hdr, &t.inv_z, &t.near, w, h, frame.mid.view.focal, focus.at(now), aperture.at(now), &mut t.dof, threads);
         }
         t.rgb.resize(3 * w * h, 0);
         self.resolve(t, f, now, frame.look.exposure, threads);
@@ -1382,13 +1414,16 @@ impl<'a> Renderer<'a> {
             self.translucent_pass(view, s, &frame.lights, &frame.look, t);
             particle_pass(view, &s.puffs, &self.scene.sheets, &frame.lights, &frame.look, if smooth { frame.gap } else { 0.0 }, t);
             t.time.lap(Stage::Translucent, &mut clock);
+            let span = t.span();
             if smooth {
                 self.smear(frame, k, view, cells, t);
             } else {
-                let span = t.span();
-                for (a, c) in t.accum[span.clone()].iter_mut().zip(&t.hdr[span]) {
+                for (a, c) in t.accum[span.clone()].iter_mut().zip(&t.hdr[span.clone()]) {
                     *a = add(*a, *c);
                 }
+            }
+            for (a, z) in t.near[span.clone()].iter_mut().zip(&t.inv_z[span]) {
+                *a = a.max(*z);
             }
             t.time.lap(Stage::Post, &mut clock);
         }
@@ -1514,7 +1549,57 @@ impl<'a> Renderer<'a> {
             }
             t.vs = vs;
             t.ps = ps;
+            if !faded && self.shot.retro.is_none() && part.tri_mat.iter().any(|&m| self.scene.mats[m as usize].fuzz.is_some()) {
+                self.draw_fuzz(view, s, pi, to_view, t);
+            }
         }
+    }
+
+    /// Draw the fibres on part `pi`: copies of its fuzzy triangles further and further out,
+    /// each only where a fibre reaches it. `to_view` takes model space to view space.
+    fn draw_fuzz(&self, view: &View, s: &Sub, pi: usize, to_view: impl Fn(V3) -> V3, t: &mut Target) {
+        let (part, x) = (s.part(self.scene, pi), &s.xf[pi]);
+        let rest = part.rest.as_deref().unwrap_or(&part.pos);
+        let geo = &self.welded[pi];
+        let (cx, cy) = (view.cx, view.cy + t.top as f32);
+        let proj = |p: V3| {
+            let iz = 1.0 / p[2];
+            [cx + p[0] * view.focal * iz, cy - p[1] * view.focal * iz, iz]
+        };
+        let moved = s.bend.get(pi).copied().unwrap_or(0.0);
+        for (first, last, ball) in geo.runs() {
+            let longest = (first..last).filter_map(|ti| self.scene.mats[part.tri_mat[ti] as usize].fuzz.as_ref()).map(|f| f.length).fold(0.0, f32::max);
+            if longest == 0.0 || ball.is_some_and(|(c, r)| !ball_reaches_rows(view, x, c, r + moved + longest, t.h)) {
+                continue;
+            }
+            for ti in first..last {
+                let mat = &self.scene.mats[part.tri_mat[ti] as usize];
+                let Some(fuzz) = mat.fuzz.as_ref().filter(|_| !mat.is_translucent()) else { continue };
+                let k = 3 * ti;
+                // All corners at one spot go the same way, so the copies stay closed.
+                let at = geo.tris[ti].map(|v| {
+                    let c = geo.src[v as usize] as usize;
+                    let foot = to_view(part.pos[c]);
+                    (foot, scale(sub(to_view(add(part.pos[c], part.nrm[c])), foot), fuzz.length))
+                });
+                let near = at.iter().map(|a| a.0[2]).fold(f32::MAX, f32::min) - fuzz.length * x.scale;
+                // Shorter than a third of a pixel, they would only cost time.
+                if near < view.near || at[0].0[2] > view.far || fuzz.length * x.scale * view.focal < 0.33 * near {
+                    continue;
+                }
+                let id = self.tri_base[pi] + ti as u32 + 1;
+                let one = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+                // From the tips down: what they hide need not be worked out.
+                for layer in (1..=fuzz.layers).rev() {
+                    let up = layer as f32 / fuzz.layers as f32;
+                    t.drawing = layer as u8;
+                    raster(t, at.map(|(foot, out)| proj(add(foot, scale(out, up)))), one, id, mat.double_sided, |w| {
+                        fuzz.stands(add(add(scale(rest[k], w[0]), scale(rest[k + 1], w[1])), scale(rest[k + 2], w[2])), up)
+                    });
+                }
+            }
+        }
+        t.drawing = 0;
     }
 
     /// Draw triangle `ti` (corners `tri`, already in view space `vs` and on
@@ -1758,10 +1843,23 @@ impl<'a> Renderer<'a> {
     /// Ambient and direct light at a point of triangle `ti` of part `pi`, emission left out,
     /// and whether the surface is seen side-on there (where Fresnel swings fastest).
     #[expect(clippy::too_many_arguments, reason = "one call site; the inputs are independent")]
-    fn surface(&self, view: &View, s: &Sub, frame: &Frame, pi: usize, ti: usize, bary: [f32; 2], textured_at: [f32; 2], ray: V3) -> (V3, V3, bool) {
+    fn surface(&self, view: &View, s: &Sub, frame: &Frame, pi: usize, ti: usize, bary: [f32; 2], textured_at: [f32; 2], ray: V3, layer: u8) -> (V3, V3, bool) {
         let (p, n, surf) = self.spot(view, s, &frame.look, pi, ti, bary, textured_at, ray);
         let v = scale(ray, -1.0);
-        let (mut a, d) = light::shade(&surf, p, n, v, &frame.lights, frame.look.ambient);
+        let part = s.part(self.scene, pi);
+        let (mut a, d, surf) = match &self.scene.mats[part.tri_mat[ti] as usize].fuzz {
+            Some(fuzz) => {
+                let (r, k) = (&part.rest.as_deref().unwrap_or(&part.pos)[3 * ti..][..3], bary);
+                let rest = add(add(scale(r[0], 1.0 - k[0] - k[1]), scale(r[1], k[0])), scale(r[2], k[1]));
+                let tuft = fuzz.tuft(rest, layer);
+                let (a, d) = fuzz.shade(&surf, &tuft, p, n, v, fuzz.length * s.xf[pi].scale, &frame.lights, frame.look.ambient);
+                (a, d, light::Surface { base: scale(surf.base, fuzz.tone(&tuft, n, v)), roughness: 1.0, ..surf })
+            }
+            None => {
+                let (a, d) = light::shade(&surf, p, n, v, &frame.lights, frame.look.ambient);
+                (a, d, surf)
+            }
+        };
         if let (Some(sky), Some(w)) = (&self.scene.sky.light, &self.shot.world) {
             let look = &frame.look;
             let soft = sky.on(&surf, n, v, look.ambient, |c, r| match &look.fog {
@@ -2002,6 +2100,8 @@ impl<'a> Renderer<'a> {
             let inv_z = t.inv_z[i];
             // The cell of the middle view this spot sits in, and its depth there.
             let cell = match moves.get(pi) {
+                // Every fibre is its own colour.
+                _ if self.scene.mats[self.scene.parts[pi].tri_mat[ti] as usize].fuzz.is_some() => None,
                 None | Some(Shift::Far) => None,
                 Some(Shift::None) => reuse::cell(t.w, i % t.w, i / t.w - t.rows.start, i / t.w + t.top, first).map(|c| (c, inv_z)),
                 Some(Shift::Slides(m)) => {
@@ -2039,7 +2139,7 @@ impl<'a> Renderer<'a> {
                 other => {
                     t.time.shaded += 1;
                     let (a, d, side_on) = match per_triangle {
-                        None => self.surface(view, s, frame, pi, ti, t.bary[i], textured_at, ray()),
+                        None => self.surface(view, s, frame, pi, ti, t.bary[i], textured_at, ray(), t.layer[i]),
                         Some(how) => {
                             let corners = t.lit.entry(id).or_insert_with(|| self.corner_light(how, view, s, &frame.lights, pi, ti));
                             let [b1, b2] = t.bary[i];
@@ -2211,6 +2311,7 @@ fn raster(t: &mut Target, p: [[f32; 3]; 3], b: [V3; 3], id: u32, double_sided: b
             t.inv_z[i] = iz;
             t.id[i] = id;
             t.bary[i] = [sb[1], sb[2]];
+            t.layer[i] = t.drawing;
         }
     }
 }
