@@ -359,6 +359,9 @@ impl Model<'_> {
             if mat.fade.is_some() {
                 notes.push(format!("material {}: `fade` is left out", mat.name));
             }
+            if mat.fuzz.is_some() {
+                notes.push(format!("material {}: `fuzz` is left out", mat.name));
+            }
             if mat.wear.as_ref().is_some_and(|w| w.corners > 0.0) {
                 notes.push(format!("material {}: wear in `corners` is left out", mat.name));
             }

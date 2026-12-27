@@ -317,15 +317,17 @@ impl FrameFog {
 }
 
 /// Blur what is off the focal plane. `focus` is the distance in focus and
-/// `aperture` the lens opening's diameter, both in metres.
+/// `aperture` the lens opening's diameter, both in metres. `near` is the nearest that anything
+/// came to the camera at each pixel while the shutter was open, `inv_z` where it ended.
 #[expect(clippy::too_many_arguments, reason = "one call site; the inputs are independent")]
-pub(crate) fn depth_of_field(hdr: &mut [V3], inv_z: &[f32], w: usize, h: usize, focal: f32, focus: f32, aperture: f32, scratch: &mut Vec<V3>, threads: usize) {
+pub(crate) fn depth_of_field(hdr: &mut [V3], inv_z: &[f32], near: &[f32], w: usize, h: usize, focal: f32, focus: f32, aperture: f32, scratch: &mut Vec<V3>, threads: usize) {
     if aperture <= 0.0 || focus <= 0.0 {
         return;
     }
     let max_coc = 0.025 * h as f32;
     // Blur radius in pixels; empty pixels are infinitely far.
-    let coc: Vec<f32> = inv_z.iter().map(|&iz| (0.5 * focal * aperture * (1.0 / focus - iz).abs()).min(max_coc)).collect();
+    let blur = |iz: f32| (0.5 * focal * aperture * (1.0 / focus - iz).abs()).min(max_coc);
+    let coc: Vec<f32> = inv_z.iter().map(|&iz| blur(iz)).collect();
     // Widest blur near each tile, so sharp pixels beside a blurred one still gather it.
     let tile = max_coc.ceil().max(1.0) as usize;
     let (tw, th) = (w.div_ceil(tile), h.div_ceil(tile));
@@ -336,6 +338,24 @@ pub(crate) fn depth_of_field(hdr: &mut [V3], inv_z: &[f32], w: usize, h: usize, 
             *t = t.max(coc[y * w + x]);
         }
     }
+    // How far each pixel's own colour spills. One on an outline is part of what is in front of
+    // it, whichever of the two its depth is from, and no blurrier than that: a sharp shape would
+    // otherwise send its bright edge out in rings. So is one that a moving shape has crossed.
+    let mut spill = coc.clone();
+    crate::post::par_rows(&mut spill, w, threads, |top, rows| {
+        for (y, row) in rows.chunks_exact_mut(w).enumerate().map(|(r, row)| (top + r, row)) {
+            for (x, out) in row.iter_mut().enumerate().filter(|(_, c)| **c > 0.6) {
+                let iz = inv_z[y * w + x];
+                for j in y.saturating_sub(2)..(y + 3).min(h) {
+                    for i in x.saturating_sub(2)..(x + 3).min(w) {
+                        if near[j * w + i] > iz {
+                            *out = out.min(blur(near[j * w + i]));
+                        }
+                    }
+                }
+            }
+        }
+    });
     scratch.clear();
     scratch.extend_from_slice(hdr);
     const N: usize = 48;
@@ -344,7 +364,7 @@ pub(crate) fn depth_of_field(hdr: &mut [V3], inv_z: &[f32], w: usize, h: usize, 
         let (s, c) = (k as f32 * GOLDEN).sin_cos();
         (c * r, s * r, r)
     });
-    let (scratch, coc, peak): (&[V3], &[f32], &[f32]) = (scratch, &coc, &peak);
+    let (scratch, coc, spill, peak): (&[V3], &[f32], &[f32], &[f32]) = (scratch, &coc, &spill, &peak);
     crate::post::par_rows(hdr, w, threads, |top, hdr| {
         for (y, row) in hdr.chunks_exact_mut(w).enumerate().map(|(r, row)| (top + r, row)) {
             for (x, out) in row.iter_mut().enumerate() {
@@ -365,7 +385,7 @@ pub(crate) fn depth_of_field(hdr: &mut [V3], inv_z: &[f32], w: usize, h: usize, 
                     let sy = (y as f32 + 0.5 + oy * reach).clamp(0.0, h as f32 - 1.0) as usize;
                     let q = sy * w + sx;
                     // What lies behind cannot spill further than this pixel's own blur.
-                    let spread = if inv_z[q] < inv_z[i] { coc[q].min(coc[i]) } else { coc[q] };
+                    let spread = if inv_z[q] < inv_z[i] { spill[q].min(coc[i]) } else { spill[q] };
                     let weight = (spread - r * reach + 0.5).clamp(0.0, 1.0);
                     // Samples the disc does not reach count as more of what is there.
                     let c = lerp(scale(acc, 1.0 / sum), scratch[q], weight);
