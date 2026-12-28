@@ -64,6 +64,7 @@ The arrows follow the workspace `Cargo.toml` dependencies: `sculta-cli` depends 
 | Model in millimeters/inches or clean up existing meshes | [How to work with units and process existing meshes](how-to/units-and-mesh-processing.md) |
 | Export transparent or transmissive materials to GLB | [How to export transparent materials to GLB](how-to/transparent-glb-materials.md) |
 | Render an animated camera track or turntable | [`sculta shot` reference](shot.md) |
+| Render 2D game sprites with a team mask and shadow | [`sculta sprite`](sprite.md) |
 | Use Sculta output in Godot 4.7 (LRD pipeline) | [Lost Rabbit Digital pipeline](lrd-pipeline.md) |
 | Export models, bending parts and clips for HellForge | [HellForge export](hellforge.md) |
 | Look up CLI flags, exit codes, and native vs WASM parity | [Reference: CLI (sculta and sculta)](reference/cli.md) |
@@ -127,7 +128,8 @@ Every file tracked under `docs/` (`git ls-files docs`):
 | [`how-to/embed-wasm-js.md`](how-to/embed-wasm-js.md) | Use the npm WASM package in Node.js, Bun, Deno, Workers, Edge, and browsers |
 | [`how-to/transparent-glb-materials.md`](how-to/transparent-glb-materials.md) | Export alpha-blended and transmissive GLB materials, with a two-sphere comparison |
 | [`how-to/units-and-mesh-processing.md`](how-to/units-and-mesh-processing.md) | Declare model units, then import, normalize, bisect, heal, or decimate existing meshes |
-| [`hellforge.md`](hellforge.md) | `sculta-hellforge`: script, skeleton file, model file and clip file of the HellForge export (this fork only) |
+| [`hellforge.md`](hellforge.md) | `sculta-hellforge`: script, skeleton file, model file and clip file of the HellForge export (by Echo-0-Code) |
+| [`sprite.md`](sprite.md) | `sculta sprite`: sprite, team mask and shadow PNGs from a job file, and `tools/sprite-bpy` (by Echo-0-Code) |
 | [`lrd-pipeline.md`](lrd-pipeline.md) | How Lost Rabbit Digital uses Sculta output in Godot 4.7 projects (fork-only) |
 | [`reference/apis.md`](reference/apis.md) | MCP tool schemas, the JS/TS/Edge API, and HTTP endpoints |
 | [`reference/cli.md`](reference/cli.md) | `sculta` and npm CLI flags, subcommands, exit codes, and native versus WASM parity |

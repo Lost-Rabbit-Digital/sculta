@@ -1309,10 +1309,6 @@ pub fn make_loft_ext(
     Ok(m)
 }
 
-/// Watertight thickened 3D parametric surface sheet built from a `rows x cols` grid of 3D points.
-/// When `wrap_u == false`, emits an open-edged curved cloth/panel/cape/canopy patch (genus 0)
-/// sealed cleanly along all four rims. When `wrap_u == true`, wraps seamlessly around the U
-/// columns to form a draped 3D mantle/poncho/skirt (genus 1) with arbitrary non-planar rims.
 /// Most points and most faces one [`make_mesh`] takes.
 pub const MESH_MAX: usize = 200_000;
 
@@ -1349,6 +1345,10 @@ pub fn make_mesh(points: &[Vec3], faces: &[Vec<usize>], op_id: u32) -> Result<Po
     Ok(mesh)
 }
 
+/// Watertight thickened 3D parametric surface sheet built from a `rows x cols` grid of 3D points.
+/// When `wrap_u == false`, emits an open-edged curved cloth/panel/cape/canopy patch (genus 0)
+/// sealed cleanly along all four rims. When `wrap_u == true`, wraps seamlessly around the U
+/// columns to form a draped 3D mantle/poncho/skirt (genus 1) with arbitrary non-planar rims.
 pub fn make_sheet(
     grid: &[Vec<Vec3>],
     thickness: f64,

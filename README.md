@@ -342,6 +342,13 @@ Contributions are welcome! Start here:
 
 ---
 
+## Credits
+
+- [wrong-nebula/sculta](https://github.com/wrong-nebula/sculta): the original Sculta, which this fork builds on.
+- [Echo-0-Code](https://github.com/Echo-0-Code/sculta): `sculta sprite` and `tools/sprite-bpy`, `mesh()`, transparent and ground-shadow camera renders, `sculta-hellforge`, and the fixes that stop the UV atlas from mirroring charts and make it pack thousands of islands in seconds.
+
+---
+
 ## License
 
 GNU General Public License v3.0 or later (`GPL-3.0-or-later`) — see [`LICENSE`](LICENSE).

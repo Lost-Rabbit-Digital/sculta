@@ -95,6 +95,7 @@ Each form below ran under `sculta eval --strict` (binary 0.4.6) unless its row s
 | Operator | Form | Notes |
 | --- | --- | --- |
 | `sheet` | `sheet(rows, thickness=0.1)` | A grid of `(x,y,z)` points, one list per row, closed into a thin solid. Two rows of two points gave 8 vertices, 6 faces and `WT=ok`. |
+| `mesh` | `mesh(points=[(x,y,z), ...], faces=[[0,1,2], ...])` | Your own points and faces, counter-clockwise seen from outside, at most 200,000 of each. An open one needs `--no-strict`, and `cut` needs it closed. |
 | `hull` | `part \| hull()` | Convex hull of the part. `icosphere(1, subdiv=2) \| hull()` gave `tags: hull(320)` with `WT=ok`. |
 | `retopo` | `part \| retopo(faces=2000, iterations=6, crease=40, quads=false, loops=)` | Rebuilds to a triangle budget on the original surface. `box(2,2,2) \| retopo(iterations=1)` reported `12 -> 2000 triangles`. |
 | `blend` | `part \| blend(other, k=0.05, radius=, smooth=, voxel_size=0)` | Blends solids through a signed distance field. `k` defaults to 0.05 (`crates/sculta-lang/src/pipeline.rs:5285`). `sphere(1) \| blend(sphere(1, at=(1.5,0,0)), k=0.3)` gave one part, `WT=ok`, spanning x -1.00 to 2.50. |

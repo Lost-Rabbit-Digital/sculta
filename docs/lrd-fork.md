@@ -110,6 +110,26 @@ Expected conflicts and follow-ups, based on the 6 pending commits:
 - `wasm/sculta.wasm` differs by 8 bytes between `origin/main` and `upstream/main` (`git cat-file -s`). Rebuild it with `npm run build:wasm` (defined in `package.json:57`) rather than taking either side.
 - Upstream's release checklist (`CONTRIBUTING.md` on upstream/main, "Release checklist") sets versions in the Cargo workspace and npm package. Our version is still `0.4.6` (`Cargo.toml:23`).
 
+### Work from Echo-0-Code/sculta
+
+[Echo-0-Code/sculta](https://github.com/Echo-0-Code/sculta) is a fork of this one, under the same licence. Its main branch was merged on 2026-12-28 up to `dcdb557`, with the original commits and authors. Do not squash that merge: it would drop the credit and make the next sync harder.
+
+| From there | Where |
+| --- | --- |
+| UV atlas: turned charts are no longer mirrored, fast packing | `crates/sculta-gamedev/src/uvs.rs` |
+| `mesh(points=, faces=)` | `crates/sculta-core/src/primitives.rs`, `crates/sculta-lang/src/pipeline.rs` |
+| `transparent` and `ground_shadow` in `sculta render --camera` | `crates/sculta-core/src/render.rs`, `src/render/camera.rs` |
+| `sculta sprite`, and a stand-in `bpy` for Blender sprite recipes | `crates/sculta-cine/src/sprite.rs`, `tools/sprite-bpy`, [`sprite.md`](sprite.md) |
+| HellForge exporter: hidden faces, shared atlas space, wear textures, model checks | `crates/sculta-hellforge`, [`hellforge.md`](hellforge.md) |
+
+To take over later work:
+
+```bash
+git fetch https://github.com/Echo-0-Code/sculta.git main
+git log --oneline HEAD..FETCH_HEAD      # what is pending
+git merge FETCH_HEAD
+```
+
 ## 5. Build and test
 
 Default workspace members are `sculta-core`, `sculta-lang`, `sculta-cli`, `sculta-mcp` (`Cargo.toml` `default-members`). `sculta-print`, `sculta-cad`, `sculta-gamedev`, `sculta-cine`, `sculta-server`, `sculta-wasm` are opt-in.
