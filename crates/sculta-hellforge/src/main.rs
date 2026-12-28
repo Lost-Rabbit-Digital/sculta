@@ -20,7 +20,9 @@ USAGE:
       --joint-scale <n>     Without --skeleton: hang the joints from one scaled by n, for clips that
                             move a joint more than 10 m from its parent
       --one-mesh            Put every part into the skinned mesh
+      --part-meshes         Write every part as a mesh node of its own, named after the part
       --own-uvs             Keep the UVs and materials of the parts, and lay out no atlas
+      --images              With --own-uvs: keep the images of the materials in the file, for viewers
       --loop <clip,...>     Clips that repeat
       --layers <file.json>  Take the `layers` of the clip file from here. Without it, each clip starts
                             on an event of its name
@@ -113,6 +115,8 @@ fn parse(args: &[String], exporting: bool) -> Result<Args, Stop> {
             }
             "--one-mesh" if exporting => out.options.one_mesh = true,
             "--own-uvs" if exporting => out.options.own_uvs = true,
+            "--part-meshes" if exporting => out.options.part_meshes = true,
+            "--images" if exporting => out.options.images = true,
             "--loop" if exporting => out.options.loops.extend(value()?.split(',').map(|c| c.trim().to_string())),
             "--layers" if exporting => out.layers = Some(value()?),
             "--joint-scale" if exporting => {

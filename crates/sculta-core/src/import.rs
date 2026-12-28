@@ -9,8 +9,9 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 
-const MAX_IMPORT_BYTES: usize = 32 * 1024 * 1024;
-pub(crate) const MAX_IMPORT_FACES: usize = 200_000;
+// A creature with its detail levels and pictures passes 500,000 triangles and 100 MB.
+const MAX_IMPORT_BYTES: usize = 512 * 1024 * 1024;
+pub(crate) const MAX_IMPORT_FACES: usize = 2_000_000;
 
 fn ensure_outward_winding_if_closed(mesh: &mut PolyMesh) {
     let inv = crate::invariants::MeshInvariants::compute(mesh);

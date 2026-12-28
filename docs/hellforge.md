@@ -42,7 +42,7 @@ bind("knob", "bolt")
 - Only joints that a part is bound to need a `bone(...)` line. All others come from the skeleton file.
 - Every part must be bound. An unbound part is an error.
 - A part bound to several bones bends: `bind("tail", ["hips", "tail1", "tail2"])`. Give it enough rings to bend, for example with `tube([...])`. `falloff=`, `influences=`, `smooth=` and `weight(...)` shape the weights; see [Weights](lrd-pipeline.md#weights).
-- `load_rig("old.glb")` starts from a finished model with its weights and clips. It reads files of up to 200,000 triangles and computes the normals again.
+- `load_rig("old.glb")` starts from a finished model with its weights and clips. It reads files of up to 2,000,000 triangles and computes the normals again.
 - If a bone or marker has the name of a joint but another place, the joint wins. A difference over 0.1 mm is listed under `moved`.
 - A bone or marker that the skeleton lacks becomes a new joint under its parent, on the model's axes. The report lists it under `added_joints`.
 - Animation clips are not written. The report counts them.
@@ -72,6 +72,7 @@ To give a joint another transform, for example a scale of 0.001 to hide what the
 
 - All parts that bend go into one mesh node, `skin`, at the top of the file. Parts whose vertices all follow the same joint stay rigid.
 - `--one-mesh` puts the rigid parts into `skin` too. Use it for a creature with many plates.
+- `--part-meshes` writes every part as a mesh node of its own, named after the part, bending or not. Use it when the game has to hide parts one by one, such as a wing that is shot off. Each bending part then has its own skin with only the joints it uses.
 - A vertex follows up to four joints. The skin lists only the joints that it uses.
 - For several levels of detail, export one script per level onto the same skeleton. The exporter does not thin out a mesh.
 - Shapes (morph targets) are left out, since the game's models have none. The report counts them under `shapes_left_out`.
@@ -96,7 +97,7 @@ A clip holds positions of up to 10 m from a joint to its parent. If a clip needs
 
 ## The atlas
 
-`--own-uvs` skips all of this: the parts keep their UVs and their materials, by name. Use it for a creature with several textures, or for a loaded model. `--textures` does not work with it.
+`--own-uvs` skips all of this: the parts keep their UVs and their materials, by name. Use it for a creature with several textures, or for a loaded model. `--textures` does not work with it. Add `--images` to keep the images of the materials in the file, so that `sculta shot` and other viewers show the finished model.
 
 - The islands come from the packer that `sculta-gamedev compile --uv0-mode atlas` uses. An island never crosses from one material to another.
 - Equal pieces share one patch, so repeated screws or ribs cost the space of one. A piece is a connected group of faces. It may be moved, turned or mirrored, and it may be in another part or on another joint.

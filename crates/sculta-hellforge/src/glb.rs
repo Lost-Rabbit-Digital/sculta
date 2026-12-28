@@ -111,6 +111,15 @@ impl Writer {
         self.accessors.len() - 1
     }
 
+    /// Add plain data, such as an image, and return its buffer view.
+    pub fn bytes(&mut self, data: &[u8]) -> usize {
+        let start = self.bin.len();
+        self.bin.extend(data);
+        self.bin.resize(self.bin.len().next_multiple_of(4), 0);
+        self.views.push(json!({"buffer": 0, "byteOffset": start, "byteLength": data.len()}));
+        self.views.len() - 1
+    }
+
     /// The finished file; `json` holds everything but the buffers.
     pub fn finish(self, mut json: Value) -> Result<Vec<u8>, String> {
         json["buffers"] = json!([{"byteLength": self.bin.len()}]);

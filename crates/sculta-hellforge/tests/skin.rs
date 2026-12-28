@@ -10,6 +10,9 @@ use sculta_hellforge::{export, Export, Options, Skeleton};
 use sculta_lang::{eval_script_typed, Dialect};
 use serde_json::{json, Value};
 
+/// One red pixel.
+const RED_PNG: &[u8] = b"\x89\x50\x4e\x47\x0d\x0a\x1a\x0a\x00\x00\x00\x0d\x49\x48\x44\x52\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90\x77\x53\xde\x00\x00\x00\x0c\x49\x44\x41\x54\x78\x9c\x63\xf8\xcf\xc0\x00\x00\x03\x01\x01\x00\xc9\xfe\x92\xef\x00\x00\x00\x00\x49\x45\x4e\x44\xae\x42\x60\x82";
+
 /// Z-up. The arm joints are turned, `fore` is scaled and `claw` mirrored; `tip` is not in the script.
 const SKELETON: &str = r#"{"nodes":[
 {"name":"root","children":[1]},
@@ -365,6 +368,49 @@ fn own_uvs_and_materials_can_be_kept() {
         out
     };
     assert_eq!(uvs(&g, "skin"), uvs(&theirs, "tail"));
+}
+
+#[test]
+fn every_part_can_be_a_mesh_of_its_own() {
+    let done = run(&moving(), &Options { part_meshes: true, ..options() });
+    let g = Glb::new(&done.glb);
+    let script = scene(&moving());
+    let mut parts: Vec<String> = script.rig.bind.keys().cloned().collect();
+    let mut nodes: Vec<String> =
+        g.nodes().iter().filter(|n| !n["mesh"].is_null()).map(|n| n["name"].as_str().unwrap().to_string()).collect();
+    parts.sort();
+    nodes.sort();
+    assert_eq!(nodes, parts);
+    let bending: Vec<_> = g.nodes().iter().filter_map(|n| n["skin"].as_u64()).collect();
+    assert_eq!(bending, (0..g.json["skins"].as_array().unwrap().len() as u64).collect::<Vec<_>>());
+    let both = Options { part_meshes: true, one_mesh: true, ..options() };
+    assert!(export(&script, &Skeleton::from_script(1.0).unwrap(), &both).is_err());
+}
+
+#[test]
+fn images_of_the_materials_can_stay_in_the_file() {
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let picture = dir.join("red.png");
+    std::fs::write(&picture, RED_PNG).unwrap();
+    let src = format!(
+        "units(\"m\")\nbone(\"root\", \"\", (0, 0, 0), (0, 0, 1))\na = box(1) | unwrap() | mat(\"skin\", texture=\"{0}\")\n\
+         b = box(1, at=(3, 0, 0)) | unwrap() | mat(\"skin2\", texture=\"{0}\")\nbind(\"a\", \"root\")\nbind(\"b\", \"root\")\n",
+        picture.display()
+    );
+    let model = scene(&src);
+    let joints = Skeleton::from_script(1.0).unwrap();
+    let done = export(&model, &joints, &Options { own_uvs: true, images: true, ..options() }).unwrap();
+    let g = Glb::new(&done.glb);
+    for m in g.json["materials"].as_array().unwrap() {
+        let texture = m["pbrMetallicRoughness"]["baseColorTexture"]["index"].as_u64().unwrap() as usize;
+        let image = &g.json["images"][g.json["textures"][texture]["source"].as_u64().unwrap() as usize];
+        let view = &g.json["bufferViews"][image["bufferView"].as_u64().unwrap() as usize];
+        let at = view["byteOffset"].as_u64().unwrap() as usize;
+        assert_eq!(&g.bin[at..at + 4], b"\x89PNG", "{image}");
+    }
+    let plain = export(&model, &joints, &Options { own_uvs: true, ..options() }).unwrap();
+    assert!(Glb::new(&plain.glb).json["images"].is_null());
+    assert!(export(&model, &joints, &Options { images: true, ..options() }).is_err());
 }
 
 #[test]

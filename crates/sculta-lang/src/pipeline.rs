@@ -4082,7 +4082,11 @@ impl<'a> Parser<'a> {
                     .or_else(|| pos.first())
                     .ok_or(format!("{ctx}: missing points"))?
                     .as_vec3_list(&ctx)?;
-                let r = get_num_any(1, &["r", "radius"], Some(0.08))?;
+                let radii = match kw.get("r").or_else(|| kw.get("radius")).or_else(|| pos.get(1)) {
+                    Some(Val::List(items)) => Some(items.iter().map(|v| v.as_num(&ctx)).collect::<Result<Vec<f64>, _>>()?),
+                    _ => None,
+                };
+                let r = if radii.is_some() { 0.0 } else { get_num_any(1, &["r", "radius"], Some(0.08))? };
                 let segs = whole_count(get_num_any(2, &["segs", "segments"], Some(12.0))?, &ctx)?;
                 warn_if_clamped(self.scene, "tube", "segs", segs, 6, 64);
                 let closed = kw
@@ -4091,8 +4095,12 @@ impl<'a> Parser<'a> {
                     .transpose()?
                     .unwrap_or(false);
                 let overlap = kw.get("overlap").map(|v| v.as_bool(&ctx)).transpose()?.unwrap_or(false);
-                sculta_core::primitives::make_tube_overlapping(&pts, r, segs, closed, overlap, op_id)
-                    .map_err(|e| format!("{ctx}: {e}"))?
+                match radii {
+                    Some(_) if closed => return Err(format!("{ctx}: a closed tube has one radius, not a list")),
+                    Some(radii) => sculta_core::primitives::make_tapered_tube(&pts, &radii, segs, overlap, op_id),
+                    None => sculta_core::primitives::make_tube_overlapping(&pts, r, segs, closed, overlap, op_id),
+                }
+                .map_err(|e| format!("{ctx}: {e}"))?
             }
             "extrude2d" => {
                 let pts = kw

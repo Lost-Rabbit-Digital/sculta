@@ -33,3 +33,19 @@ fn too_many_for_clauses_are_an_error_not_a_stack_overflow() {
     let err = faces(&script(2000)).unwrap_err();
     assert!(err.contains("nesting exceeds limit"), "{err}");
 }
+
+#[test]
+fn a_list_of_radii_tapers_a_tube() {
+    let mut scene = Scene::new();
+    let horn = "a = tube([(0,0,0),(0,0,1),(0.3,0,2)], r=[0.4, 0.2, 0.05], segs=32)";
+    eval_script_typed(&mut scene, Dialect::Pipe, horn).unwrap();
+    let mesh = scene.get_part("a").unwrap();
+    let reach = |z0: f64, z1: f64| {
+        mesh.verts.iter().filter(|v| v.z >= z0 && v.z <= z1).map(|v| v.x.hypot(v.y)).fold(0.0, f64::max)
+    };
+    assert!((reach(-0.01, 0.01) - 0.4).abs() < 1e-6);
+    assert!((reach(0.9, 1.1) - 0.2).abs() < 0.02);
+    for wrong in ["r=[0.4, 0.2]", "r=[0.4, 0, 0.1]", "r=[0.4, 0.2, 0.1], closed=true"] {
+        assert!(faces(&format!("a = tube([(0,0,0),(0,0,1),(0.3,0,2)], {wrong})")).is_err(), "{wrong}");
+    }
+}

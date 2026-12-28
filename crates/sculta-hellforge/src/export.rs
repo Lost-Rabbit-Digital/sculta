@@ -42,6 +42,10 @@ pub struct Options {
     pub one_mesh: bool,
     /// Keep the UVs and materials of the parts instead of laying out an atlas for one material.
     pub own_uvs: bool,
+    /// Write every part as a mesh node of its own, named after the part, so that a game can hide it.
+    pub part_meshes: bool,
+    /// With `own_uvs`, keep the images of the materials inside the file, for viewers.
+    pub images: bool,
     /// Clips that repeat.
     pub loops: Vec<String>,
     /// The `layers` of the clip file. Without them, each clip is started by an event of its name.
@@ -50,7 +54,7 @@ pub struct Options {
 
 impl Default for Options {
     fn default() -> Self {
-        Self { material: "m_weapon".into(), body: None, atlas_size: MAX_ATLAS_SIZE, textures: false, drop_hidden: false, zones: ZoneMap::new(), one_mesh: false, own_uvs: false, loops: Vec::new(), layers: None }
+        Self { material: "m_weapon".into(), body: None, atlas_size: MAX_ATLAS_SIZE, textures: false, drop_hidden: false, zones: ZoneMap::new(), one_mesh: false, own_uvs: false, part_meshes: false, images: false, loops: Vec::new(), layers: None }
     }
 }
 
@@ -131,6 +135,12 @@ pub fn export(scene: &Scene, skeleton: &Skeleton, options: &Options) -> Result<E
     if options.own_uvs && options.textures {
         return Err("textures are baked onto the atlas that the export lays out, so not onto UVs of your own".into());
     }
+    if options.images && !options.own_uvs {
+        return Err("images stay with the UVs they were made for, so keep the parts' own UVs too".into());
+    }
+    if options.part_meshes && options.one_mesh {
+        return Err("either every part is a mesh of its own, or all are one mesh".into());
+    }
     let mut seen;
     let mut hidden = None;
     let scene = if options.drop_hidden {
@@ -181,9 +191,9 @@ pub fn export(scene: &Scene, skeleton: &Skeleton, options: &Options) -> Result<E
     let mut top: Vec<usize> = (0..skeleton.joints.len()).filter(|&i| skeleton.joints[i].parent.is_none()).collect();
     let (mut meshes, mut skins) = (Vec::new(), Vec::new());
     let model = Model::read(&json, bin, &skeleton, options)?;
-    for (joint, primitives) in &model.meshes {
+    for ((joint, part), primitives) in &model.meshes {
         let mut node = Map::new();
-        let (name, world, bones) = match *joint {
+        let (made, world, bones) = match *joint {
             Some(joint) => {
                 let name = &skeleton.joints[joint].name;
                 children[joint].push(nodes.len());
@@ -192,10 +202,11 @@ pub fn export(scene: &Scene, skeleton: &Skeleton, options: &Options) -> Result<E
             }
             None => {
                 top.push(nodes.len());
-                node.insert("skin".into(), json!(0));
+                node.insert("skin".into(), json!(skins.len()));
                 (SKIN.to_string(), IDENTITY, model.skin_joints(primitives))
             }
         };
+        let name = part.clone().unwrap_or(made);
         if joint.is_none() {
             skins.push(skin(&bones, &skeleton, &mut writer)?);
         }
@@ -229,7 +240,12 @@ pub fn export(scene: &Scene, skeleton: &Skeleton, options: &Options) -> Result<E
     }
     report.clips = clips.iter().map(|c| clip_report(c, options)).collect();
 
-    let materials: Vec<Value> = model.materials.iter().map(|name| json!({"name": name})).collect();
+    let mut images = Images::default();
+    let materials: Vec<Value> = model
+        .materials
+        .iter()
+        .map(|name| if options.images { images.material(&json, bin, name, &mut writer) } else { json!({"name": name}) })
+        .collect();
     let mut file = json!({
         "asset": {"version": "2.0", "generator": "sculta-hellforge"},
         "scene": 0,
@@ -238,6 +254,11 @@ pub fn export(scene: &Scene, skeleton: &Skeleton, options: &Options) -> Result<E
         "meshes": meshes,
         "materials": materials,
     });
+    if !images.textures.is_empty() {
+        file["images"] = json!(images.images);
+        file["textures"] = json!(images.textures);
+        file["samplers"] = json.get("samplers").cloned().unwrap_or_else(|| json!([]));
+    }
     if !skins.is_empty() {
         file["skins"] = json!(skins);
     }
@@ -408,6 +429,59 @@ struct Corner {
     pull: Vec<(usize, f64)>,
 }
 
+/// Images of the script's materials on their way into the file, each once.
+#[derive(Default)]
+struct Images {
+    images: Vec<Value>,
+    textures: Vec<Value>,
+    /// Texture of the rigged model -> texture written.
+    known: HashMap<usize, usize>,
+}
+
+impl Images {
+    /// The material of that name with its images copied over.
+    fn material(&mut self, json: &Value, bin: &[u8], name: &str, writer: &mut Writer) -> Value {
+        let all = json["materials"].as_array();
+        let Some(mut out) = all.and_then(|all| all.iter().find(|m| m["name"] == name)).cloned() else {
+            return json!({"name": name});
+        };
+        self.follow(&mut out, json, bin, writer);
+        out
+    }
+
+    /// Point every texture reference below `v` at its copy.
+    fn follow(&mut self, v: &mut Value, json: &Value, bin: &[u8], writer: &mut Writer) {
+        let Some(fields) = v.as_object_mut() else { return };
+        fields.retain(|key, field| {
+            if !key.ends_with("Texture") {
+                self.follow(field, json, bin, writer);
+                return true;
+            }
+            let copy = index(&field["index"]).and_then(|t| self.texture(t, json, bin, writer));
+            field["index"] = json!(copy);
+            copy.is_some()
+        });
+    }
+
+    fn texture(&mut self, from: usize, json: &Value, bin: &[u8], writer: &mut Writer) -> Option<usize> {
+        if let Some(&known) = self.known.get(&from) {
+            return Some(known);
+        }
+        let mut texture = json["textures"][from].clone();
+        let mut image = json["images"][index(&texture["source"])?].clone();
+        if let Some(view) = index(&image["bufferView"]).map(|v| &json["bufferViews"][v]) {
+            let start = index(&view["byteOffset"]).unwrap_or(0);
+            let data = bin.get(start..start.checked_add(index(&view["byteLength"])?)?)?;
+            image["bufferView"] = json!(writer.bytes(data));
+        }
+        texture["source"] = json!(self.images.len());
+        self.images.push(image);
+        self.textures.push(texture);
+        self.known.insert(from, self.textures.len() - 1);
+        Some(self.textures.len() - 1)
+    }
+}
+
 /// Triangles of a mesh per material.
 type Primitives = BTreeMap<usize, Vec<[usize; 3]>>;
 
@@ -415,8 +489,9 @@ type Primitives = BTreeMap<usize, Vec<[usize; 3]>>;
 struct Model {
     corners: Vec<Corner>,
     materials: Vec<String>,
-    /// By the joint that moves it; the mesh that bends over several has none.
-    meshes: BTreeMap<Option<usize>, Primitives>,
+    /// By the joint that moves it (none if it bends over several) and, if each part is a mesh of its
+    /// own, the part's name.
+    meshes: BTreeMap<(Option<usize>, Option<String>), Primitives>,
 }
 
 impl Model {
@@ -450,7 +525,7 @@ impl Model {
             let owners: BTreeSet<Option<usize>> = out.corners[first..].iter().map(owner).collect();
             // A part whose vertices all follow the same joint hangs there.
             let joint = owners.first().copied().flatten().filter(|_| owners.len() == 1 && !options.one_mesh);
-            let mesh = out.meshes.entry(joint).or_default();
+            let mesh = out.meshes.entry((joint, options.part_meshes.then(|| name.to_string()))).or_default();
             for (material, triangles) in primitives {
                 mesh.entry(material).or_default().extend(triangles);
             }
