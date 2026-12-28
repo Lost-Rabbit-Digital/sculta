@@ -5099,14 +5099,6 @@ impl<'a> Parser<'a> {
             if p.len_sq() > 1e-12 {
                 inst.translate(p);
             }
-            // Box cut that reduces to one half-space: exact direct clip, general Boolean otherwise.
-            if kind == BoolOp::Difference {
-                if let Some(direct) =
-                    sculta_core::remesh::box_difference_direct(mesh.as_ref(), &inst, op_id)
-                {
-                    return Ok((direct, (false, true)));
-                }
-            }
             match Arc::try_unwrap(mesh) {
                 Ok(owned) => sculta_core::boolean::boolean_op_owned_certified(
                     owned,

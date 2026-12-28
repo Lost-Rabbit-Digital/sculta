@@ -59,7 +59,7 @@ pub fn read_obj_bytes(bytes: &[u8]) -> Result<PolyMesh, String> {
     let mut weld: HashMap<(u64, u64, u64), usize> = HashMap::new();
 
     let mut face_count = 0;
-    let mut lines = text.lines();
+    let mut lines = obj_lines(text);
     let mut continued = String::new();
     while let Some(line) = lines.next() {
         // OBJ records can span physical lines. Only copy records that actually wrap.
@@ -136,6 +136,36 @@ pub fn read_obj_bytes(bytes: &[u8]) -> Result<PolyMesh, String> {
     }
     ensure_outward_winding_if_closed(&mut mesh);
     Ok(mesh)
+}
+
+/// Iterate Wavefront OBJ physical lines separated by `\r\n`, `\n`, or standalone `\r` (#845).
+fn obj_lines(text: &str) -> impl Iterator<Item = &str> {
+    struct ObjLines<'a>(&'a str);
+    impl<'a> Iterator for ObjLines<'a> {
+        type Item = &'a str;
+        fn next(&mut self) -> Option<&'a str> {
+            if self.0.is_empty() {
+                return None;
+            }
+            let bytes = self.0.as_bytes();
+            for (i, &b) in bytes.iter().enumerate() {
+                if b == b'\n' || b == b'\r' {
+                    let line = &self.0[..i];
+                    let skip = if b == b'\r' && bytes.get(i + 1) == Some(&b'\n') {
+                        2
+                    } else {
+                        1
+                    };
+                    self.0 = &self.0[i + skip..];
+                    return Some(line);
+                }
+            }
+            let line = self.0;
+            self.0 = "";
+            Some(line)
+        }
+    }
+    ObjLines(text)
 }
 
 fn obj_line(line: &str) -> &str {

@@ -284,7 +284,10 @@ impl EdgeSelector {
             return false;
         }
         match self {
-            Self::All => true,
+            // A flat diagonal inside one plane is not an edge of the shape (#838).
+            Self::All => {
+                faces.len() != 2 || mesh.dihedral_angle(faces[0], faces[1]).to_degrees() >= 2.0
+            }
             Self::Vertical => {
                 if d.z.abs() <= 0.7 * len {
                     false
@@ -294,7 +297,11 @@ impl EdgeSelector {
                     true
                 }
             }
-            Self::Horizontal => d.z.abs() < 0.2 * len,
+            Self::Horizontal => {
+                d.z.abs() < 0.2 * len
+                    && (faces.len() != 2
+                        || mesh.dihedral_angle(faces[0], faces[1]).to_degrees() >= 2.0)
+            }
             Self::TopRim => {
                 (pu.z - bmax.z).abs() < eps
                     && (pv.z - bmax.z).abs() < eps

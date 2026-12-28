@@ -10,7 +10,7 @@ Sculta replaces headless Blender's 3D mesh modeling, boolean, and studio-preview
 
 ## LRD fork
 
-This is Lost Rabbit Digital's fork of Sculta, developed for our game-development pipeline. It is licensed GPL-3.0-or-later, the same as upstream (see [License](#license)). Upstream is `wrong-nebula/sculta`. This fork is `Lost-Rabbit-Digital/sculta`, at version `0.4.6` (`sculta --version`).
+This is Lost Rabbit Digital's fork of Sculta, developed for our game-development pipeline. It is licensed GPL-3.0-or-later (see [License](#license)); upstream moved to MIT with v0.6.0. Upstream is `wrong-nebula/sculta`. This fork is `Lost-Rabbit-Digital/sculta`, at version `0.4.6` (`sculta --version`).
 
 Capabilities in this repo beyond the upstream core:
 
@@ -344,7 +344,7 @@ Contributions are welcome! Start here:
 
 ## Credits
 
-- [wrong-nebula/sculta](https://github.com/wrong-nebula/sculta): the original Sculta, which this fork builds on.
+- [wrong-nebula/sculta](https://github.com/wrong-nebula/sculta): the original Sculta, which this fork builds on. Fixes ported from its MIT-licensed v0.6.0 are listed in [`docs/lrd-fork.md`](docs/lrd-fork.md#fixes-ported-from-upstream-060).
 - [Echo-0-Code](https://github.com/Echo-0-Code/sculta): `sculta sprite` and `tools/sprite-bpy`, `mesh()`, transparent and ground-shadow camera renders, `sculta-hellforge`, and the fixes that stop the UV atlas from mirroring charts and make it pack thousands of islands in seconds.
 
 ---

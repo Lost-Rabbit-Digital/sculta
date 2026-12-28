@@ -503,6 +503,17 @@ fn compute_group_tangents(
     out
 }
 
+// Weld on the exact f32 position. A rounded grid can put two distinct corners in one
+// bucket, which collapses the thin triangle between them. `-0.0` welds with `0.0`.
+#[inline]
+fn weld_pos_bits(x: f32) -> i64 {
+    if x == 0.0 {
+        0
+    } else {
+        i64::from(x.to_bits())
+    }
+}
+
 /// Build per-material-group compacted, unconditionally welded triangle primitives with
 /// strictly unit-length normals for compact, engine-clean glTF 2.0 export.
 /// Positions are scaled by `scale` (`unit.meters_per_unit()`) to glTF metres.
@@ -514,7 +525,6 @@ pub(crate) fn pack_glb_primitives(
     scale: f64,
     classes: Option<&[u32]>,
 ) -> Vec<PackedGlbPrim> {
-    let pos_quant = 1e6 / scale.clamp(1e-12, 1.0);
     let conv = |p: Vec3| -> [f32; 3] {
         if yup {
             [p.x as f32, p.z as f32, (-p.y) as f32]
@@ -750,11 +760,7 @@ pub(crate) fn pack_glb_primitives(
                 };
                 let col_key = col_opt.unwrap_or([0, 0, 0, 0]);
                 let key = (
-                    [
-                        (p[0] as f64 * pos_quant).round() as i64,
-                        (p[1] as f64 * pos_quant).round() as i64,
-                        (p[2] as f64 * pos_quant).round() as i64,
-                    ],
+                    p.map(weld_pos_bits),
                     [
                         (n[0] as f64 * 1e4).round() as i64,
                         (n[1] as f64 * 1e4).round() as i64,
@@ -1811,19 +1817,121 @@ fn write_named_glb(
     w.flush().map_err(|e| e.to_string())
 }
 
-pub fn write_obj_bytes(mesh: &PolyMesh) -> Result<Vec<u8>, String> {
-    let mut out = Vec::with_capacity(mesh.verts.len() * 32 + mesh.faces.len() * 20);
-    writeln!(out, "# Exported by sculta-core 0.4").map_err(|e| e.to_string())?;
+/// Write one OBJ object's `v`, optional `vt`, `vn`, and `f` records using the same smoothing
+/// angle and corner-normal policy as GLB export (#897).
+fn write_obj_mesh_records(
+    out: &mut Vec<u8>,
+    mesh: &PolyMesh,
+    v_offset: &mut usize,
+    vt_offset: &mut usize,
+    vn_offset: &mut usize,
+) -> Result<(), String> {
+    let base_v = *v_offset;
     for v in &mesh.verts {
         writeln!(out, "v {:.6} {:.6} {:.6}", v.x, v.y, v.z).map_err(|e| e.to_string())?;
     }
-    for face in &mesh.faces {
+    *v_offset += mesh.verts.len();
+
+    let has_uvs = mesh
+        .faces
+        .iter()
+        .any(|f| !f.uvs.is_empty() && f.uvs.len() == f.verts.len());
+
+    let mut vt_map: std::collections::HashMap<[i64; 2], usize> = std::collections::HashMap::new();
+    let mut vt_list: Vec<[f32; 2]> = Vec::new();
+    let mut face_vt_idx: Vec<Vec<usize>> = Vec::new();
+    if has_uvs {
+        face_vt_idx.reserve(mesh.faces.len());
+        for f in &mesh.faces {
+            let mut row = Vec::with_capacity(f.verts.len());
+            let use_f_uv = f.uvs.len() == f.verts.len();
+            for ci in 0..f.verts.len() {
+                let uv = if use_f_uv {
+                    let u = f.uvs.get(ci).copied().unwrap_or([0.0, 0.0]);
+                    u.map(|c| if c.is_finite() { c } else { 0.0 })
+                } else {
+                    [0.0, 0.0]
+                };
+                let key = [
+                    (f64::from(uv[0]) * 1e6).round() as i64,
+                    (f64::from(uv[1]) * 1e6).round() as i64,
+                ];
+                let idx = *vt_map.entry(key).or_insert_with(|| {
+                    let id = vt_list.len();
+                    vt_list.push(uv);
+                    id
+                });
+                row.push(idx);
+            }
+            face_vt_idx.push(row);
+        }
+        for uv in &vt_list {
+            writeln!(out, "vt {:.6} {:.6}", uv[0], uv[1]).map_err(|e| e.to_string())?;
+        }
+    }
+    let base_vt = *vt_offset;
+    *vt_offset += vt_list.len();
+
+    let (corner_nrms, corner_offs) = mesh.compute_corner_normals_flat();
+    let mut vn_map: std::collections::HashMap<[i64; 3], usize> = std::collections::HashMap::new();
+    let mut vn_list: Vec<[f64; 3]> = Vec::new();
+    let mut face_vn_idx: Vec<Vec<usize>> = Vec::with_capacity(mesh.faces.len());
+    for (fi, f) in mesh.faces.iter().enumerate() {
+        let mut row = Vec::with_capacity(f.verts.len());
+        let off = corner_offs[fi];
+        let fnrm_fallback = mesh.face_normal(fi);
+        for ci in 0..f.verts.len() {
+            let raw = corner_nrms[off + ci];
+            let n = if raw.len_sq() > 1e-18 {
+                raw.normalized()
+            } else if fnrm_fallback.len_sq() > 1e-18 {
+                fnrm_fallback.normalized()
+            } else {
+                Vec3::Z
+            };
+            let key = [
+                (n.x * 1e5).round() as i64,
+                (n.y * 1e5).round() as i64,
+                (n.z * 1e5).round() as i64,
+            ];
+            let idx = *vn_map.entry(key).or_insert_with(|| {
+                let id = vn_list.len();
+                vn_list.push([n.x, n.y, n.z]);
+                id
+            });
+            row.push(idx);
+        }
+        face_vn_idx.push(row);
+    }
+    for &[nx, ny, nz] in &vn_list {
+        writeln!(out, "vn {nx:.6} {ny:.6} {nz:.6}").map_err(|e| e.to_string())?;
+    }
+    let base_vn = *vn_offset;
+    *vn_offset += vn_list.len();
+
+    for (fi, face) in mesh.faces.iter().enumerate() {
         write!(out, "f").map_err(|e| e.to_string())?;
-        for &vi in &face.verts {
-            write!(out, " {}", vi + 1).map_err(|e| e.to_string())?;
+        for (ci, &vi) in face.verts.iter().enumerate() {
+            let v1 = base_v + vi + 1;
+            let vn1 = base_vn + face_vn_idx[fi][ci] + 1;
+            if has_uvs {
+                let vt1 = base_vt + face_vt_idx[fi][ci] + 1;
+                write!(out, " {v1}/{vt1}/{vn1}").map_err(|e| e.to_string())?;
+            } else {
+                write!(out, " {v1}//{vn1}").map_err(|e| e.to_string())?;
+            }
         }
         writeln!(out).map_err(|e| e.to_string())?;
     }
+    Ok(())
+}
+
+/// Export one mesh to Wavefront `.obj` bytes with corner normals (`vn`) and, if it has them, UVs (`vt`).
+pub fn write_obj_bytes(mesh: &PolyMesh) -> Result<Vec<u8>, String> {
+    let mut out = Vec::with_capacity(mesh.verts.len() * 64 + mesh.faces.len() * 32);
+    writeln!(out, "# Exported by sculta-core 0.4").map_err(|e| e.to_string())?;
+    let (mut v_offset, mut vt_offset, mut vn_offset) = (0usize, 0usize, 0usize);
+    write_obj_mesh_records(&mut out, mesh, &mut v_offset, &mut vt_offset, &mut vn_offset)?;
     Ok(out)
 }
 
@@ -1837,10 +1945,10 @@ pub fn write_scene_obj_bytes(parts: &[(&str, &PolyMesh)]) -> Result<Vec<u8>, Str
     if total_v == 0 || total_f == 0 {
         return Err("scene had no non-empty meshes to export".into());
     }
-    let mut out = Vec::with_capacity(total_v * 32 + total_f * 20 + parts.len() * 24);
+    let mut out = Vec::with_capacity(total_v * 64 + total_f * 32 + parts.len() * 24);
     writeln!(out, "# Exported by sculta-core 0.4 (multi-object scene)")
         .map_err(|e| e.to_string())?;
-    let mut v_offset = 0usize;
+    let (mut v_offset, mut vt_offset, mut vn_offset) = (0usize, 0usize, 0usize);
     for &(name, mesh) in parts {
         if mesh.verts.is_empty() || mesh.faces.is_empty() {
             continue;
@@ -1859,17 +1967,7 @@ pub fn write_scene_obj_bytes(parts: &[(&str, &PolyMesh)]) -> Result<Vec<u8>, Str
             }
         )
         .map_err(|e| e.to_string())?;
-        for v in &mesh.verts {
-            writeln!(out, "v {:.6} {:.6} {:.6}", v.x, v.y, v.z).map_err(|e| e.to_string())?;
-        }
-        for face in &mesh.faces {
-            write!(out, "f").map_err(|e| e.to_string())?;
-            for &vi in &face.verts {
-                write!(out, " {}", v_offset + vi + 1).map_err(|e| e.to_string())?;
-            }
-            writeln!(out).map_err(|e| e.to_string())?;
-        }
-        v_offset += mesh.verts.len();
+        write_obj_mesh_records(&mut out, mesh, &mut v_offset, &mut vt_offset, &mut vn_offset)?;
     }
     Ok(out)
 }
@@ -3138,5 +3236,30 @@ pub(crate) fn export_mesh_with_name(
         #[cfg(not(target_arch = "wasm32"))]
         "blend" => write_named_blend_with_unit(mesh, path, unit, name),
         _ => Err(unsupported_export_extension("export", &ext, MESH_FILE_FORMATS)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn glb_weld_keeps_triangles_thinner_than_a_micrometer() {
+        // Two corners 0.14 micrometers apart, first without UVs (plain path), then with UVs.
+        let mut mesh = PolyMesh::new();
+        mesh.verts = vec![
+            Vec3::new(0.001, 0.0, 0.0),
+            Vec3::new(0.001, 0.000_000_14, 0.0),
+            Vec3::new(0.003, 0.0, 0.0),
+        ];
+        mesh.add_face(vec![0, 1, 2], 1, None);
+        for with_uvs in [false, true] {
+            if with_uvs {
+                mesh.faces[0].uvs = vec![[0.0, 0.0]; 3];
+            }
+            let prims = pack_glb_primitives(&mesh, true, 1.0, None);
+            assert_eq!(prims[0].indices.len(), 3, "with_uvs={with_uvs}");
+            assert_eq!(prims[0].positions.len(), 3, "with_uvs={with_uvs}");
+        }
     }
 }

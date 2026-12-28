@@ -166,6 +166,10 @@ Mesh origins and animation are not preserved.
 | Edge selectors (`bevel`) | `vertical`, `horizontal`, `top_rim`, `bottom_rim`, `outer_rim`, `sharp`, `sharp:<deg>`, `boundary`, `all` |
 | Face selectors (`extrude`, `inset`, `mat`) | `top`, `bottom`, `front`, `back`, `left`, `right`, `sides`, `all`, `"tag:<name>"` |
 
+- `all` and `horizontal` skip edges that lie flat inside one plane (under 2 degrees), such as the triangle edges a boolean leaves behind. `bevel("all", w)` therefore bevels the same edges on a plain box and on one with a hole.
+- `top_rim`, `bottom_rim` and `outer_rim` bevel the outline only. A warning says when hole rims were skipped; use `between(top, sides)` to include them.
+- `inset` treats neighbouring selected faces in one plane as a single surface, so a face with a hole gets one border around the outline and one around the hole.
+
 A bare direction word selects faces by their normal (`front` is -y, `back` is +y), not by tag. `"tag:<name>"` (quoted) selects the faces carrying that tag. This matters for `sheet`, which tags its two large faces `front` and `back` whichever way they point: use `"tag:front"` or `"tag:back"` for them. `eval` warns when `front` or `back` picks other faces than the tag of that name, unless the part also has `left` or `right` tags, as a box does.
 
 `extrude(faces, d)` moves all selected faces one way, along their average normal; faces whose normals cancel (`sides` of a box, `rim` of a `sheet`) are rejected. `extrude(faces, d, along=normals)` moves each vertex along the normals of the selected faces around it, mitred so every selected face moves out by `d` (`d > 0` only): `box(1,1,1) | extrude(sides, 0.1, along=normals)` is 1.2 x 1.2 x 1.
@@ -215,7 +219,7 @@ Import and export support are tracked separately below for core Sculta (`sculta`
 | Format | Extension | Import (core) | Export (core) | Unit handling | Axis / notes |
 | --- | --- | --- | --- | --- | --- |
 | Binary glTF 2.0 | `.glb` | Yes (`load()`, `inspect`) | Yes (`--out`, `--scene`) | Scaled to meters (`meters_per_unit()`) on export; converted back to scene unit on import | Y-up ↔ Z-up conversion, PBR material factors, optional `TEXCOORD_0` UVs generated via `unwrap()`; supports multi-node `--scene` / `scene: true`. See the round-trip matrix below. |
-| Wavefront OBJ | `.obj` | Yes (`load()`, `inspect`) | Yes (`--out`, `--scene`) | Raw model units (format has no unit field) | Polygons/triangles (`v`, `f` geometry only on import); supports multi-object `o <name>` `--scene` / `scene: true`. |
+| Wavefront OBJ | `.obj` | Yes (`load()`, `inspect`) | Yes (`--out`, `--scene`) | Raw model units (format has no unit field) | Polygons/triangles. Export writes corner normals (`vn`, following `smooth()` / `flat()`) and, if the part has them, UVs (`vt`). Import reads geometry only (`v`, `f`; LF, CRLF or CR line ends); supports multi-object `o <name>` `--scene` / `scene: true`. |
 | Binary / ASCII STL | `.stl` | Yes (`load()`, `inspect`) | Yes (binary `.stl`) | Raw model units (format has no unit field) | Triangulated mesh; supports combined `--scene` / `scene: true`. |
 | STEP AP214 | `.step`, `.stp` | No in core (opt-in `sculta-cad` crate) | Yes (`--out`, `--scene`) | Declares model unit in header | Lifts analytic B-Rep surfaces (`PLANE`, `CYLINDRICAL_SURFACE`, `CONICAL_SURFACE`, `SPHERICAL_SURFACE`, `TOROIDAL_SURFACE`) with exact analytic edges on tagged primitives/booleans, and falls back to watertight planar facets (`PLANE` faces) on untagged, imported, or deformed meshes; supports multi-solid `--scene` / `scene: true`. |
 | 3D Manufacturing Format | `.3mf` | No | Yes (`--out`, `--scene`) | Declares `model/@unit` | Ready for modern 3D-printing slicers; supports multi-object `--scene` / `scene: true`. |
