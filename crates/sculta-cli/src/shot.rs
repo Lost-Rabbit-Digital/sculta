@@ -62,10 +62,10 @@ pub fn run(args: &[String]) -> Result<(), String> {
             "--changed" => changed = true,
             "--draft" => draft = true,
             "--nearest" => nearest = true,
-            "--ps1" | "--photoreal" => {
+            "--ps1" | "--photoreal" | "--lowpoly" => {
                 let s = &args[i][2..];
                 if style.is_some_and(|old| old != s) {
-                    return Err("--ps1 and --photoreal do not go together".into());
+                    return Err("pick one of --ps1, --photoreal and --lowpoly".into());
                 }
                 style = Some(s);
             }
@@ -79,7 +79,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
         i += 1;
     }
     let shot_path = shot_path.ok_or(
-        "usage: sculta shot SHOT.json (-o f_%04d.png | --sheet SHEET.png | --cook DIR [--texture-size PX]) [--frames A..B] [--threads N] [--changed] [--draft] [--nearest] [--ps1|--photoreal] [--timings] [--audio MIX.wav] [--compare REF_%04d.png]",
+        "usage: sculta shot SHOT.json (-o f_%04d.png | --sheet SHEET.png | --cook DIR [--texture-size PX]) [--frames A..B] [--threads N] [--changed] [--draft] [--nearest] [--ps1|--photoreal|--lowpoly] [--timings] [--audio MIX.wav] [--compare REF_%04d.png]",
     )?;
     if sheet_path.is_none() {
         if out.is_none() && cook.is_none() {
@@ -284,4 +284,35 @@ fn parse_frames(s: &str, most: usize) -> Result<Vec<i32>, String> {
         out.extend(a..=b);
     }
     Ok(out)
+}
+
+/// `sculta lineup A.glb B.glb... -o SET.png`: models side by side at one scale.
+pub fn lineup(args: &[String]) -> Result<(), String> {
+    let (mut out, mut size, mut mood, mut glbs) = (None, [1600, 1000], "clay".to_string(), Vec::new());
+    let mut rest = args.iter();
+    while let Some(a) = rest.next() {
+        let mut value = || rest.next().ok_or_else(|| format!("{a} needs a value"));
+        match a.as_str() {
+            "--out" | "-o" => out = Some(value()?.clone()),
+            "--mood" => mood.clone_from(value()?),
+            "--size" => {
+                let v = value()?;
+                let sides: Vec<usize> = v.split('x').filter_map(|n| n.parse().ok()).filter(|n| (16..=8192).contains(n)).collect();
+                size = sides.try_into().map_err(|_| format!("--size {v}: expected WIDTHxHEIGHT, each 16 to 8192"))?;
+            }
+            a if a.starts_with('-') => return Err(format!("unknown option {a}")),
+            _ => glbs.push(a.clone()),
+        }
+    }
+    let out = out.ok_or("--out FILE.png is required")?;
+    let [w, h] = size;
+    let (shot, scene, sizes) = sculta_cine::lineup::lineup(&glbs, w, h, &mood)?;
+    let threads = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
+    let png = sculta_cine::encode_png(w, h, &sculta_cine::render_rgb_on(&shot, &scene, 1, threads))?;
+    make_parent(&out)?;
+    std::fs::write(&out, png).map_err(|e| format!("write {out}: {e}"))?;
+    for (glb, [x, y, z]) in glbs.iter().zip(sizes) {
+        println!("{glb}: {x:.2} x {y:.2} x {z:.2}");
+    }
+    Ok(())
 }

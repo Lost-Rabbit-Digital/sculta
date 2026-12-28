@@ -54,6 +54,8 @@ const SHOT_HELP: &str = r#"OPTIONS:
                        colour, low resolution (as "style": "ps1")
   --photoreal          Path tracing: bounced light, reflections, glass, light shafts
                        (as "style": "photoreal")
+  --lowpoly            Low-poly look: warm sun, cool shadows, soft contact shading, glow
+                       (as "style": "lowpoly")
   --timings            CPU time per stage (shadows, raster, ao, shade, ...), per frame and on average
   --audio FILE.wav     Mix the shot's "speech" lines to one sound file that starts with the first
                        frame rendered (ffmpeg -framerate FPS -i f_%04d.png -i FILE.wav out.mp4)
@@ -99,7 +101,8 @@ fn command_usage(cmd: &str) -> Option<String> {
         ),
         "inspect" => "[--unit|-u m|cm|mm|um|in|ft] [--yup|--no-yup] [--json] <file.(glb|obj|stl)>".into(),
         "spec" => "[--dialect|-d pipe|compact] [--topic|-t TOPIC | TOPIC] [--gbnf]".into(),
-        "shot" => "SHOT.json ((--out|-o) PATTERN | --sheet FILE.png | --cook DIR [--texture-size PX]) [--frames A..B|N[,..]] [--per-camera N] [--cols N] [--cell-width PX] [--threads N] [--changed] [--draft] [--nearest] [--ps1|--photoreal] [--timings] [--audio FILE.wav] [--compare PATTERN]".into(),
+        "shot" => "SHOT.json ((--out|-o) PATTERN | --sheet FILE.png | --cook DIR [--texture-size PX]) [--frames A..B|N[,..]] [--per-camera N] [--cols N] [--cell-width PX] [--threads N] [--changed] [--draft] [--nearest] [--ps1|--photoreal|--lowpoly] [--timings] [--audio FILE.wav] [--compare PATTERN]".into(),
+        "lineup" => "A.glb [B.glb ...] (--out|-o) SET.png [--size WIDTHxHEIGHT] [--mood clay|day|dusk]   (models side by side at one scale)".into(),
         "sprite" => "JOB.json... [--threads N]   (sprite, team mask and shadow PNGs; see docs/sprite.md)".into(),
         "voice" => "ARGS...   (runs $SCULTA_VOICE or lrd-voice: say TEXT -o FILE.wav, lipsync FILE.wav, ...)".into(),
         "motion" => "list [WORDS | FILE.glb] [--json] | show CLIP[,CLIP..] [-o PNG] [--frames N] [--view V] [--size PX] [--on SCRIPT] [--from CLIP[,..]] | mannequin | pack".into(),
@@ -112,7 +115,7 @@ fn command_usage(cmd: &str) -> Option<String> {
 fn print_help() {
     let general_gap = LintOptions::for_profile(LintProfile::General).grazing_ratio;
     let mechanical_gap = LintOptions::for_profile(LintProfile::Mechanical).grazing_ratio;
-    let usage = ["eval", "lint", "render", "draw", "inspect", "spec", "motion", "shot", "sprite", "voice", "version"]
+    let usage = ["eval", "lint", "render", "draw", "inspect", "spec", "motion", "shot", "lineup", "sprite", "voice", "version"]
         .iter()
         .filter_map(|cmd| command_usage(cmd))
         .collect::<Vec<_>>()
@@ -238,6 +241,13 @@ fn main() {
         }
         "shot" => {
             if let Err(e) = shot::run(&args[1..]) {
+                eprintln!("ERR: {e}");
+                process::exit(1);
+            }
+            return;
+        }
+        "lineup" => {
+            if let Err(e) = shot::lineup(&args[1..]) {
                 eprintln!("ERR: {e}");
                 process::exit(1);
             }

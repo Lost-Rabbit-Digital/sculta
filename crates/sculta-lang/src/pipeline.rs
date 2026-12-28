@@ -291,20 +291,20 @@ impl Val {
             _ => Err(format!("{ctx}: expected number")),
         }
     }
-    fn as_bool(&self, ctx: &str) -> Result<bool, String> {
+    pub(crate) fn as_bool(&self, ctx: &str) -> Result<bool, String> {
         match self {
             Val::Bool(b) => Ok(*b),
             Val::Num(n) => Ok(*n != 0.0),
             _ => Err(format!("{ctx}: expected bool")),
         }
     }
-    fn as_str(&self, ctx: &str) -> Result<&str, String> {
+    pub(crate) fn as_str(&self, ctx: &str) -> Result<&str, String> {
         match self {
             Val::Str(s) | Val::BareAxis(s) => Ok(s.as_str()),
             _ => Err(format!("{ctx}: expected string")),
         }
     }
-    fn as_pivot(&self, ctx: &str) -> Result<sculta_core::Pivot, String> {
+    pub(crate) fn as_pivot(&self, ctx: &str) -> Result<sculta_core::Pivot, String> {
         if let Val::List(_) = self {
             let p = self.as_vec3(ctx)?;
             Ok(sculta_core::Pivot::Point([p.x, p.y, p.z]))
@@ -319,7 +319,7 @@ impl Val {
             _ => Err(format!("{ctx}: expected number")),
         }
     }
-    fn as_vec3(&self, ctx: &str) -> Result<Vec3, String> {
+    pub(crate) fn as_vec3(&self, ctx: &str) -> Result<Vec3, String> {
         match self {
             Val::List(v) if v.len() == 3 => Ok(Vec3::new(
                 v[0].as_num(ctx)?,
@@ -329,7 +329,7 @@ impl Val {
             _ => Err(format!("{ctx}: expected 3-tuple (x, y, z)")),
         }
     }
-    fn as_rgba(&self, ctx: &str) -> Result<[f32; 4], String> {
+    pub(crate) fn as_rgba(&self, ctx: &str) -> Result<[f32; 4], String> {
         match self {
             Val::List(v) if v.len() == 3 => Ok([
                 v[0].as_num(ctx)? as f32,
@@ -348,7 +348,7 @@ impl Val {
             )),
         }
     }
-    fn as_vec3_list(&self, ctx: &str) -> Result<Vec<Vec3>, String> {
+    pub(crate) fn as_vec3_list(&self, ctx: &str) -> Result<Vec<Vec3>, String> {
         match self {
             // Three elements with no tuple among them can only be one point, so a wrong
             // element is reported as such, wherever it sits.
@@ -369,7 +369,7 @@ impl Val {
             _ => Err(format!("{ctx}: expected (x,y,z) or [(x,y,z), ...]")),
         }
     }
-    fn as_vec2_list(&self, ctx: &str) -> Result<Vec<(f64, f64)>, String> {
+    pub(crate) fn as_vec2_list(&self, ctx: &str) -> Result<Vec<(f64, f64)>, String> {
         match self {
             Val::List(items) => {
                 let mut out = Vec::with_capacity(items.len());
@@ -386,7 +386,7 @@ impl Val {
             _ => Err(format!("{ctx}: expected list of (a, b) pairs")),
         }
     }
-    fn as_mesh(&self, ctx: &str) -> Result<PolyMesh, String> {
+    pub(crate) fn as_mesh(&self, ctx: &str) -> Result<PolyMesh, String> {
         match self {
             Val::Mesh(m) => Ok((**m).clone()),
             _ => Err(format!("{ctx}: expected mesh")),
@@ -420,7 +420,7 @@ const MAX_PARSE_DEPTH: usize = 128;
 const MAX_BATCH_POINTS: usize = 512;
 
 /// Every item of a non-empty list as a mesh (a list piped or passed where a mesh is expected).
-fn mesh_list(items: Vec<Val>, ctx: &str) -> Result<Vec<PolyMesh>, String> {
+pub(crate) fn mesh_list(items: Vec<Val>, ctx: &str) -> Result<Vec<PolyMesh>, String> {
     if items.is_empty() {
         return Err(format!("{ctx}: expected mesh, got an empty list"));
     }
@@ -461,7 +461,7 @@ const MAX_COPIED_VALUES: usize = 20_000_000;
 const MAX_MACRO_DEPTH: usize = 16;
 
 /// Count-like arguments must be whole non-negative integers.
-fn whole_count_named(v: f64, param: &str, ctx: &str) -> Result<usize, String> {
+pub(crate) fn whole_count_named(v: f64, param: &str, ctx: &str) -> Result<usize, String> {
     if v.is_finite() && v >= 0.0 && v.fract() == 0.0 && v <= 1.0e9 {
         Ok(v as usize)
     } else {
@@ -525,7 +525,7 @@ fn check_finite(v: f64, ctx: &str) -> Result<f64, String> {
 }
 
 /// An (x, y) pair.
-fn point2(v: &Val, ctx: &str) -> Result<(f64, f64), String> {
+pub(crate) fn point2(v: &Val, ctx: &str) -> Result<(f64, f64), String> {
     match v {
         Val::List(l) if l.len() == 2 => Ok((l[0].as_num(ctx)?, l[1].as_num(ctx)?)),
         _ => Err(format!("{ctx}: expected a pair (a, b)")),
@@ -779,6 +779,10 @@ fn max_call_positional(name: &str) -> Option<usize> {
         "collider" => 2,
         "fracture" => 2,
         "marker" => 4,
+        "style" | "chunk" | "kit" => 1,
+        "boards" | "cobbles" | "foliage" | "turned" => 2,
+        "timber" => 3,
+        "gable_roof" => 4,
         _ => return None,
     })
 }
@@ -812,7 +816,7 @@ fn max_pipe_positional(op_name: &str) -> Option<usize> {
         "blend" | "offset" | "paint" => 1,
         "flatten" | "raise" | "dig" => 3,
         "ground_color" => 0,
-        "layer" | "mask" | "decal" | "lettering" | "line" => 1,
+        "layer" | "mask" | "decal" | "lettering" | "line" | "settle" => 1,
         _ => return None,
     })
 }
@@ -983,6 +987,15 @@ const CALL_NAMES: &[&str] = &[
     "collider",
     "fracture",
     "marker",
+    "style",
+    "chunk",
+    "turned",
+    "timber",
+    "boards",
+    "cobbles",
+    "gable_roof",
+    "foliage",
+    "kit",
     "sqrt",
     "sin",
     "cos",
@@ -1068,6 +1081,7 @@ const PIPE_OP_NAMES: &[&str] = &[
     "decal",
     "lettering",
     "line",
+    "settle",
 ];
 
 /// Render commands can look like typos for unrelated functions such as `sin`.
@@ -1228,6 +1242,14 @@ fn allowed_call_kwargs(name: &str) -> Option<&'static [&'static str]> {
             "stretch", "pattern",
         ],
         "marker" => &["name", "at", "pos", "rot", "rotate", "bone"],
+        "style" => &["name"],
+        "chunk" => &["size", "mat", "taper", "wobble", "chamfer", "chips", "seed", "rot", "rotate", "at", "center", "z0"],
+        "turned" => &["outline", "sides", "mat", "seed", "rot", "rotate", "at", "center", "z0"],
+        "timber" => &["start", "end", "thick", "mat", "seed", "rot", "rotate", "at", "center", "z0"],
+        "boards" | "cobbles" => &["size", "n", "mat", "seed", "rot", "rotate", "at", "center", "z0"],
+        "gable_roof" => &["size", "rise", "over", "rows", "mat", "under", "trim", "seed", "rot", "rotate", "at", "center", "z0"],
+        "foliage" => &["r", "squash", "mat", "seed", "rot", "rotate", "at", "center", "z0"],
+        "kit" => &["pieces", "shade", "rot", "rotate", "at", "center", "z0"],
         _ => return None,
     })
 }
@@ -1306,6 +1328,7 @@ fn allowed_pipe_kwargs(op_name: &str) -> Option<&'static [&'static str]> {
         "line" => &[
             "points", "width", "w", "smooth", "color", "metallic", "m", "roughness", "r", "opacity", "atlas", "mat",
         ],
+        "settle" => &["sag", "flare", "spread", "lean", "eave"],
         "mask" => &["name", "invert", "amount", "scale", "seed", "mat"],
         "retopo" => &["faces", "iterations", "crease", "quads", "loops", "denoise", "fill_holes", "min_shell"],
         "bisect" => &["normal", "offset", "clear_inner"],
@@ -1409,6 +1432,7 @@ fn is_inplace_refinement_op(name: &str) -> bool {
             | "decal"
             | "lettering"
             | "line"
+            | "settle"
     )
 }
 
@@ -3070,6 +3094,13 @@ impl<'a> Parser<'a> {
                 }
                 return Ok(Val::Bool(true));
             }
+            "style" => {
+                let name = pos.first().or_else(|| kw.get("name"))
+                    .ok_or(format!("{ctx}: which style?"))?
+                    .as_str(&ctx)?;
+                crate::kit_ops::set_style(self.scene, name, &ctx)?;
+                return Ok(Val::Bool(true));
+            }
             "units" | "unit" => {
                 let name = pos
                     .first()
@@ -4315,6 +4346,7 @@ impl<'a> Parser<'a> {
                 }
                 mesh
             }
+            name if crate::kit_ops::CALLS.contains(&name) => crate::kit_ops::make(self.scene, name, &pos, &kw, &ctx, op_id)?,
             "terrain" => {
                 let size = kw.get("size").or_else(|| pos.first())
                     .ok_or_else(|| format!("{ctx}: terrain(size=(x, y), cells=(nx, ny), noise=[(frequency, height), ...])"))?;
@@ -5516,11 +5548,15 @@ impl<'a> Parser<'a> {
                     ..Default::default()
                 };
                 self.texture_mat(&mut mat, &pos, &kw, &ctx)?;
-                if (pos.len() == 1 || (pos.is_empty() && kw.contains_key("name")))
+                let name_only = (pos.len() == 1 || (pos.is_empty() && kw.contains_key("name")))
                     && kw
                         .keys()
-                        .all(|k| matches!(k.as_str(), "name" | "faces" | "tag"))
-                {
+                        .all(|k| matches!(k.as_str(), "name" | "faces" | "tag"));
+                // With a style, a bare name is a colour of its palette.
+                let of_palette = self.scene.style.as_ref().filter(|_| name_only).and_then(|s| s.material(&mat.name));
+                if let Some(m) = of_palette {
+                    mat = m;
+                } else if name_only {
                     self.name_only_mats
                         .entry(mat.name.clone())
                         .or_insert_with(|| NameOnlyMaterial {
@@ -5744,6 +5780,7 @@ impl<'a> Parser<'a> {
                 mesh.weighted_normals = weighted;
                 Ok(mesh)
             }
+            "settle" => crate::kit_ops::settle(&mut mesh, &pos, &kw, &ctx).map(|()| mesh),
             "flat" => {
                 mesh.smooth_angle_deg = None;
                 mesh.weighted_normals = false;

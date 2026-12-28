@@ -1,0 +1,34 @@
+# An M1911-type pistol as a game prop: outside shape only, no inner parts and no markings.
+# Centimetres. Drawn from the side with the muzzle towards +X; the last line turns it to face -Y.
+units("cm")
+style("handheld.json")
+
+# A side outline of (x, z) points, `t` thick across, with chamfered edges.
+def slab(pts, t, y, w) = extrude2d(pts, -t/2, t/2) | bevel("all", w) | rot(90,0,0) | move(0, y, 0)
+
+# --- slide: one long calm shape, deeper at the nose
+_slide = slab([(0,10.6),(13.4,10.6),(14.1,9.4),(18.7,9.4),(18.7,13.15),(0,13.15)], 2.8, 0, 0.36) | mat("steel")
+_grooves = [chunk((0.24,2.84,1.75), mat="steel_dark", at=(0.95+0.52*i,0,11.75), rot=(0,-8,0), chamfer=0.05) for i in range(6)]
+_port = [chunk((3.3,1.2,1.15), mat="steel_light", at=(9.9,-0.86,12.45), chamfer=0.1), chunk((3.7,1.2,0.16), mat="steel_dark", at=(9.9,-0.82,11.80), chamfer=0.05)]
+_sights = [chunk((0.95,0.42,0.55), mat="steel_dark", taper=(0.6,0.9), at=(17.3,0,13.28)), chunk((1.0,1.7,0.6), mat="steel_dark", taper=(0.75,0.95), at=(1.35,0,13.3))]
+
+# --- muzzle
+_muzzle = [turned([(1.02,0),(1.02,0.32)], sides=10, mat="steel_light", rot=(0,90,0), at=(18.75,0,11.95)), turned([(0.76,0),(0.76,0.62)], sides=10, mat="steel", rot=(0,90,0), at=(18.8,0,11.95)), turned([(0.46,0),(0.46,0.45)], sides=8, mat="bore", rot=(0,90,0), at=(18.99,0,11.95)), turned([(0.66,0),(0.60,0.25)], sides=8, mat="steel_dark", rot=(0,90,0), at=(18.7,0,10.4))]
+
+# --- frame and grip, leaning back
+_frame = slab([(-0.4,8.9),(-0.2,10.75),(14.0,10.75),(13.8,9.5),(10.6,9.1),(5.7,8.9),(5.2,8.0),(3.1,0.5),(-2.4,0.5),(-2.0,3.0)], 2.2, 0, 0.18) | mat("steel_dark")
+_tang = slab([(-2.1,9.9),(-1.9,10.4),(0.4,10.6),(0.6,8.0),(-0.7,6.6),(-0.9,8.7)], 1.5, 0, 0.16) | mat("steel")
+_guard = extrude2d([(4.4,9.3),(10.9,9.3),(10.5,6.7),(9.6,5.8),(5.6,5.8),(4.3,6.7)], -0.55, 0.55, holes=[[(5.4,8.8),(9.9,8.8),(9.6,7.0),(9.1,6.5),(6.0,6.5),(5.3,7.1)]]) | bevel("all", 0.03) | rot(90,0,0) | mat("steel_dark")
+_trigger = slab([(6.8,9.1),(7.9,9.1),(7.6,8.1),(7.9,7.1),(7.3,6.95),(6.9,7.9)], 0.75, 0, 0.09) | mat("steel_light")
+_hammer = slab([(-0.8,10.5),(0.2,10.7),(0.1,11.9),(-0.4,12.5),(-1.5,12.95),(-1.75,12.5),(-0.9,11.9)], 0.8, 0, 0.10) | mat("steel")
+_magazine = chunk((5.7,1.75,0.5), mat="steel", at=(0.38,0,0.38), rot=(0,-2,0))
+
+# --- wooden grips: the one warm colour
+_panel = [slab([(0.45,8.45),(4.85,8.45),(2.95,1.15),(-1.85,1.15),(-1.45,3.3)], 0.66, s*1.25, 0.20) | mat("grip_wood") for s in (-1,1)]
+_screws = [turned([(0.36,-1.68),(0.36,1.68)], sides=6, mat="brass", rot=(90,0,0), at=(x,0,z)) for (x,z) in [(2.75,7.6),(0.5,1.95)]]
+
+# --- controls
+_pin = turned([(0.32,-1.42),(0.32,1.42)], sides=8, mat="steel_light", rot=(90,0,0), at=(9.3,0,9.95))
+_left = [chunk((3.4,0.4,0.5), mat="steel_light", at=(7.9,1.28,10.15), rot=(0,3,0)), chunk((1.9,0.5,0.45), mat="steel_light", at=(1.4,1.28,10.35), rot=(0,-6,0)), turned([(0.42,1.0),(0.42,1.45)], sides=8, mat="steel", rot=(-90,0,0), at=(5.35,0,8.35))]
+
+pistol = kit([_slide, _frame, _tang, _guard, _trigger, _hammer, _magazine, _pin] + _grooves + _port + _sights + _muzzle + _panel + _screws + _left) | move(-8.5,0,0) | rot(0,0,-90)

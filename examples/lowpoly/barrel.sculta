@@ -1,0 +1,11 @@
+# A water barrel and a crate for beside the cottage.
+style("village")
+
+_tub = turned([(0.30,0), (0.37,0.22), (0.39,0.42), (0.37,0.62), (0.31,0.84)], sides=10, mat="wood")
+_hoops = [turned([(0.385,z), (0.405,z+0.045), (0.395,z+0.09)], sides=10, mat="iron") for z in (0.16,0.60)]
+_lid = turned([(0.27,0.80), (0.27,0.87)], sides=10, mat="wood_dark")
+_box = [chunk((0.62,0.62,0.56), mat="wood_dark", at=(0.86,0.1,0.30), rot=(0,0,12), wobble=0.02)]
+_slats = [boards((0.60,0.07,0.52), n=3, mat="wood", at=(0.86+0.325*0.208,0.1-0.325*0.978,0), rot=(0,0,12)) | align_z0(0.04)]
+_edge = [chunk((0.72,0.72,0.09), mat="wood", at=(0.86,0.1,z), rot=(0,0,12)) for z in (0.05,0.58)]
+
+barrel = kit([_tub, _lid] + _hoops + _box + _slats + _edge)

@@ -9,6 +9,7 @@
 //!    and UVs, natively supported in Three.js, Godot 4, Babylon.js, `<model-viewer>`, and Blender.
 
 use crate::bake::encode_rgb_png;
+use crate::vcolor::srgb_to_linear_f32;
 use crate::{GameError, Result};
 use sculta_core::{Material, PolyMesh};
 use serde::{Deserialize, Serialize};
@@ -27,6 +28,9 @@ pub struct PaletteAtlas {
     pub swatch_count: usize,
     pub albedo_png: Vec<u8>,
     pub orm_png: Vec<u8>,
+    /// Emissive colours, when any material glows, and the strength of the brightest.
+    pub emissive_png: Option<Vec<u8>>,
+    pub emissive_strength: f32,
     pub face_uv0: Vec<Vec<[f32; 2]>>,
 }
 
@@ -51,6 +55,10 @@ impl PaletteAtlas {
     }
 }
 
+fn linear_to_srgb(c: f32) -> f32 {
+    if c <= 0.003_130_8 { c * 12.92 } else { 1.055 * c.powf(1.0 / 2.4) - 0.055 }
+}
+
 /// Pack all deduplicated `PolyMesh::materials` into a `64×64` Albedo + Packed ORM palette PNG pair
 /// and assign every face corner's `TEXCOORD_0` to the center of its material's `8×8` swatch cell.
 #[must_use]
@@ -62,6 +70,10 @@ pub fn build_palette_uv_atlas(mesh: &PolyMesh) -> PaletteAtlas {
 
     let mut albedo_rgb = vec![200_u8; PALETTE_RES * PALETTE_RES * 3];
     let mut orm_rgb = vec![255_u8; PALETTE_RES * PALETTE_RES * 3];
+
+    // One material has one strength: dimmer glows are darkened in the image instead.
+    let strongest = mesh.materials.iter().take(capacity).filter(|m| m.has_emissive()).map(|m| m.emissive_strength).fold(0.0_f32, f32::max);
+    let mut emissive_rgb = vec![0_u8; if strongest > 0.0 { PALETTE_RES * PALETTE_RES * 3 } else { 0 }];
 
     let to_u8 = |v: f32| -> u8 { (v.clamp(0.0, 1.0) * 255.0).round() as u8 };
 
@@ -78,6 +90,13 @@ pub fn build_palette_uv_atlas(mesh: &PolyMesh) -> PaletteAtlas {
         let rough_u8 = to_u8(m.roughness);
         let metal_u8 = to_u8(m.metallic);
 
+        let glow = if strongest > 0.0 && idx < mat_count && m.has_emissive() {
+            let share = m.emissive_strength / strongest;
+            m.emissive.map(|c| to_u8(linear_to_srgb(srgb_to_linear_f32(c) * share)))
+        } else {
+            [0; 3]
+        };
+
         let gx = idx % PALETTE_GRID;
         let gy = idx / PALETTE_GRID;
         let x0 = gx * SWATCH_PX;
@@ -89,6 +108,9 @@ pub fn build_palette_uv_atlas(mesh: &PolyMesh) -> PaletteAtlas {
                 albedo_rgb[p + 1] = ag;
                 albedo_rgb[p + 2] = ab;
 
+                if strongest > 0.0 {
+                    emissive_rgb[p..p + 3].copy_from_slice(&glow);
+                }
                 orm_rgb[p] = ao_u8;
                 orm_rgb[p + 1] = rough_u8;
                 orm_rgb[p + 2] = metal_u8;
@@ -118,6 +140,8 @@ pub fn build_palette_uv_atlas(mesh: &PolyMesh) -> PaletteAtlas {
         swatch_count,
         albedo_png,
         orm_png,
+        emissive_png: (strongest > 0.0).then(|| encode_rgb_png(PALETTE_RES as u32, PALETTE_RES as u32, &emissive_rgb)),
+        emissive_strength: strongest,
         face_uv0,
     }
 }
