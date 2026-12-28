@@ -41,6 +41,9 @@ pub struct RiggedGlb {
     pub attachments: usize,
 }
 
+/// Gives the parts of an export their UVs.
+pub type Unwrap<'a> = &'a mut dyn FnMut(&mut [(&str, &mut Arc<PolyMesh>)]) -> Result<(), String>;
+
 impl Scene {
     /// Export ALL parts as a Y-up `.glb` skinned to `rig`, with one animation per clip.
     pub fn export_rigged_glb(&self, rig: &Rig) -> Result<RiggedGlb, SceneError> {
@@ -60,7 +63,18 @@ impl Scene {
         if let Some(game) = game {
             game.validate().map_err(SceneError::OpFailed)?;
         }
-        rigged(self, rig, game).map_err(SceneError::OpFailed)
+        rigged(self, rig, game, None).map_err(SceneError::OpFailed)
+    }
+
+    /// [`Scene::export_rigged_glb`] with UVs from `unwrap`. It gets every part with its name, in
+    /// world space as it is written, and may change the UVs only.
+    pub fn export_rigged_glb_unwrapped(&self, rig: &Rig, unwrap: Unwrap<'_>) -> Result<RiggedGlb, SceneError> {
+        self.require_unperturbed_session()?;
+        if rig.is_empty() {
+            return Err(SceneError::OpFailed("no rig: define bones with bone(...) in the script".into()));
+        }
+        rig.validate().map_err(SceneError::OpFailed)?;
+        rigged(self, rig, None, Some(unwrap)).map_err(SceneError::OpFailed)
     }
 
     /// Write [`Scene::export_rigged_glb`] to `path`, and the rig's spring bones to
@@ -207,7 +221,12 @@ fn end_axis(d: [f64; 3]) -> &'static str {
     }
 }
 
-fn rigged(scene: &Scene, rig: &Rig, game: Option<&GameReady>) -> Result<RiggedGlb, String> {
+fn rigged(
+    scene: &Scene,
+    rig: &Rig,
+    game: Option<&GameReady>,
+    unwrap: Option<Unwrap<'_>>,
+) -> Result<RiggedGlb, String> {
     // Skinned meshes ignore their node transform, so every vertex is written in world space.
     let mut names: Vec<String> = Vec::new();
     let mut meshes: Vec<Arc<PolyMesh>> = Vec::new();
@@ -249,6 +268,10 @@ fn rigged(scene: &Scene, rig: &Rig, game: Option<&GameReady>) -> Result<RiggedGl
             .filter(|(name, _)| rig.bind.contains_key(*name))
             .collect();
         unwrap_together(&mut bound, game)?;
+    }
+    if let Some(unwrap) = unwrap {
+        let mut parts: Vec<(&str, &mut Arc<PolyMesh>)> = names.iter().map(String::as_str).zip(&mut meshes).collect();
+        unwrap(&mut parts)?;
     }
     let nodes: Vec<SceneExportNode<'_>> = names
         .iter()

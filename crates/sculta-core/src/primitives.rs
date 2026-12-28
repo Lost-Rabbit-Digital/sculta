@@ -1313,6 +1313,42 @@ pub fn make_loft_ext(
 /// When `wrap_u == false`, emits an open-edged curved cloth/panel/cape/canopy patch (genus 0)
 /// sealed cleanly along all four rims. When `wrap_u == true`, wraps seamlessly around the U
 /// columns to form a draped 3D mantle/poncho/skirt (genus 1) with arbitrary non-planar rims.
+/// Most points and most faces one [`make_mesh`] takes.
+pub const MESH_MAX: usize = 200_000;
+
+/// A mesh from its own points and faces (corner indices, counter-clockwise seen from outside),
+/// for surfaces that no other primitive makes. It may be open.
+pub fn make_mesh(points: &[Vec3], faces: &[Vec<usize>], op_id: u32) -> Result<PolyMesh, String> {
+    if points.len() > MESH_MAX || faces.len() > MESH_MAX {
+        return Err(format!("mesh takes at most {MESH_MAX} points and {MESH_MAX} faces"));
+    }
+    if faces.is_empty() {
+        return Err("mesh requires at least one face".into());
+    }
+    if points.iter().any(|p| !p.x.is_finite() || !p.y.is_finite() || !p.z.is_finite()) {
+        return Err("mesh points contain non-finite coordinates".into());
+    }
+    let mut mesh = PolyMesh::new();
+    for p in points {
+        mesh.add_vert(*p);
+    }
+    for (i, face) in faces.iter().enumerate() {
+        if face.len() < 3 {
+            return Err(format!("mesh face {i} has fewer than 3 corners"));
+        }
+        for (k, &v) in face.iter().enumerate() {
+            if v >= points.len() {
+                return Err(format!("mesh face {i} uses point {v}, but there are {}", points.len()));
+            }
+            if face[..k].contains(&v) {
+                return Err(format!("mesh face {i} uses point {v} twice"));
+            }
+        }
+        mesh.add_face(face.as_slice(), op_id, None);
+    }
+    Ok(mesh)
+}
+
 pub fn make_sheet(
     grid: &[Vec<Vec3>],
     thickness: f64,

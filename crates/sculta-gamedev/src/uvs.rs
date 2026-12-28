@@ -741,7 +741,7 @@ fn unwrap_with_config(
         ]);
         for (&ti, tri_uv) in ch.tris.iter().zip(ch.local_uvs.iter()) {
             let map_pt = |p: Vec2| -> Vec2 {
-                let (lx, ly) = if pl.rotated { (p.y, p.x) } else { (p.x, p.y) };
+                let (lx, ly) = if pl.rotated { (ch.h - p.y, p.x) } else { (p.x, p.y) };
                 Vec2::new((pl.x + lx) * inv_side, (pl.y + ly) * inv_side)
             };
             let p0 = map_pt(tri_uv[0]);
@@ -870,8 +870,9 @@ fn build_obb_chart(tris: Vec<usize>, mut raw_uvs: Vec<[Vec2; 3]>) -> TriChart {
         for uv in tri_uv.iter_mut() {
             let ru = uv.x * c - uv.y * s - min_u;
             let rv = uv.x * s + uv.y * c - min_v;
+            // A quarter turn: only swapping the axes would mirror the chart.
             *uv = if flip_wh {
-                Vec2::new(rv, ru)
+                Vec2::new(rv, h - ru)
             } else {
                 Vec2::new(ru, rv)
             };
@@ -1055,11 +1056,15 @@ fn pack_maxrects(
         };
 
         let mut next_free = Vec::with_capacity(free.len() + 4);
+        // `new` marks the pieces cut off a free rectangle in this step.
+        let mut new = Vec::with_capacity(free.len() + 4);
         for &fr in &free {
             if !rects_intersect(fr, placed) {
                 next_free.push(fr);
+                new.push(false);
                 continue;
             }
+            let kept = next_free.len();
             if placed.x > fr.x + 1e-9 && placed.x < fr.x + fr.w {
                 next_free.push(Rect {
                     x: fr.x,
@@ -1094,20 +1099,21 @@ fn pack_maxrects(
                     h: fr.y + fr.h - ny,
                 });
             }
+            new.resize(new.len() + next_free.len() - kept, true);
         }
 
+        // Only a new rectangle can lie inside another one: those that stayed did not before, and a new one is smaller
+        // than what it was cut from. Looking at the new ones alone keeps packing fast with thousands of islands.
         free.clear();
         for (i, &a) in next_free.iter().enumerate() {
             if a.w <= 1e-7 || a.h <= 1e-7 {
                 continue;
             }
-            let mut contained = false;
-            for (j, &b) in next_free.iter().enumerate() {
-                if i != j && rect_contains(b, a) && (!rect_contains(a, b) || j < i) {
-                    contained = true;
-                    break;
-                }
-            }
+            let contained = new[i]
+                && next_free
+                    .iter()
+                    .enumerate()
+                    .any(|(j, &b)| i != j && rect_contains(b, a) && (!rect_contains(a, b) || j < i));
             if !contained {
                 free.push(a);
             }

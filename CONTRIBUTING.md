@@ -26,6 +26,7 @@ Optional crates (excluded from `default-members`): `cargo build --release -p scu
 - `crates/sculta-server` — opt-in headless HTTP worker
 - `crates/sculta-print`, `crates/sculta-cad` — opt-in 3D printing addon and CAD helpers (workspace members, not in `default-members`)
 - `crates/sculta-gamedev`, `crates/sculta-cine` — fork-only crates (not present upstream; see `docs/lrd-fork.md` §2)
+- `crates/sculta-hellforge` — opt-in exporter onto the joints of a skeleton file (only in Echo-0-Code/sculta; see `docs/hellforge.md`)
 - `contribute/` — blueprints and notes for upcoming features and addons
 
 ## Four Rules to Keep in Mind

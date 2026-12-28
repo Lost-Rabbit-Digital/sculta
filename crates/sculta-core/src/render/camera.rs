@@ -13,6 +13,14 @@ pub struct Camera {
     pub height: usize,
     pub ortho_height: Option<f64>,
     pub fov_y_degrees: Option<f64>,
+    /// RGBA output with a transparent background, for sprites.
+    #[serde(default)]
+    pub transparent: bool,
+    /// Travel direction of a light. The mesh is flattened along it onto z = 0,
+    /// so the picture is the model's ground shadow. Same camera, so it lines up
+    /// with the normal render.
+    #[serde(default)]
+    pub ground_shadow: Option<[f64; 3]>,
 }
 
 pub(super) struct Frame {
@@ -196,7 +204,7 @@ mod tests {
             width: 128,
             height: 128,
             ortho_height: None,
-            fov_y_degrees: Some(90.),
+            transparent: false, ground_shadow: None, fov_y_degrees: Some(90.),
         };
         let cut = Frame::new(&camera, &mesh)
             .expect("valid camera")

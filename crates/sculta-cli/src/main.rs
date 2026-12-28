@@ -100,6 +100,7 @@ fn command_usage(cmd: &str) -> Option<String> {
         "inspect" => "[--unit|-u m|cm|mm|um|in|ft] [--yup|--no-yup] [--json] <file.(glb|obj|stl)>".into(),
         "spec" => "[--dialect|-d pipe|compact] [--topic|-t TOPIC | TOPIC] [--gbnf]".into(),
         "shot" => "SHOT.json ((--out|-o) PATTERN | --sheet FILE.png | --cook DIR [--texture-size PX]) [--frames A..B|N[,..]] [--per-camera N] [--cols N] [--cell-width PX] [--threads N] [--changed] [--draft] [--nearest] [--ps1|--photoreal] [--timings] [--audio FILE.wav] [--compare PATTERN]".into(),
+        "sprite" => "JOB.json... [--threads N]   (sprite, team mask and shadow PNGs; see docs/sprite.md)".into(),
         "voice" => "ARGS...   (runs $SCULTA_VOICE or lrd-voice: say TEXT -o FILE.wav, lipsync FILE.wav, ...)".into(),
         "motion" => "list [WORDS | FILE.glb] [--json] | show CLIP[,CLIP..] [-o PNG] [--frames N] [--view V] [--size PX] [--on SCRIPT] [--from CLIP[,..]] | mannequin | pack".into(),
         "version" => return Some("sculta version | sculta --version | sculta -V".into()),
@@ -111,7 +112,7 @@ fn command_usage(cmd: &str) -> Option<String> {
 fn print_help() {
     let general_gap = LintOptions::for_profile(LintProfile::General).grazing_ratio;
     let mechanical_gap = LintOptions::for_profile(LintProfile::Mechanical).grazing_ratio;
-    let usage = ["eval", "lint", "render", "draw", "inspect", "spec", "motion", "shot", "voice", "version"]
+    let usage = ["eval", "lint", "render", "draw", "inspect", "spec", "motion", "shot", "sprite", "voice", "version"]
         .iter()
         .filter_map(|cmd| command_usage(cmd))
         .collect::<Vec<_>>()
@@ -127,7 +128,8 @@ fn print_help() {
            --view VIEW           Preview angle: quad|front|back|right|left|top|iso|uv (default: quad)\n\
            --size PX             Preview PNG size in pixels (default: 512)\n\
            --camera FILE         Render one JSON camera frame (eye, target, up, width, height,\n\
-                                 and ortho_height or fov_y_degrees)\n\
+                                 and ortho_height or fov_y_degrees; optional transparent,\n\
+                                 ground_shadow [x,y,z] light direction)\n\
            --rigged              Write a skinned .glb with skeleton and animation clips (needs a rig;\n\
                                  implies --scene; spring bones go to <out>.springs.json)\n\
            --game-ready          With --rigged: join all bound parts into one skinned mesh with one material\n\
@@ -236,6 +238,13 @@ fn main() {
         }
         "shot" => {
             if let Err(e) = shot::run(&args[1..]) {
+                eprintln!("ERR: {e}");
+                process::exit(1);
+            }
+            return;
+        }
+        "sprite" => {
+            if let Err(e) = sprite(&args[1..]) {
                 eprintln!("ERR: {e}");
                 process::exit(1);
             }
@@ -1086,4 +1095,24 @@ fn require_extension(flag: &str, path: &Path, ext: &str) {
         eprintln!("ERR: {flag} expects a .{ext} path (got '{}')", path.display());
         process::exit(2);
     }
+}
+
+fn sprite(args: &[String]) -> Result<(), String> {
+    let mut threads = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
+    let mut jobs = Vec::new();
+    let mut rest = args.iter();
+    while let Some(a) = rest.next() {
+        match a.as_str() {
+            "--threads" => threads = rest.next().and_then(|n| n.parse().ok()).ok_or("--threads needs a number")?,
+            a if a.starts_with('-') => return Err(format!("unknown option {a}")),
+            a => jobs.push(a),
+        }
+    }
+    if jobs.is_empty() {
+        return Err("give at least one job file".into());
+    }
+    for job in jobs {
+        sculta_cine::sprite::run_file(std::path::Path::new(job), threads)?;
+    }
+    Ok(())
 }

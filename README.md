@@ -16,6 +16,7 @@ Capabilities in this repo beyond the upstream core:
 
 - **Rigs, poses and clips:** `sculta eval --rigged` writes a skinned `.glb` with skeleton and animation clips. `sculta render --rig`, `--pose` and `--frames` sample poses into single images or contact sheets. `sculta spec --topic rig` is the rig reference.
 - **Ready-made humanoid motion:** 240 CC0 clips (KayKit, Quaternius) that `motion("walk", "kaykit/Walking_A")` retargets onto a script's own rig, a mannequin to start from, and `sculta motion list|show` to browse them. Any skinned humanoid `.glb` works as a source. See `sculta spec --topic motion`.
+- **Game sprites:** `sculta sprite` renders a sprite, team mask and shadow with the look of a Blender Cycles sprite kit, and `tools/sprite-bpy` runs such a kit's recipes without Blender ([docs](docs/sprite.md)).
 - **Shot renderer:** `sculta shot SHOT.json` renders animated shots (camera tracks, part keys, and characters who fight each other) from Sculta scenes, many frames per process.
 - **Game-asset compiler:** `sculta-gamedev` compiles scripts and meshes into engine-ready `.glb` files with LODs, convex colliders, `.tscn` and manifest output, and a QA gate. Targets are Godot 4, Unity, Unreal Engine 5, Three.js and Bevy. It also has a `bake-light` command.
 - **Language features for games:** `fracture()` makes watertight Voronoi chunks for destruction, `retopo` retopologizes a mesh, and `character`/`soft` build soft-character modelling.
@@ -33,6 +34,7 @@ Workspace crates (`Cargo.toml`, `members`):
 | `sculta-cine` | Shot renderer behind `sculta shot` |
 | `sculta-server` | Opt-in headless HTTP worker (`cargo build --release -p sculta-server`) |
 | `sculta-gamedev` | Opt-in game-asset compiler and MCP server |
+| `sculta-hellforge` | Opt-in exporter for HellForge: rigid and bending parts on exact joints, and clips ([docs](docs/hellforge.md)) |
 | `sculta-texture` | Opt-in cooker for tiling PBR textures from text recipes ([docs](docs/textures.md)) |
 | `sculta-print` | Opt-in 3D printing DFM addon |
 | `sculta-cad` | Opt-in CAD, NURBS and CNC addon |

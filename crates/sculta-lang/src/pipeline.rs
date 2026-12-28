@@ -761,6 +761,7 @@ fn max_call_positional(name: &str) -> Option<usize> {
         "pipe" | "hollow_cyl" => 5,
         "loft" => 3,
         "sheet" => 3,
+        "mesh" => 2,
         "thread" | "helix" => 5,
         "sweep" => 2,
         "text3d" | "text" => 3,
@@ -930,6 +931,7 @@ const CALL_NAMES: &[&str] = &[
     "hollow_cyl",
     "loft",
     "sheet",
+    "mesh",
     "thread",
     "helix",
     "sweep",
@@ -1200,6 +1202,7 @@ fn allowed_call_kwargs(name: &str) -> Option<&'static [&'static str]> {
         "pipe" | "hollow_cyl" => &["r_out", "ro", "outer", "r", "r_in", "ri", "inner", "h", "height", "len", "length", "segs", "segments", "axis", "rot", "rotate", "at", "center", "z0"],
         "loft" => &["sections", "profiles", "segs", "segments", "thickness", "t", "wall", "align", "exact", "rot", "rotate", "at", "center", "z0"],
         "sheet" => &["rows", "grid", "points", "pts", "thickness", "t", "wall", "wrap_u", "closed", "rot", "rotate", "at", "center", "z0"],
+        "mesh" => &["points", "pts", "faces", "rot", "rotate", "at", "center", "z0"],
         "thread" | "helix" => &["r_minor", "r_min", "r_in", "r0", "r", "r_major", "r_maj", "r_out", "r1", "pitch", "p", "turns", "n", "segs", "segments", "rot", "rotate", "at", "center", "z0"],
         "sweep" => &["profile", "path", "closed", "scale_end", "taper", "twist", "twist_deg", "rot", "rotate", "at", "center", "z0"],
         "text3d" | "text" => &["text", "size", "h", "height", "depth", "d", "t", "rot", "rotate", "at", "center", "z0"],
@@ -4202,6 +4205,33 @@ impl<'a> Parser<'a> {
                     .transpose()?
                     .unwrap_or(false);
                 sculta_core::primitives::make_sheet(&grid, thickness, wrap_u, op_id)
+                    .map_err(|e| format!("{ctx}: {e}"))?
+            }
+            "mesh" => {
+                let points = kw
+                    .get("points")
+                    .or_else(|| kw.get("pts"))
+                    .or_else(|| pos.first())
+                    .ok_or(format!("{ctx}: missing points [(x,y,z),...]"))?
+                    .as_vec3_list(&ctx)?;
+                let Some(Val::List(rows)) = kw.get("faces").or_else(|| pos.get(1)) else {
+                    return Err(format!("{ctx}: missing faces, a list of point index lists [[0,1,2],...]"));
+                };
+                let mut faces = Vec::with_capacity(rows.len());
+                for row in rows {
+                    let Val::List(corners) = row else {
+                        return Err(format!("{ctx}: each face is a list of point indices"));
+                    };
+                    let mut face = Vec::with_capacity(corners.len());
+                    for c in corners {
+                        face.push(match c {
+                            Val::Num(n) if *n >= 0.0 && n.fract() == 0.0 => *n as usize,
+                            _ => return Err(format!("{ctx}: a point index is a whole number from 0")),
+                        });
+                    }
+                    faces.push(face);
+                }
+                sculta_core::primitives::make_mesh(&points, &faces, op_id)
                     .map_err(|e| format!("{ctx}: {e}"))?
             }
             "thread" | "helix" => {

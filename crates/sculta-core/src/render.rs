@@ -826,7 +826,7 @@ mod look_at_camera_tests {
             width: 320,
             height: 180,
             ortho_height: None,
-            fov_y_degrees: Some(42.),
+            transparent: false, ground_shadow: None, fov_y_degrees: Some(42.),
         };
         let mut wall = make_box(8., 0.2, 5., 0);
         wall.translate(Vec3::new(0., 5., 0.));
@@ -848,7 +848,20 @@ mod look_at_camera_tests {
 
     fn camera() -> Camera {
         Camera { eye: [0., -5., 0.], target: [0.; 3], up: [0., 0., 1.],
-            width: 200, height: 100, ortho_height: Some(4.), fov_y_degrees: None }
+            width: 200, height: 100, ortho_height: Some(4.), transparent: false, ground_shadow: None, fov_y_degrees: None }
+    }
+
+    #[test]
+    fn transparent_ground_shadow_render() {
+        let mut mesh = make_box(0.5, 0.5, 0.5, 0);
+        for p in &mut mesh.verts { p.z += 1.0; }
+        let mut c = camera();
+        c.transparent = true;
+        c.ground_shadow = Some([1.0, 0.0, -1.0]);
+        let png = render_camera_png_bytes(&mesh, &c).unwrap();
+        assert_eq!(png[25], 6, "RGBA colour type");
+        c.ground_shadow = Some([1.0, 0.0, 0.0]);
+        assert!(render_camera_png_bytes(&mesh, &c).is_err());
     }
 
     #[test]
@@ -897,7 +910,7 @@ mod look_at_camera_tests {
 
     fn assert_uniform_overlap(mesh: &PolyMesh) {
         let c = Camera { eye: [3.5, -5., 3.5], target: [0.25, 0., 0.], up: [0., 0., 1.],
-            width: 400, height: 300, ortho_height: Some(2.6), fov_y_degrees: None };
+            width: 400, height: 300, ortho_height: Some(2.6), transparent: false, ground_shadow: None, fov_y_degrees: None };
         render_camera_png_bytes(mesh, &c).unwrap();
         let frame = Frame::new(&c, mesh).unwrap();
         RENDER_POOL.with(|pool| {
@@ -940,7 +953,7 @@ mod look_at_camera_tests {
                 width: 640,
                 height: 360,
                 ortho_height: None,
-                fov_y_degrees: Some(54.),
+                transparent: false, ground_shadow: None, fov_y_degrees: Some(54.),
                 ..camera()
             };
             render_camera_png_bytes(&mesh, &c).expect("render rail");
@@ -981,7 +994,7 @@ mod look_at_camera_tests {
         // halfway between y = 1 and 5. Try both diagonals and both paint passes.
         let c = Camera {
             eye: [0.; 3], target: [0., 1., 0.], width: 361, height: 240,
-            ortho_height: None, fov_y_degrees: Some(90.), ..camera()
+            ortho_height: None, transparent: false, ground_shadow: None, fov_y_degrees: Some(90.), ..camera()
         };
         let mut mesh = PolyMesh::new();
         mesh.verts = vec![
@@ -1133,11 +1146,34 @@ fn render_views_to_png(
 /// Render one explicitly framed view. The camera's vertical span or field of
 /// view stays fixed when the aspect ratio changes.
 pub fn render_camera_png_bytes(mesh: &PolyMesh, camera: &Camera) -> Result<Vec<u8>, String> {
+    let flat;
+    let mesh = match camera.ground_shadow {
+        Some(dir) => {
+            flat = flatten_to_ground(mesh, Vec3::from_array(dir))?;
+            &flat
+        }
+        None => mesh,
+    };
     let frame = Frame::new(camera, mesh)?;
     let clipped = frame.clip(mesh);
     let vp = (0, 0, camera.width as i32, camera.height as i32);
     render_framebuffer(clipped.as_ref().unwrap_or(mesh), camera.width, camera.height,
-        &[("", frame.axes, vp)], PreviewOptions::default(), Some(&frame))
+        &[("", frame.axes, vp)],
+        PreviewOptions { transparent: camera.transparent, hide_labels: false }, Some(&frame))
+}
+
+fn flatten_to_ground(mesh: &PolyMesh, dir: Vec3) -> Result<PolyMesh, String> {
+    if !dir.z.is_finite() || dir.z >= -1e-6 {
+        return Err("ground_shadow must point downwards (z < 0)".into());
+    }
+    let mut flat = mesh.clone();
+    for p in &mut flat.verts {
+        let t = p.z / dir.z;
+        p.x -= dir.x * t;
+        p.y -= dir.y * t;
+        p.z = 0.0;
+    }
+    Ok(flat)
 }
 
 fn render_framebuffer(

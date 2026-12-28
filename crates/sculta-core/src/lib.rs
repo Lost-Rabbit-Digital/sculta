@@ -73,7 +73,7 @@ pub use export_opts::{ExportSettings, GlbOptions};
 pub use features::{CylindricalFeature, MeshFeatures, PlanarRegion, WallThicknessReport};
 pub use invariants::{LintFinding, LintOptions, LintProfile, LintReport, LintSeverity, MeshInvariants};
 pub use mesh::{DecalAnchor, Face, LineageId, Material, Pivot, PolyMesh, Tag, TangentMode, Texture, TextureAlpha};
-pub use rig_join::{GameReady, MAX_ATLAS_SIZE};
+pub use rig_join::{halves, overlapping_islands, GameReady, MAX_ATLAS_SIZE};
 pub use scene::{Observation, Scene, SceneError, SceneMarker};
 pub use selector::{EdgeSelector, FaceSelector};
 pub use spatial::{ClearanceReport, ContactKind, PartContact, SectionReport};
