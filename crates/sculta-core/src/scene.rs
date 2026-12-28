@@ -2583,6 +2583,15 @@ impl Scene {
         Ok(MeshInvariants::compute(&mesh))
     }
 
+    /// Pieces of low-poly kits that hang in the air or hold on by a corner.
+    pub fn loose_pieces(&self) -> Vec<crate::stylized::Loose> {
+        let parts: Vec<(&str, &PolyMesh)> = self.parts.iter().map(|(n, p)| (n.as_str(), p.mesh.as_ref())).collect();
+        match &self.style {
+            Some(style) => crate::stylized::loose_pieces(style, &parts),
+            None => crate::stylized::Style::named("village").map(|s| crate::stylized::loose_pieces(&s, &parts)).unwrap_or_default(),
+        }
+    }
+
     /// Build a compact (~80-150 token) spatial & topological observation of the scene.
     pub fn observe(
         &self,
@@ -2596,6 +2605,11 @@ impl Scene {
         }
         let mut lines = vec![String::new()];
 
+        let loose = self.loose_pieces();
+        warnings.extend(loose.iter().take(8).map(|l| format!("part '{}': {l}", l.part)));
+        if loose.len() > 8 {
+            warnings.push(format!("... and {} more loose pieces; lint lists them all", loose.len() - 8));
+        }
         let mut all_manifold = true;
         let collapse_unchanged = prev.is_some() && self.parts.len() > 2;
         let mut unchanged_names: Vec<&str> = Vec::new();
@@ -2642,7 +2656,7 @@ impl Scene {
                 }
                 warnings.push(warning);
             }
-            if inv.components > 1 && inv.components <= 4096 {
+            if inv.components > 1 && inv.components <= 4096 && !crate::stylized::is_kit(&entry.mesh) {
                 let ext = entry.mesh.aabb().size();
                 let gap = 1e-3 * ext.x.max(ext.y).max(ext.z);
                 let groups = crate::boolean::floating_shell_groups(&entry.mesh, gap);
@@ -3032,6 +3046,12 @@ impl Scene {
                 }
             }
         }
+        findings.extend(self.loose_pieces().into_iter().map(|l| LintFinding {
+            severity: LintSeverity::Warn,
+            code: l.code().into(),
+            message: l.to_string(),
+            part: l.part,
+        }));
         for (inst_name, list) in &self.instances {
             if let Some(first) = list.first() {
                 let inv = MeshInvariants::compute(&first.mesh);

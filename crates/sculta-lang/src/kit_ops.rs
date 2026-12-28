@@ -1,13 +1,13 @@
 //! `style(...)`, the low-poly building blocks and `settle(...)`; see [`sculta_core::stylized`].
 
 use crate::pipeline::{mesh_list, whole_count_named, Val};
-use sculta_core::stylized::{self, Block, Cloth, GableRoof, PatchShape, Settle, Style};
+use sculta_core::stylized::{self, Block, Cloth, GableRoof, PatchShape, Ring, Settle, Style};
 use sculta_core::{math::Vec3, PolyMesh, Scene};
 use std::collections::HashMap;
 use std::sync::Arc;
 
-pub(crate) const CALLS: [&str; 17] = [
-    "chunk", "slab", "turned", "timber", "boards", "cobbles", "patch", "arch", "window", "door", "stairs", "wheel", "fence", "cloth",
+pub(crate) const CALLS: [&str; 18] = [
+    "chunk", "slab", "limb", "turned", "timber", "boards", "cobbles", "patch", "arch", "window", "door", "stairs", "wheel", "fence", "cloth",
     "gable_roof", "foliage", "kit",
 ];
 const MAX_STYLE_BYTES: usize = 1 << 20;
@@ -105,6 +105,27 @@ pub(crate) fn make(scene: &Scene, name: &str, pos: &[Val], kw: &HashMap<String, 
             };
             stylized::slab(&style, &outline, &holes, a.need(1, "thick")?.as_num(ctx)?, a.opt("chamfer")?, a.mat("mat", "wood")?, op_id)
         }
+        "limb" => {
+            let Val::List(items) = a.need(0, "rings")? else { return Err(format!("{ctx}: rings is a list of (x, y, z, half width, half depth, boxy)")) };
+            let mut rings = Vec::with_capacity(items.len());
+            for item in items {
+                let numbers = match item {
+                    Val::List(v) => v.iter().map(|n| n.as_num(ctx)).collect::<Result<Vec<f64>, _>>()?,
+                    _ => Vec::new(),
+                };
+                let (&[x, y, z, w, d], rest) = numbers.split_first_chunk::<5>().ok_or_else(|| format!("{ctx}: a ring is (x, y, z, half width, half depth) or with a sixth, boxy 0..1"))?;
+                if rest.len() > 1 {
+                    return Err(format!("{ctx}: a ring takes at most 6 numbers"));
+                }
+                rings.push(Ring { at: Vec3::new(x, y, z), half: [w, d], boxy: rest.first().copied().unwrap_or(0.3) });
+            }
+            let mats = match kw.get("mat") {
+                Some(Val::List(names)) => names.iter().map(|n| n.as_str(ctx)).collect::<Result<Vec<_>, _>>()?,
+                Some(one) => vec![one.as_str(ctx)?],
+                None => vec!["skin"],
+            };
+            stylized::limb(&style, &rings, a.count(1, "sides", 8.0)?, &mats, op_id)
+        }
         "patch" => {
             let shape = match a.mat("shape", "splash")? {
                 "splash" => PatchShape::Splash,
@@ -118,7 +139,7 @@ pub(crate) fn make(scene: &Scene, name: &str, pos: &[Val], kw: &HashMap<String, 
             let shutters = kw.get("shutters").map(|v| v.as_bool(ctx)).transpose()?.unwrap_or(false);
             stylized::window(&style, a.pair(0, "size")?, shutters, [a.mat("mat", "wood")?, a.mat("pane", "glass_dark")?, a.mat("shutter", "wood_dark")?], seed, op_id)
         }
-        "door" => stylized::door(&style, a.pair(0, "size")?, [a.mat("mat", "wood_dark")?, a.mat("frame", "wood")?, a.mat("metal", "iron")?], seed, op_id),
+        "door" => stylized::door(&style, a.pair(0, "size")?, kw.get("round").map(|v| v.as_bool(ctx)).transpose()?.unwrap_or(false), [a.mat("mat", "wood_dark")?, a.mat("frame", "wood")?, a.mat("metal", "iron")?], seed, op_id),
         "stairs" => stylized::stairs(&style, a.need(0, "size")?.as_vec3(ctx)?, a.count(1, "n", 5.0)?, a.mat("mat", "stone_warm")?, seed, op_id),
         "wheel" => {
             let r = a.need(0, "r")?.as_num(ctx)?;

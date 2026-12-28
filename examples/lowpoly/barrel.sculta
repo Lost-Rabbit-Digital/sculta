@@ -1,12 +1,18 @@
-# A water barrel and a crate for beside the cottage.
+# A lidded water barrel and a nailed crate for beside the cottage.
 style("village")
 
+# Staves held by two hoops; the lid sits in the rim and is lifted by its grip.
 _tub = turned([(0.30,0), (0.37,0.22), (0.39,0.42), (0.37,0.62), (0.31,0.84)], sides=10, mat="wood")
 _hoops = [turned([(0.385,z), (0.405,z+0.045), (0.395,z+0.09)], sides=10, mat="iron") for z in (0.16,0.60)]
-_lid = turned([(0.27,0.80), (0.27,0.87)], sides=10, mat="wood_dark")
-_box = [chunk((0.62,0.62,0.56), mat="wood_dark", at=(0.86,0.1,0.30), rot=(0,0,12), wobble=0.02)]
-_slats = [boards((0.60,0.07,0.52), n=3, mat="wood", at=(0.86+0.325*0.208,0.1-0.325*0.978,0), rot=(0,0,12)) | align_z0(0.04)]
-_edge = [chunk((0.72,0.72,0.09), mat="wood", at=(0.86,0.1,z), rot=(0,0,12)) for z in (0.05,0.58)]
+_lid = [turned([(0.27,0.80), (0.27,0.88)], sides=10, mat="wood_dark"), chunk((0.30,0.08,0.07), mat="wood", at=(0,0,0.90))]
 
-barrel = kit([_tub, _lid] + _hoops)
-crate = kit(_box + _slats + _edge)
+# Boards on all four sides, nailed to corner posts, with a frame at the foot and the top.
+S = 0.60
+_core = chunk((S-0.04,S-0.04,S-0.06), mat="wood_dark", at=(0,0,S/2), wobble=0, chips=0)
+_sides = [boards((S-0.06,0.06,S-0.04), n=4, mat="wood", at=(0,-S/2,0.02)) | rot(0,0,a) for a in (0,90,180,270)]
+_posts = [chunk((0.10,0.10,S), mat="wood_dark", at=(sx*S/2,sy*S/2,S/2)) for sx in (-1,1) for sy in (-1,1)]
+_rails = [chunk((S+0.10,0.07,0.10), mat="wood_dark", at=(0,-S/2-0.03,z)) | rot(0,0,a) for a in (0,90,180,270) for z in (0.06,S-0.06)]
+_top = boards((S,0.07,S), n=4, mat="wood", at=(0,0,0)) | move(0,0,-S/2) | rot(90,0,0) | move(0,0,S-0.02)
+
+barrel = kit([_tub] + _hoops + _lid)
+crate = kit([_core, _top] + _sides + _posts + _rails) | rot(0,0,12) | move(0.95,0.1,0)

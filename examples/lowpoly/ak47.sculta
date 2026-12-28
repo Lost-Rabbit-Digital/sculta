@@ -20,7 +20,8 @@ _grip = slab([(4.6,0.5),(9.1,0.5),(8.9,-1.6),(6.9,-9.4),(2.4,-8.7),(4.3,-1.8)], 
 
 # --- sights, gas tube and barrel
 _rear = slab([(16.4,4.7),(16.4,7.6),(17.8,8.8),(21.5,8.8),(25.2,7.6),(25.2,4.7)], 2.7, chamfer=0.35, mat="steel_dark")
-_leaf = [chunk((5.2,1.5,0.35), mat="steel", at=(20.0,0,9.25), rot=(0,-5,0)), chunk((0.5,1.9,0.9), mat="steel_dark", at=(17.6,0,9.5))]
+# The sight leaf hinges on the front of its block and lies on the ramp; the notch stands on its rear end.
+_leaf = [chunk((5.0,1.5,0.5), mat="steel", at=(19.4,0,8.85)), chunk((0.8,1.9,1.1), mat="steel_dark", at=(17.6,0,9.2)), chunk((0.9,1.7,0.8), mat="steel_dark", at=(21.6,0,8.8))]
 _clamp = [slab([(38.6,1.7),(38.6,8.9),(39.9,8.6),(39.9,2.0)], 3.0, chamfer=0.3, mat="steel_dark"), slab([(36.4,5.9),(36.4,9.1),(37.3,9.0),(37.3,5.9)], 3.2, chamfer=0.25, mat="steel_dark")]
 _barrel = turned([(0.85,0),(0.85,34.5)], sides=10, mat="steel", rot=(0,90,0), at=(25,0,5.6))
 _tube = turned([(0.95,0),(0.95,9.5)], sides=8, mat="steel", rot=(0,90,0), at=(36.5,0,7.6))
@@ -33,18 +34,21 @@ _muzzle = [turned([(1.2,0),(1.2,2.7)], sides=10, mat="steel_dark", rot=(0,90,0),
 # --- trigger guard
 _guard = slab([(8.4,0.4),(14.9,0.4),(14.7,-2.8),(13.7,-4.0),(9.5,-4.0),(8.2,-3.0)], 1.3, chamfer=0.15, mat="steel_dark", holes=[[(9.2,-0.1),(14.0,-0.1),(13.9,-2.4),(13.2,-3.3),(9.9,-3.3),(9.0,-2.6)]])
 
+# The catch behind the magazine that holds it in.
+_catch = slab([(14.0,0.6),(15.2,0.6),(15.0,-1.6),(14.3,-2.7),(13.8,-2.4),(14.2,-1.4)], 1.0, chamfer=0.15, mat="steel_light")
+
 # --- moving parts
 _trigger = slab([(10.7,0.6),(11.9,0.6),(11.5,-1.0),(11.9,-2.4),(11.2,-2.7),(10.6,-1.1)], 0.85, chamfer=0.12, mat="steel_light")
 _mag = slab([(15.0,1.6),(15.1,-4.0),(16.1,-8.8),(18.2,-13.6),(21.4,-18.0),(26.6,-14.6),(24.0,-10.9),(22.3,-7.0),(21.5,-3.0),(21.4,1.6)], 2.6, chamfer=0.35, mat="steel")
 _mag_ribs = [slab(p, 3.0, chamfer=0.18, mat="steel_dark") for p in [[(16.4,0),(16.6,-3.9),(17.6,-8.3),(19.6,-12.8),(22.5,-16.7),(23.2,-16.2),(20.4,-12.4),(18.5,-8.0),(17.5,-3.8),(17.3,0)], [(19.1,0),(19.2,-3.4),(20.1,-7.4),(21.9,-11.6),(24.4,-15.2),(25.1,-14.8),(22.7,-11.3),(21.0,-7.2),(20.1,-3.3),(20.0,0)]]]
 _mag_foot = chunk((6.9,3.1,0.75), mat="steel_dark", at=(24.1,0,-16.5), rot=(0,-33.2,0))
-_carrier = [chunk((8.4,0.8,1.5), mat="steel_light", at=(10.6,-1.45,5.75), chamfer=0.2), chunk((1.2,2.2,0.95), mat="steel_light", at=(13.9,-2.5,5.75), rot=(0,0,10), taper=0.85)]
-_selector = [slab([(1.3,3.9),(2.1,4.7),(4.0,4.6),(12.4,3.3),(12.4,2.2),(3.6,3.0),(1.9,3.0)], 0.42, chamfer=0.12, mat="steel", at=(0,-1.95,0)), chunk((0.6,0.7,1.2), mat="steel", at=(12.2,-2.05,2.9))]
+_carrier = [chunk((8.4,0.8,1.5), mat="steel_light", at=(10.6,-1.45,5.75), chamfer=0.2), chunk((1.2,2.2,0.95), mat="steel_light", at=(13.7,-2.5,5.75), taper=0.85)]
+_selector = [slab([(1.3,3.9),(2.1,4.7),(4.0,4.6),(12.4,3.3),(12.4,2.2),(3.6,3.0),(1.9,3.0)], 0.42, chamfer=0.12, mat="steel", at=(0,-1.95,0)), chunk((0.6,0.7,1.2), mat="steel", at=(12.0,-2.05,2.9)), turned([(0.55,1.6),(0.55,2.3)], sides=8, mat="steel", rot=(90,0,0), at=(2.4,0,3.9))]
 
 def aim(p) = p | move(-17,0,0) | rot(0,0,-90)
 
-body = aim(kit([_box, _cover, _dimple, _stock, _butt, _lower, _upper, _grip, _rear, _barrel, _tube, _gas, _rod, _post, _guard] + _ribs + _rivets + _leaf + _clamp + _ears + _muzzle))
-bolt = aim(kit(_carrier)) | pivot((-1.45,3.1,5.75))
+body = aim(kit([_box, _cover, _dimple, _stock, _butt, _lower, _upper, _grip, _rear, _barrel, _tube, _gas, _rod, _post, _guard, _catch] + _ribs + _rivets + _leaf + _clamp + _ears + _muzzle))
+bolt = aim(kit(_carrier)) | pivot((-1.45,3.3,5.75))
 trigger = aim(kit([_trigger])) | pivot((0,5.7,0.5))
 magazine = aim(kit([_mag, _mag_foot] + _mag_ribs)) | pivot((0,-4.2,0.8))
 selector = aim(kit(_selector)) | pivot((-1.95,14.9,3.9))

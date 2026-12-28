@@ -28,38 +28,43 @@ _sill_x = [timber((-_wx-0.14,sy*(D/2+J),F), (_wx+0.14,sy*(D/2+J),F), 0.155) for 
 _sill_y = [timber((sx*_wx,-D/2-J-0.14,F), (sx*_wx,D/2+J+0.14,F), 0.15) for sx in (-1,1)]
 _ups = [timber((sx*_wx,sy*(D/2+J),F), (sx*_wx,sy*(D/2+J),E+0.1), 0.125) for sx in (-1,1) for sy in (-1,1)]
 _tie = [timber((-_wx-0.1,sy*(D/2+J),E), (_wx+0.1,sy*(D/2+J),E), 0.13) for sy in (-1,1)]
-_king = timber((0,_g-0.02,E+1.0), (0,_g-0.02,E+R-0.15), 0.10)
-_brace = [timber((sx*(_wx-0.12),_g-0.02,E), (sx*0.30,_g-0.02,E+0.55), 0.09) for sx in (-1,1)]
+# The gable frame: two studs from the floor beam to the rafters carry the window between them.
+def rafter(x) = E - 0.04 + R*(1-x/(_wx+0.06))
+_studs = [timber((sx*0.31,_g-0.03,E), (sx*0.31,_g-0.03,rafter(0.31)), 0.10) for sx in (-1,1)]
+_collar = timber((-0.48,_g-0.03,E+1.02), (0.48,_g-0.03,E+1.02), 0.10)
+_king = timber((0,_g-0.03,E+1.02), (0,_g-0.03,rafter(0)), 0.10)
+_brace = [timber((sx*(_wx-0.10),_g-0.02,E), (sx*0.31,_g-0.02,E+0.52), 0.09) for sx in (-1,1)]
 _bracket = [timber((sx*W/2,_f+0.02,F-0.50), (sx*W/2,_g-0.02,F-0.06), 0.10) for sx in (-1,1)]
-_side = [timber((_wx,0.55,F+0.05), (_wx,1.1,E), 0.09), timber((W/2+0.02,1.25,0.5), (W/2+0.02,0.55,F), 0.10)]
+# Side walls: a middle post under the floor beam, with a brace from its foot, and studs above.
+_side = [timber((sx*W/2,0.35,0.30), (sx*W/2,0.35,F+0.05), 0.12) for sx in (-1,1)] + [timber((sx*W/2,D/2-0.02,0.50), (sx*W/2,0.35,F-0.12), 0.10) for sx in (-1,1)] + [timber((sx*_wx,y,F), (sx*_wx,y,E+0.1), 0.10) for sx in (-1,1) for y in (-0.55,0.55)]
+# The back: a middle post to the gable's peak.
+_back = [timber((0,D/2,0.30), (0,D/2,F+0.05), 0.12), timber((0,D/2+J,F), (0,D/2+J,rafter(0)), 0.12)]
 
 # --- the big idea: the roof
 _roof = gable_roof((2*_wx+0.12, D+2*J+0.62), R, over=0.42, rows=5, at=(0,0,E))
 
-# --- door, off centre, under a little roof made of the same parts
+# --- door, off centre; the straps hinge it on the left post, the knob is on the right
 _dx = -0.32
 _door = boards((0.74,0.10,1.38), n=3, at=(_dx,_f-0.05,0), rot=(0,0,0)) | align_z0(0.34)
 _jambs = [timber((_dx+sx*0.46,_f-0.08,0.32), (_dx+sx*0.45,_f-0.08,1.52), 0.11) for sx in (-1,1)]
-_iron = [chunk((0.50,0.06,0.10), mat="iron", at=(_dx-0.08,_f-0.12,z), chips=0) for z in (0.66,1.28)]
+_iron = [chunk((0.56,0.09,0.10), mat="iron", at=(_dx-0.17,_f-0.11,z), chips=0) for z in (0.66,1.28)]
 _knob = chunk((0.09,0.10,0.09), mat="gold", at=(_dx+0.24,_f-0.14,0.98), chips=0)
 _lintel = chunk((1.22,0.26,0.2), mat="wood", at=(_dx,_f-0.10,1.60), rot=(0,-1.5,0))
 
 # --- windows: a lit one in the gable, one with shutters round the side
-_lit = chunk((0.46,0.08,0.50), mat="glow", at=(0,_g-0.03,E+0.60), wobble=0, chips=0)
-_lit_f = [chunk((0.13,0.17,0.64), mat="wood", at=(sx*0.29,_g-0.04,E+0.60)) for sx in (-1,1)] + [chunk((0.86,0.24,0.14), mat="wood", at=(0,_g-0.06,E+0.27)), chunk((0.76,0.2,0.13), mat="wood", at=(0,_g-0.05,E+0.93)), chunk((0.05,0.10,0.5), mat="wood", at=(0,_g-0.05,E+0.60), chips=0)]
-_pane = chunk((0.08,0.52,0.54), mat="glass_dark", at=(W/2+0.01,-0.45,1.12), wobble=0, chips=0)
-_pane_f = [chunk((0.15,0.12,0.70), mat="wood", at=(W/2+0.02,-0.45+sy*0.31,1.12)) for sy in (-1,1)] + [chunk((0.22,0.88,0.13), mat="wood", at=(W/2+0.05,-0.45,z)) for z in (0.78,1.46)]
-_shut = [boards((0.36,0.06,0.62), n=2, at=(W/2+0.09,-0.45-0.56,1.12), rot=(0,0,97)), boards((0.36,0.06,0.62), n=2, at=(W/2+0.09,-0.45+0.56,1.12), rot=(0,0,81))]
+_lit = chunk((0.52,0.08,0.62), mat="glow", at=(0,_g-0.03,E+0.62), wobble=0, chips=0)
+_lit_f = [chunk((0.86,0.24,0.14), mat="wood", at=(0,_g-0.06,E+0.28)), chunk((0.06,0.12,0.72), mat="wood", at=(0,_g-0.05,E+0.63), chips=0), chunk((0.56,0.11,0.06), mat="wood", at=(0,_g-0.05,E+0.66), chips=0)]
+_window = window((0.52,0.58), shutters=true, at=(W/2,-0.52,1.14), rot=(0,0,90))
 
-# --- a few stones showing through, low on two walls
-_stones = [cobbles((0.62,0.52), n=4, at=(0.66,_f,0.42)), cobbles((0.8,0.56), n=5, at=(W/2,0.28,0.42), rot=(0,0,90)), cobbles((0.5,0.3), n=3, at=(W/2,-1.0,0.42), rot=(0,0,90))]
-
-# --- wear: brick where the plaster has come off, mud splashed up the foot, moss on the shady corner
-_wear = [patch((0.62,0.42), mat="brick", points=8, at=(0.92,_g,2.12)), patch((0.50,0.62), mat="brick", points=9, at=(W/2,0.86,1.20), rot=(0,0,90)), patch((1.25,0.20), mat="mud", shape="skirt", points=8, at=(0.62,_f-0.08,0.30)), patch((2.2,0.22), mat="mud", shape="skirt", points=13, at=(W/2+0.08,0.1,0.30), rot=(0,0,90)), patch((0.44,0.34), mat="moss", points=7, at=(-W/2+0.05,-D/2-0.26,0.40))]
+# --- wear with a cause: where rain splashes the foot, the plaster is off and shows the wall under it.
+# Rubble below, bricks between the timbers above. Mud reaches as high as the splashes do.
+_bare = [patch((0.92,0.66), mat="mortar", points=9, at=(0.66,_f,0.62)), patch((0.88,0.70), mat="mortar", points=9, at=(W/2,0.86,0.62), rot=(0,0,90)), patch((0.62,0.42), mat="mortar", points=8, at=(1.02,_g,2.10))]
+_stones = [cobbles((0.50,0.42), n=4, at=(0.66,_f,0.40)), cobbles((0.60,0.46), n=4, at=(W/2,0.86,0.40), rot=(0,0,90)), cobbles((0.32,0.22), n=3, mat="brick", at=(1.02,_g,1.98))]
+_mud = [patch((1.30,0.20), mat="mud", shape="skirt", points=8, at=(0.55,_f-0.08,0.02)), patch((2.5,0.20), mat="mud", shape="skirt", points=13, at=(W/2+0.08,0,0.02), rot=(0,0,90))]
 
 # --- one stout chimney, a little crooked
 _stack = [chunk((0.70-0.03*i, 0.70-0.03*i, 0.46), mat="stone", at=(0.72, 0.62, 2.7+0.43*i), rot=(0,0,r)) for (i,r) in [(0,-4),(1,3),(2,-2),(3,5),(4,-1)]]
 _cap = [chunk((0.80,0.80,0.18), mat="stone", at=(0.72,0.62,4.66)), chunk((0.34,0.34,0.30), mat="roof", taper=0.8, at=(0.72,0.62,4.84))]
 
-cottage = kit([_plinth, _low, _up, _roof, _king, _door, _knob, _lintel, _lit, _pane] + _corners + _step + _gable + _posts + _sill_x + _sill_y + _ups + _tie + _brace + _bracket + _side + _jambs + _iron + _lit_f + _pane_f + _shut + _stones + _wear + _stack + _cap)
+cottage = kit([_plinth, _low, _up, _roof, _king, _door, _knob, _lintel, _lit, _window, _collar] + _corners + _step + _gable + _posts + _sill_x + _sill_y + _ups + _tie + _brace + _bracket + _side + _back + _studs + _jambs + _iron + _lit_f + _bare + _stones + _mud + _stack + _cap)
   | settle(sag=0.24, flare=0.16, spread=0.05, lean=0.05, eave=2.45)

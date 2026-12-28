@@ -13,7 +13,10 @@ fn run_eval(args: &[&str], stdin_data: &str) -> (i32, String) {
         .stderr(Stdio::piped())
         .spawn()
         .expect("spawn sculta");
-    child.stdin.take().unwrap().write_all(stdin_data.as_bytes()).unwrap();
+    // A usage error exits before it reads the script, which closes the pipe.
+    if let Err(e) = child.stdin.take().unwrap().write_all(stdin_data.as_bytes()) {
+        assert_eq!(e.kind(), std::io::ErrorKind::BrokenPipe, "{e}");
+    }
     let out = child.wait_with_output().expect("wait sculta");
     (out.status.code().unwrap_or(-1), String::from_utf8_lossy(&out.stderr).into_owned())
 }

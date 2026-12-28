@@ -264,10 +264,11 @@ pub fn op_usage_hint(name: &str) -> Option<&'static str> {
         "style" => Some("style(\"village\") or style(\"mine.json\")"),
         "chunk" => Some("chunk((w,d,h), mat=\"stone\", at=, rot=, taper=, wobble=, chamfer=, chips=, seed=0)"),
         "slab" => Some("slab([(x,z),...], thick, holes=[[(x,z),...]], chamfer=, mat=\"wood\", at=, rot=)"),
+        "limb" => Some("limb([(x,y,z,half_width,half_depth,boxy=0.3),...], sides=8, mat=\"skin\" or one per stretch)"),
         "patch" => Some("patch((width,height), points=9, shape=\"splash|skirt\", mat=\"mud\", at=, rot=, seed=0)"),
         "arch" => Some("arch((width,height), depth=0.35, n=9, mat=\"stone\", at=, rot=, seed=0)"),
         "window" => Some("window((width,height), shutters=false, mat=\"wood\", pane=\"glass_dark\", shutter=\"wood_dark\", at=, rot=, seed=0)"),
-        "door" => Some("door((width,height), mat=\"wood_dark\", frame=\"wood\", metal=\"iron\", at=, rot=, seed=0)"),
+        "door" => Some("door((width,height), round=false, mat=\"wood_dark\", frame=\"wood\", metal=\"iron\", at=, rot=, seed=0)"),
         "stairs" => Some("stairs((width,depth,height), n=5, mat=\"stone_warm\", at=, rot=, seed=0)"),
         "wheel" => Some("wheel(r, width=, spokes=8, mat=\"wood_dark\", spoke=\"wood\", hub=\"iron\", at=, rot=, seed=0)"),
         "fence" => Some("fence((length,height), mat=\"wood_dark\", rail=\"wood\", at=, rot=, seed=0)"),
@@ -298,6 +299,8 @@ pub fn spec_topic(topic: &str) -> Result<&'static str, String> {
              - Moving parts: one named `kit` each, with `| pivot((x,y,z))` at its hinge. `sculta-gamedev compile --lowpoly` keeps them apart\n\
              - `kit([a, b, ...])` joins pieces as they are and shades them; never `add` or `union` them. Pieces should pass into each other\n\
              - `| settle(sag=0.15, flare=0.12, spread=0.05, lean=0.04, eave=2.2)` last: bends the whole building, so the parts follow one shape\n\
+             - Everything needs a holder and a job. A piece that touches nothing (STYLE_FLOATING) or hangs by a corner (STYLE_BARELY_HELD) is reported with its place, and `compile --lowpoly` refuses it: sink it into what carries it. For each piece, know what holds it up and what it is for: hinges on the post side, beams ending on posts, shutters on the frame, wear only where weather or hands reach\n\
+             - People: `limb([(x,y,z,half_width,half_depth,boxy),...], sides=8, mat=)` for trunk, head, arms, legs; `union` them into one skin, then `kit`. Start from examples/lowpoly/man.sculta or woman.sculta. A hand bone must reach the fingertips\n\
              - Name pieces with `_`. Keep walls plain and put detail at doors, corners and roof edges. One big idea per model (a huge roof, a tiny door). Same `seed=` gives the same piece; a new one, another\n\
              - Look: `sculta shot` with `\"style\": \"lowpoly\"`, and `sculta lineup a.glb b.glb -o set.png` to compare a set. Game file: `sculta-gamedev compile x.sculta --lowpoly`"
         ),

@@ -37,6 +37,7 @@ fn print_help() {
          \x20   --palette-uv                               Shortcut for --uv0-mode palette (64x64 Albedo+ORM swatch -> 1 draw call)\n\
          \x20   --lowpoly                                  For flat-coloured models: --palette-uv --parts --drop-hidden, no tangents or UV1, metres\n\
          \x20   --parts                                    One node per named part, at its own pivot(...), so the game can move it\n\
+         \x20   --allow-loose                              With --lowpoly: compile even if a piece hangs in the air\n\
          \x20   --drop-hidden                              Leave out faces that nothing outside can see\n\
          \x20   --trim-sheet <ultimate|layout.json>        Snap faces by CAD tags (bevel/top/side) onto horizontal trim strips\n\
          \x20   --weighted-normals                         Exact pre-triangulation Face-Weighted Normals on CAD n-gons\n\
@@ -307,7 +308,7 @@ fn run_compile(args: &[String]) -> ExitCode {
     let mut uv1_override: Option<bool> = None;
     let mut uv1_res: Option<u32> = None;
     let mut no_tangents = false;
-    let (mut lowpoly, mut parts, mut drop_hidden) = (false, false, false);
+    let (mut lowpoly, mut parts, mut drop_hidden, mut allow_loose) = (false, false, false, false);
     let mut bake_ao = false;
     let mut ao_mode = AoMode::FastSdf;
     let mut ao_rays: usize = 16;
@@ -400,6 +401,7 @@ fn run_compile(args: &[String]) -> ExitCode {
             "--lowpoly" => lowpoly = true,
             "--parts" => parts = true,
             "--drop-hidden" => drop_hidden = true,
+            "--allow-loose" => allow_loose = true,
             "--trim-sheet" => match next_arg(args, &mut i, "--trim-sheet") {
                 Ok(spec) => match load_trim_sheet_arg(spec) {
                     Ok(layout) => {
@@ -697,6 +699,15 @@ fn run_compile(args: &[String]) -> ExitCode {
             eprintln!("warning: the model's own image textures are not used by --bake-maps or --palette-uv, which colour it from its material values");
         } else if opts.uv0_mode != Uv0Mode::Box || opts.box_uv_meters.is_some() {
             eprintln!("warning: the model's own image textures no longer line up, because --uv0-mode, --trim-sheet or --box-uv replaces the UVs they were made for");
+        }
+    }
+
+    if let (true, false, LoadedGameInput::Scene(scene)) = (lowpoly, allow_loose, &loaded) {
+        let loose = scene.loose_pieces();
+        if !loose.is_empty() {
+            loose.iter().for_each(|l| eprintln!("error: part '{}': {l}", l.part));
+            eprintln!("error: nothing written; fix these, or pass --allow-loose");
+            return ExitCode::from(1);
         }
     }
 

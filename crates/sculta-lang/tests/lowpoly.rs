@@ -6,6 +6,7 @@ use sculta_lang::{eval_script, Dialect};
 fn run(src: &str) -> Result<Scene, String> {
     let mut scene = Scene::new();
     scene.strict_manifold = true;
+    scene.assets.insert("people.json".into(), include_bytes!("../../../examples/lowpoly/people.json").to_vec());
     scene.assets.insert("handheld.json".into(), include_bytes!("../../../examples/lowpoly/handheld.json").to_vec());
     eval_script(&mut scene, Dialect::Pipe, src)?;
     Ok(scene)
@@ -21,6 +22,8 @@ fn the_examples_build_strictly_and_keep_to_their_style() {
     for (name, src) in [
         ("pistol", pistol),
         ("ak47", include_str!("../../../examples/lowpoly/ak47.sculta")),
+        ("man", include_str!("../../../examples/lowpoly/man.sculta")),
+        ("woman", include_str!("../../../examples/lowpoly/woman.sculta")),
         ("yard", include_str!("../../../examples/lowpoly/yard.sculta")),
         ("cottage", include_str!("../../../examples/lowpoly/cottage.sculta")),
         ("barrel", include_str!("../../../examples/lowpoly/barrel.sculta")),
@@ -81,6 +84,7 @@ fn mistakes_are_explained() {
         ("p = slab([(0,0),(1,0)], 0.1)", "3 points"),
         ("p = patch((1,1), shape=\"blob\")", "splash or skirt"),
         ("p = arch((2,0.5))", "half as high"),
+        ("p = limb([(0,0,0,1)], mat=\"wood\")", "half depth"),
     ] {
         let e = run(src).err().unwrap_or_else(|| panic!("{src} should fail"));
         assert!(e.contains(says), "{src}: {e}");
@@ -93,4 +97,30 @@ fn a_style_file_is_found_beside_the_script() {
     scene.script_dir = Some(Box::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/lowpoly").into()));
     eval_script(&mut scene, Dialect::Pipe, "style(\"handheld.json\")\np = chunk((1,1,1), mat=\"steel\")").expect("found");
     assert_eq!(scene.style.as_ref().map(|s| s.name.as_str()), Some("handheld"));
+}
+
+#[test]
+fn a_piece_that_hangs_in_the_air_is_reported_with_its_place() {
+    let scene = run("p = kit([chunk((1,1,1), at=(0,0,0.5)), chunk((0.2,0.2,0.2), mat=\"iron\", at=(0,0,1.3))])").expect("builds");
+    let found = scene.loose_pieces();
+    assert_eq!(found.len(), 1);
+    let text = found[0].to_string();
+    assert!(text.contains("iron") && text.contains("1.3") && text.contains("touches nothing"), "{text}");
+    assert_eq!(codes(&scene), ["STYLE_FLOATING"]);
+}
+
+#[test]
+fn the_people_are_one_closed_skin_that_can_walk() {
+    for src in [include_str!("../../../examples/lowpoly/man.sculta"), include_str!("../../../examples/lowpoly/woman.sculta")] {
+        let scene = run(src).expect("builds");
+        // The hands follow the hand bones: none of their weight is on a leg.
+        let body = scene.get_part("body").expect("body");
+        let far = body.verts.iter().map(|v| v.x).fold(0.0, f64::max);
+        let weights = scene.rig.mesh_skin_weights("body", body);
+        for (v, w) in body.verts.iter().zip(&weights).filter(|(v, _)| v.x > far - 0.05) {
+            let (bone, _) = w.iter().copied().max_by(|a, b| a.1.total_cmp(&b.1)).expect("weight");
+            assert_eq!(scene.rig.bones[bone].name, "LeftHand", "at {v:?}");
+        }
+        assert!(scene.rig.anims.contains_key("walk") && scene.rig.anims.contains_key("idle"));
+    }
 }
