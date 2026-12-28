@@ -6,6 +6,7 @@ pub mod bake;
 pub mod bvh;
 pub mod collider;
 pub mod engine;
+pub mod hidden;
 pub mod hull_policy;
 pub mod light;
 pub mod maps;
@@ -140,16 +141,21 @@ pub fn load_game_path(path: &Path) -> Result<LoadedGameInput> {
         .unwrap_or("")
         .to_ascii_lowercase();
     let bytes = std::fs::read(path)?;
-    load_game_bytes(&bytes, &ext)
+    load_bytes(&bytes, &ext, path.parent())
 }
 
 /// Load geometry from raw bytes given a file extension (`forma`, `glb`, `obj`, `stl`, `3mf`).
 pub fn load_game_bytes(bytes: &[u8], ext: &str) -> Result<LoadedGameInput> {
+    load_bytes(bytes, ext, None)
+}
+
+fn load_bytes(bytes: &[u8], ext: &str, dir: Option<&Path>) -> Result<LoadedGameInput> {
     match ext.to_ascii_lowercase().as_str() {
         "sculta" | "fp" | "" => {
             let src = std::str::from_utf8(bytes)
                 .map_err(|e| GameError::Lang(format!("script is not valid UTF-8: {e}")))?;
             let mut scene = Scene::new();
+            scene.script_dir = dir.map(|d| Box::new(d.to_path_buf()));
             eval_script(&mut scene, Dialect::Pipe, src).map_err(GameError::Lang)?;
             if scene.part_names().is_empty() {
                 return Err(GameError::InvalidGeometry(

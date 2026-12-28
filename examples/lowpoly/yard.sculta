@@ -1,0 +1,10 @@
+# The ready-made pieces, side by side.
+style("village")
+
+arch_gate = kit([arch((1.5,2.1), depth=0.5), door((1.36,1.36), at=(0,0.1,0))]) | move(-3.2,0,0)
+steps = kit([stairs((1.2,1.3,1.0), n=5)]) | move(-1.2,0,0)
+awning = kit([cloth((1.9,1.3), sag=0.14, hem=0.24, stripes=5, at=(0,0,1.85))] + [timber((sx*0.95,sy*0.65,0), (sx*0.95,sy*0.65,1.9), 0.06) for sx in (-1,1) for sy in (-1,1)]) | move(1.0,0,0)
+counter = kit([chunk((1.7,0.8,0.12), mat="wood", at=(0,0.1,0.75)), chunk((1.5,0.6,0.7), mat="wood_dark", at=(0,0.1,0.35))]) | move(1.0,0,0)
+rails = kit([fence((3.0,0.9))]) | move(-2.0,-2.2,0)
+cartwheel = kit([wheel(0.5)]) | rot(-14,0,0) | move(1.0,-1.9,0.5) | pivot((1.0,-1.9,0.5))
+pane = kit([chunk((1.6,0.25,1.7), mat="plaster", at=(0,0.12,0.85), wobble=0, chips=0), window((0.55,0.6), shutters=true, at=(0,0,1.0)), patch((0.5,0.35), mat="brick", at=(-0.5,0,0.45)), patch((1.5,0.2), mat="mud", shape="skirt", points=11)]) | move(3.0,0,0)

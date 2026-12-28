@@ -12,10 +12,15 @@ use crate::export::srgb_to_linear;
 use crate::math::{Aabb, Vec3};
 use crate::mesh::{Material, PolyMesh};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
+
+mod pieces;
+pub use pieces::{arch, cloth, door, fence, patch, slab, stairs, wheel, window, Cloth, PatchShape};
 
 /// Marks faces of loose pieces whose overlaps are deliberate.
 pub const KIT_TAG: &str = "kit";
+/// Marks faces of cloth, whose thin edges need no chamfer.
+const SOFT_TAG: &str = "kit_soft";
 const SHADED_TAG: &str = "kit_shaded";
 const VILLAGE: &str = include_str!("../assets/styles/village.json");
 const MODERN: &str = include_str!("../assets/styles/modern.json");
@@ -160,7 +165,15 @@ impl Style {
         // Long square corners: nothing there catches the light. Long is set by the style, as models may be in any unit.
         let long = self.chamfer[1] * 7.0;
         let sharp = mesh.build_adjacency().edge_faces.iter()
-            .filter(|(&(a, b), f)| f.len() == 2 && (mesh.verts[a] - mesh.verts[b]).len() > long && mesh.face_normal(f[0]).dot(mesh.face_normal(f[1])) < 0.26)
+            .filter(|(&(a, b), f)| {
+                let [f, g] = f[..] else { return false };
+                if mesh.faces[f].has_tag(SOFT_TAG) {
+                    return false;
+                }
+                let (n, m) = (mesh.face_normal(f), mesh.face_normal(g));
+                // An inside corner needs none.
+                (mesh.verts[a] - mesh.verts[b]).len() > long && n.dot(m) < 0.26 && n.dot(mesh.face_centroid(g) - mesh.verts[a]) < 0.0
+            })
             .count();
         if sharp > 0 {
             out.push(("STYLE_NO_CHAMFER", format!("{sharp} long corners without a chamfer")));
@@ -619,6 +632,54 @@ pub struct Settle {
     pub lean: f64,
 }
 
+/// Cut long faces where the plane `axis` = `at` crosses them, so that they can bend there. Only edges
+/// longer than `min` along the axis are cut, and both faces of an edge agree, so shells stay closed.
+fn slice(mesh: &mut PolyMesh, axis: usize, at: f64, min: f64) {
+    let along = |v: Vec3| v.to_array()[axis];
+    let mut cuts: HashMap<(usize, usize), usize> = HashMap::new();
+    let mut faces = Vec::with_capacity(mesh.faces.len());
+    for face in std::mem::take(&mut mesh.faces) {
+        let n = face.verts.len();
+        let (uvs, colors) = (face.uvs.len() == n, face.colors.len() == n);
+        // Corners as (vertex, uv, colour, is a cut).
+        let mut ring = Vec::with_capacity(n + 2);
+        for i in 0..n {
+            let j = (i + 1) % n;
+            let (a, b) = (face.verts[i], face.verts[j]);
+            let uv = |k: usize| if uvs { face.uvs[k] } else { [0.0; 2] };
+            let color = |k: usize| if colors { face.colors[k] } else { [1.0; 4] };
+            ring.push((a, uv(i), color(i), false));
+            let (da, db) = (along(mesh.verts[a]) - at, along(mesh.verts[b]) - at);
+            if da * db >= 0.0 || (da - db).abs() < min || da.abs().min(db.abs()) < min * 0.05 {
+                continue;
+            }
+            let t = da / (da - db);
+            let v = *cuts.entry((a.min(b), a.max(b))).or_insert_with(|| {
+                let p = mesh.verts[a].lerp(mesh.verts[b], t);
+                mesh.verts.push(p);
+                mesh.verts.len() - 1
+            });
+            let t = t as f32;
+            let (u0, u1, c0, c1) = (uv(i), uv(j), color(i), color(j));
+            ring.push((v, std::array::from_fn(|k| u0[k] + (u1[k] - u0[k]) * t), std::array::from_fn(|k| c0[k] + (c1[k] - c0[k]) * t), true));
+        }
+        let at: Vec<usize> = (0..ring.len()).filter(|&i| ring[i].3).collect();
+        let halves = match at[..] {
+            [a, b] => vec![ring[a..=b].to_vec(), ring[b..].iter().chain(&ring[..=a]).copied().collect()],
+            _ => vec![ring],
+        };
+        for half in halves {
+            let mut f = face.clone();
+            f.verts = half.iter().map(|c| c.0).collect();
+            f.uvs = if uvs { half.iter().map(|c| c.1).collect() } else { Vec::new() };
+            f.colors = if colors { half.iter().map(|c| c.2).collect() } else { Vec::new() };
+            f.lineage = mesh.alloc_lineage();
+            faces.push(f);
+        }
+    }
+    mesh.faces = faces;
+}
+
 /// Bend a whole building, so that tiles, beams and walls follow one shape.
 pub fn settle(mesh: &mut PolyMesh, s: &Settle) -> Result<(), String> {
     let bb: Aabb = mesh.aabb();
@@ -636,6 +697,17 @@ pub fn settle(mesh: &mut PolyMesh, s: &Settle) -> Result<(), String> {
     }
     let mid = bb.center();
     let half = [size.x * 0.5, size.y * 0.5];
+    // Long pieces have corners only at their ends: give them more where the shape bends.
+    if s.sag != 0.0 {
+        for k in [-0.6, -0.2, 0.2, 0.6] {
+            slice(mesh, 1, mid.y + k * half[1], size.y * 0.3);
+        }
+    }
+    if s.flare != 0.0 {
+        for k in [-0.8, 0.8] {
+            slice(mesh, 0, mid.x + k * half[0], size.x * 0.25);
+        }
+    }
     for v in &mut mesh.verts {
         let (dx, dy, z) = (v.x - mid.x, v.y - mid.y, v.z - bb.min.z);
         let grow = 1.0 + s.spread * (z / eave).clamp(0.0, 1.0);
@@ -718,6 +790,9 @@ mod tests {
         let drop = |near: f64| before.iter().zip(&m.verts).filter(|(b, _)| b.z > 3.3 && (b.y.abs() - near).abs() < 0.3).map(|(b, a)| b.z - a.z).fold(0.0, f64::max);
         assert!(drop(0.0) > 0.15 && drop(2.0) < 0.5 * drop(0.0), "{} {}", drop(0.0), drop(2.0));
         assert!(before.iter().zip(&m.verts).filter(|(b, _)| b.z < 0.5).all(|(b, a)| (*b - *a).len() < 1e-9));
+        let inv = MeshInvariants::compute(&m);
+        assert!(inv.watertight && inv.consistent_winding, "{inv:?}");
+        assert!(m.verts.len() > before.len(), "the long sheet and boards get corners to bend at");
     }
 
     #[test]

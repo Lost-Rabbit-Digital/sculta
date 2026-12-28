@@ -135,7 +135,7 @@ Every file tracked under `docs/` (`git ls-files docs`):
 | [`reference/apis.md`](reference/apis.md) | MCP tool schemas, the JS/TS/Edge API, and HTTP endpoints |
 | [`reference/cli.md`](reference/cli.md) | `sculta` and npm CLI flags, subcommands, exit codes, and native versus WASM parity |
 | [`reference/language-and-formats.md`](reference/language-and-formats.md) | `Sculta-Pipe` and `Sculta-DSL` syntax, selectors, spec topics, units, and formats |
-| [`lowpoly.md`](lowpoly.md) | The low-poly style: style files, building pieces, `kit`, `settle`, `sculta lineup` (fork-only) |
+| [`lowpoly.md`](lowpoly.md) | The low-poly style: style files, building pieces, `kit`, `settle`, moving parts, game export, `sculta lineup` (fork-only) |
 | [`shot.md`](shot.md) | `sculta shot` reference for animated camera-track and keyed-part renders (fork-only) |
 | [`showcase.html`](showcase.html) | Interactive single-page HTML showcase |
 | [`tutorials/first-part.md`](tutorials/first-part.md) | Tutorial: build a watertight bracket, verify it, and export GLB and 3MF |

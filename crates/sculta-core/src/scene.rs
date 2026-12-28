@@ -235,6 +235,9 @@ pub struct Scene {
     pub export_settings: ExportSettings,
     /// The low-poly style set by `style(...)`; parts are linted against it.
     pub style: Option<Arc<crate::stylized::Style>>,
+    /// Folder of the script being run, where its style files are looked for as well.
+    /// Boxed so `Scene` stays small inside enums.
+    pub script_dir: Option<Box<std::path::PathBuf>>,
     pub strict_manifold: bool,
     /// Shorten long lists of healthy items in `observe().text` for readers with a small context
     /// window (the MCP servers set it, #919). Structured fields stay complete.
@@ -297,6 +300,7 @@ impl Scene {
             last_exported_rev: u64::MAX,
             unit: Unit::default(),
             style: None,
+            script_dir: None,
             export_settings: ExportSettings::default(),
             strict_manifold: false,
             bounded_text: false,
@@ -3190,6 +3194,10 @@ impl Scene {
                     kind,
                     min_distance: dist,
                 });
+            }
+            if crate::stylized::is_kit(a.source) && crate::stylized::is_kit(b.source) {
+                // Kits stand in each other as their own pieces do: a magazine in its well.
+                continue;
             }
             match kind {
                 ContactKind::Intersecting => findings.push(LintFinding {
