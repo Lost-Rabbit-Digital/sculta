@@ -112,12 +112,13 @@ Expected conflicts and follow-ups, based on the 6 pending commits:
 
 ### Work from Echo-0-Code/sculta
 
-[Echo-0-Code/sculta](https://github.com/Echo-0-Code/sculta) is a fork of this one, under the same licence. Its main branch was merged on 2026-12-28 up to `dcdb557`, with the original commits and authors. Do not squash that merge: it would drop the credit and make the next sync harder.
+[Echo-0-Code/sculta](https://github.com/Echo-0-Code/sculta) is a fork of this one, under the same licence. Its main branch was merged on 2026-12-28 up to `239dfad`, with the original commits and authors. Do not squash that merge: it would drop the credit and make the next sync harder.
 
 | From there | Where |
 | --- | --- |
 | UV atlas: turned charts are no longer mirrored, fast packing | `crates/sculta-gamedev/src/uvs.rs` |
 | `mesh(points=, faces=)` | `crates/sculta-core/src/primitives.rs`, `crates/sculta-lang/src/pipeline.rs` |
+| `tube(..., r=[...])`, and imports of up to 2,000,000 faces (the server keeps 200,000) | `crates/sculta-core/src/primitives.rs`, `import.rs` |
 | `transparent` and `ground_shadow` in `sculta render --camera` | `crates/sculta-core/src/render.rs`, `src/render/camera.rs` |
 | `sculta sprite`, and a stand-in `bpy` for Blender sprite recipes | `crates/sculta-cine/src/sprite.rs`, `tools/sprite-bpy`, [`sprite.md`](sprite.md) |
 | HellForge exporter: hidden faces, shared atlas space, wear textures, model checks | `crates/sculta-hellforge`, [`hellforge.md`](hellforge.md) |

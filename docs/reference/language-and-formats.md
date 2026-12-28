@@ -247,7 +247,7 @@ Sculta exports `.3mf` for slicers. To load the geometry back into Sculta at the 
 | Skeletons, skin weights (`JOINTS_0`/`WEIGHTS_0`), morph targets & animations | Dropped, except by `load_rig()`, which keeps all but morph targets | Only with `--rigged` | Written from the script's `bone`, `bind`, `shape` and `key` lines. See [the CLI reference](cli.md#game-ready-characters). |
 | Cameras & lights | Dropped | Not exported | Handled downstream in Blender or dedicated companion tools. |
 
-Import safety budgets (`crates/sculta-core/src/import.rs`): 512 MB max file size, 2,000,000 faces per import, 4,096 mesh instances, and 16,384 node visits.
+Import safety budgets (`crates/sculta-core/src/import.rs`): 512 MB max file size, 2,000,000 faces per import (32 MB and 200,000 in `sculta-server`), 4,096 mesh instances, and 16,384 node visits.
 
 A list of numbers or points (from `range()`, a comprehension or `+`) holds up to 10,000 items; a list of meshes holds up to 512. Comprehensions run up to 40,000 steps per evaluation, counting every `for` clause, and reading variables may copy up to 20,000,000 values. The server keeps 512 items and 8,192 steps. An evaluation allows 2,048 macro calls. The default statement limit is 4,096 (1,024 on the server). Macro calls can nest 16 deep. The parser allows 128 levels, or about 63 nested brackets or calls.
 

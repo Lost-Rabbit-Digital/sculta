@@ -345,7 +345,7 @@ Contributions are welcome! Start here:
 ## Credits
 
 - [wrong-nebula/sculta](https://github.com/wrong-nebula/sculta): the original Sculta, which this fork builds on. Fixes ported from its MIT-licensed v0.6.0 are listed in [`docs/lrd-fork.md`](docs/lrd-fork.md#fixes-ported-from-upstream-060).
-- [Echo-0-Code](https://github.com/Echo-0-Code/sculta): `sculta sprite` and `tools/sprite-bpy`, `mesh()`, transparent and ground-shadow camera renders, `sculta-hellforge`, and the fixes that stop the UV atlas from mirroring charts and make it pack thousands of islands in seconds.
+- [Echo-0-Code](https://github.com/Echo-0-Code/sculta): `sculta sprite` and `tools/sprite-bpy`, `mesh()`, transparent and ground-shadow camera renders, `sculta-hellforge`, tapered `tube()`, larger imports, and the fixes that stop the UV atlas from mirroring charts and make it pack thousands of islands in seconds.
 
 ---
 
