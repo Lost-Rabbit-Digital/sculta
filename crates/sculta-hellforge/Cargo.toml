@@ -1,0 +1,19 @@
+[package]
+name = "sculta-hellforge"
+version = "0.1.0"
+edition = "2021"
+rust-version.workspace = true
+description = "Opt-in exporter for HellForge models: rigid and bending parts on the exact joints of an existing skeleton or on joints of the script, clips, and the three UV sets the game reads"
+license = "GPL-3.0-or-later"
+
+[dependencies]
+image = { version = "0.25", default-features = false, features = ["png"] }
+rayon = "1"
+sculta-core = { path = "../sculta-core" }
+sculta-gamedev = { path = "../sculta-gamedev" }
+sculta-lang = { path = "../sculta-lang" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[lints]
+workspace = true

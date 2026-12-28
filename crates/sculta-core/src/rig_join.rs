@@ -286,7 +286,7 @@ fn steps(atlas: [[f32; 2]; 3], image: [[f32; 2]; 3]) -> [[f32; 2]; 2] {
 }
 
 /// `faces` cut in two across their longest side.
-fn halves(mesh: &PolyMesh, faces: &[usize]) -> [Vec<usize>; 2] {
+pub fn halves(mesh: &PolyMesh, faces: &[usize]) -> [Vec<usize>; 2] {
     let centre = |f: usize, axis: usize| mesh.face_centroid(f).to_array()[axis];
     let span = |axis: usize| {
         let (lo, hi) = faces.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), &f| {
@@ -323,7 +323,7 @@ fn submesh(mesh: &PolyMesh, faces: &[usize]) -> PolyMesh {
 }
 
 /// The faces of every UV island that covers some spot of the square twice.
-fn overlapping_islands(mesh: &PolyMesh) -> Vec<Vec<usize>> {
+pub fn overlapping_islands(mesh: &PolyMesh) -> Vec<Vec<usize>> {
     const GRID: usize = MAX_ATLAS_SIZE as usize;
     fn root(parent: &mut [usize], mut i: usize) -> usize {
         while parent[i] != i {

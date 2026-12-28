@@ -761,6 +761,7 @@ fn max_call_positional(name: &str) -> Option<usize> {
         "pipe" | "hollow_cyl" => 5,
         "loft" => 3,
         "sheet" => 3,
+        "mesh" => 2,
         "thread" | "helix" => 5,
         "sweep" => 2,
         "text3d" | "text" => 3,
@@ -930,6 +931,7 @@ const CALL_NAMES: &[&str] = &[
     "hollow_cyl",
     "loft",
     "sheet",
+    "mesh",
     "thread",
     "helix",
     "sweep",
@@ -1200,6 +1202,7 @@ fn allowed_call_kwargs(name: &str) -> Option<&'static [&'static str]> {
         "pipe" | "hollow_cyl" => &["r_out", "ro", "outer", "r", "r_in", "ri", "inner", "h", "height", "len", "length", "segs", "segments", "axis", "rot", "rotate", "at", "center", "z0"],
         "loft" => &["sections", "profiles", "segs", "segments", "thickness", "t", "wall", "align", "exact", "rot", "rotate", "at", "center", "z0"],
         "sheet" => &["rows", "grid", "points", "pts", "thickness", "t", "wall", "wrap_u", "closed", "rot", "rotate", "at", "center", "z0"],
+        "mesh" => &["points", "pts", "faces", "rot", "rotate", "at", "center", "z0"],
         "thread" | "helix" => &["r_minor", "r_min", "r_in", "r0", "r", "r_major", "r_maj", "r_out", "r1", "pitch", "p", "turns", "n", "segs", "segments", "rot", "rotate", "at", "center", "z0"],
         "sweep" => &["profile", "path", "closed", "scale_end", "taper", "twist", "twist_deg", "rot", "rotate", "at", "center", "z0"],
         "text3d" | "text" => &["text", "size", "h", "height", "depth", "d", "t", "rot", "rotate", "at", "center", "z0"],
@@ -4079,7 +4082,11 @@ impl<'a> Parser<'a> {
                     .or_else(|| pos.first())
                     .ok_or(format!("{ctx}: missing points"))?
                     .as_vec3_list(&ctx)?;
-                let r = get_num_any(1, &["r", "radius"], Some(0.08))?;
+                let radii = match kw.get("r").or_else(|| kw.get("radius")).or_else(|| pos.get(1)) {
+                    Some(Val::List(items)) => Some(items.iter().map(|v| v.as_num(&ctx)).collect::<Result<Vec<f64>, _>>()?),
+                    _ => None,
+                };
+                let r = if radii.is_some() { 0.0 } else { get_num_any(1, &["r", "radius"], Some(0.08))? };
                 let segs = whole_count(get_num_any(2, &["segs", "segments"], Some(12.0))?, &ctx)?;
                 warn_if_clamped(self.scene, "tube", "segs", segs, 6, 64);
                 let closed = kw
@@ -4088,8 +4095,12 @@ impl<'a> Parser<'a> {
                     .transpose()?
                     .unwrap_or(false);
                 let overlap = kw.get("overlap").map(|v| v.as_bool(&ctx)).transpose()?.unwrap_or(false);
-                sculta_core::primitives::make_tube_overlapping(&pts, r, segs, closed, overlap, op_id)
-                    .map_err(|e| format!("{ctx}: {e}"))?
+                match radii {
+                    Some(_) if closed => return Err(format!("{ctx}: a closed tube has one radius, not a list")),
+                    Some(radii) => sculta_core::primitives::make_tapered_tube(&pts, &radii, segs, overlap, op_id),
+                    None => sculta_core::primitives::make_tube_overlapping(&pts, r, segs, closed, overlap, op_id),
+                }
+                .map_err(|e| format!("{ctx}: {e}"))?
             }
             "extrude2d" => {
                 let pts = kw
@@ -4202,6 +4213,33 @@ impl<'a> Parser<'a> {
                     .transpose()?
                     .unwrap_or(false);
                 sculta_core::primitives::make_sheet(&grid, thickness, wrap_u, op_id)
+                    .map_err(|e| format!("{ctx}: {e}"))?
+            }
+            "mesh" => {
+                let points = kw
+                    .get("points")
+                    .or_else(|| kw.get("pts"))
+                    .or_else(|| pos.first())
+                    .ok_or(format!("{ctx}: missing points [(x,y,z),...]"))?
+                    .as_vec3_list(&ctx)?;
+                let Some(Val::List(rows)) = kw.get("faces").or_else(|| pos.get(1)) else {
+                    return Err(format!("{ctx}: missing faces, a list of point index lists [[0,1,2],...]"));
+                };
+                let mut faces = Vec::with_capacity(rows.len());
+                for row in rows {
+                    let Val::List(corners) = row else {
+                        return Err(format!("{ctx}: each face is a list of point indices"));
+                    };
+                    let mut face = Vec::with_capacity(corners.len());
+                    for c in corners {
+                        face.push(match c {
+                            Val::Num(n) if *n >= 0.0 && n.fract() == 0.0 => *n as usize,
+                            _ => return Err(format!("{ctx}: a point index is a whole number from 0")),
+                        });
+                    }
+                    faces.push(face);
+                }
+                sculta_core::primitives::make_mesh(&points, &faces, op_id)
                     .map_err(|e| format!("{ctx}: {e}"))?
             }
             "thread" | "helix" => {
@@ -5068,14 +5106,6 @@ impl<'a> Parser<'a> {
             let mut inst = o;
             if p.len_sq() > 1e-12 {
                 inst.translate(p);
-            }
-            // Box cut that reduces to one half-space: exact direct clip, general Boolean otherwise.
-            if kind == BoolOp::Difference {
-                if let Some(direct) =
-                    sculta_core::remesh::box_difference_direct(mesh.as_ref(), &inst, op_id)
-                {
-                    return Ok((direct, (false, true)));
-                }
             }
             match Arc::try_unwrap(mesh) {
                 Ok(owned) => sculta_core::boolean::boolean_op_owned_certified(

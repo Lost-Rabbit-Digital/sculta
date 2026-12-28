@@ -64,6 +64,7 @@ cargo build --release
   - `sweep([(x,y), ...], [(x,y,z), ...], closed=false)`
   - `text3d("TEXT", height=0.5, depth=0.1)` (`size=` alias supported; capitals only, lowercase warns)
   - `sheet([[(x,y,z),...],...], t=0.02)` (thickened surface through a grid of points)
+  - `mesh(points=[(x,y,z),...], faces=[[0,1,2],...])` (your own points and faces; an open mesh needs `--no-strict`)
   - `load("path.glb|obj|stl", yup=)` (import mesh or uploaded asset key in `sculta-server`)
 - Pipeline Ops (`mesh | op(...)` or `op(mesh, ...)`):
   - Booleans: `add(b, at=)`, `cut(b, at=)`, `intersect(b)` (batch-accelerated when `at=[...]`)

@@ -1321,6 +1321,24 @@ impl PolyMesh {
         idx
     }
 
+    /// Like [`Self::add_face`], reusing a pre-built [`Tag`] (`Arc::clone` instead of allocating).
+    #[inline]
+    pub fn add_face_with_tag(
+        &mut self,
+        verts: impl Into<SmallVec<[usize; 4]>>,
+        op_id: u32,
+        tag: Option<&Tag>,
+    ) -> usize {
+        let lid = self.alloc_lineage();
+        let mut f = Face::new(verts, lid, op_id);
+        if let Some(t) = tag {
+            f.tags.push(t.clone());
+        }
+        let idx = self.faces.len();
+        self.faces.push(f);
+        idx
+    }
+
     pub fn add_face_with_tags(
         &mut self,
         verts: impl Into<SmallVec<[usize; 4]>>,

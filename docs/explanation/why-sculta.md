@@ -42,7 +42,7 @@ Sculta's [`CONTRIBUTING.md`](../../CONTRIBUTING.md) treats these constraints as 
 
 ## What the LRD fork adds
 
-This repository is Lost Rabbit Digital's fork of `wrong-nebula/sculta`. The upstream credit and the GPL licence text are unchanged. The fork stays under `GPL-3.0-or-later`, which is set once for the whole workspace in the root `Cargo.toml` (`[workspace.package]`) and matches `upstream/main`. Remotes, commit counts, licence notes, syncing and test results are in [`docs/lrd-fork.md`](../lrd-fork.md).
+This repository is Lost Rabbit Digital's fork of `wrong-nebula/sculta`. The upstream credit and the GPL licence text are unchanged. The fork stays under `GPL-3.0-or-later`, which is set once for the whole workspace in the root `Cargo.toml` (`[workspace.package]`); upstream itself moved to MIT with v0.6.0. Remotes, commit counts, licence notes, syncing and test results are in [`docs/lrd-fork.md`](../lrd-fork.md).
 
 Main additions that `upstream/main` does not have:
 

@@ -514,9 +514,10 @@ pub(crate) fn repair_pinches(inside: &mut [bool], nx: usize, ny: usize, nz: usiz
     }
 }
 
-/// Direct half-space clipping with a planar cap when no original boundary survives the cut.
-/// Shares exact boundary vertex indices between the clipped shell and cap without 3D CSG splitting.
-fn bisect_plane_direct(
+/// Clip `mesh` to the half-space `dir · x <= d_plane` without a boolean. A closed solid gets a flat
+/// `bisect_cap`; a surface that is still open on the kept side is clipped and left uncapped.
+/// `None` means the cut could not be sealed and the caller should use a slower method.
+pub(crate) fn bisect_plane_direct(
     mesh: &PolyMesh,
     dir: Vec3,
     d_plane: f64,
@@ -540,8 +541,8 @@ fn bisect_plane_direct(
         return Some(PolyMesh::new());
     }
 
-    // A retained source boundary can join the cut contour. Clip that surface without a cap
-    // so triangulation cannot stitch across the original opening.
+    // Open or closed is decided by what survives the cut: a boundary edge that is entirely cut away
+    // leaves a rim on the plane that the cap can close.
     let has_retained_boundary = !mesh.manifold_certified()
         && mesh.build_adjacency().edge_faces.iter().any(|(&(u, v), faces)| {
             faces.len() == 1
@@ -550,6 +551,11 @@ fn bisect_plane_direct(
 
     let mut out = PolyMesh::new();
     out.materials = mesh.materials.clone();
+    out.smooth_angle_deg = mesh.smooth_angle_deg;
+    out.weighted_normals = mesh.weighted_normals;
+    out.pivot = mesh.pivot;
+    out.render_meta = mesh.render_meta.clone();
+    out.surfaces = mesh.surfaces.clone();
     let mut vert_map: Vec<Option<usize>> = vec![None; mesh.verts.len()];
     let mut edge_cut: std::collections::BTreeMap<(usize, usize), usize> =
         std::collections::BTreeMap::new();
@@ -596,16 +602,20 @@ fn bisect_plane_direct(
         idx
     };
 
-    // Clip every triangulated face of `mesh`, preserving original material & face tag.
+    // Clip every triangulated face of `mesh`, preserving original material, surface, lineage & tags.
     for fi in 0..mesh.faces.len() {
         let mat_id = mesh.faces[fi].mat_id;
         let tags = mesh.faces[fi].tags.clone();
         let face_op = mesh.faces[fi].op_id;
+        let face_lineage = mesh.faces[fi].lineage;
+        let face_surface = mesh.faces[fi].surface;
         let emit = |out: &mut PolyMesh, a: usize, b: usize, c: usize| {
             if a != b && b != c && c != a {
                 let id = out.add_face(smallvec![a, b, c], face_op, None);
                 out.faces[id].mat_id = mat_id;
                 out.faces[id].tags = tags.clone();
+                out.faces[id].lineage = face_lineage;
+                out.faces[id].surface = face_surface;
             }
         };
         for tri in mesh.triangulate_face(fi) {
@@ -614,7 +624,7 @@ fn bisect_plane_direct(
             match n_kept {
                 0 => {}
                 3 => {
-                    // Keep coplanar source faces when no cap will replace them.
+                    // On a closed solid the cap replaces triangles lying in the plane.
                     if has_retained_boundary || tri.iter().any(|&vi| sd[vi] < -eps) {
                         let a = get_kept_v(tri[0], &mut vert_map, &mut out);
                         let b = get_kept_v(tri[1], &mut vert_map, &mut out);
@@ -682,11 +692,9 @@ fn bisect_plane_direct(
     for (&(u, v), &cnt) in &directed {
         let rev_cnt = directed.get(&(v, u)).copied().unwrap_or(0);
         if cnt > rev_cnt {
-            if cnt - rev_cnt != 1
-                || [u, v]
-                    .iter()
-                    .any(|&vi| (out.verts[vi].dot(dir) - d_plane).abs() > eps)
-            {
+            // Anything but a simple gap on the plane is a defect the cap would not close.
+            let off_plane = |vi: usize| (out.verts[vi].dot(dir) - d_plane).abs() > eps;
+            if cnt - rev_cnt != 1 || off_plane(u) || off_plane(v) {
                 return None;
             }
             // Cap uses reversed direction `(v -> u)` so cap normal aligns with `+dir`.
@@ -815,60 +823,6 @@ fn bisect_plane_direct(
     } else {
         None
     }
-}
-
-/// Exact fast path for `mesh - tool` when `tool` is an axis-aligned closed box that spans
-/// `mesh` on all axes but one, so the difference is one half-space clip (same kernel as
-/// `bisect_mesh`). Returns `None` for any other case, including when the direct cap fails,
-/// and the caller then uses the general Boolean unchanged.
-pub fn box_difference_direct(mesh: &PolyMesh, tool: &PolyMesh, op_id: u32) -> Option<PolyMesh> {
-    if mesh.verts.is_empty() || mesh.faces.is_empty() || tool.faces.is_empty() {
-        return None;
-    }
-    // Operand must be closed: an open operand would keep its boundary uncapped here.
-    if !MeshInvariants::compute(mesh).watertight {
-        return None;
-    }
-    // Tool must be a closed solid that fills its bounding box (box => volume == bbox volume).
-    if !MeshInvariants::compute(tool).watertight {
-        return None;
-    }
-    let tb = tool.aabb();
-    let (tmin, tmax) = (tb.min, tb.max);
-    let vol_box = (tmax.x - tmin.x) * (tmax.y - tmin.y) * (tmax.z - tmin.z);
-    if vol_box.is_nan() || vol_box <= 0.0 || (tool.signed_volume().abs() - vol_box).abs() > 1e-9 * vol_box {
-        return None;
-    }
-    let mb = mesh.aabb();
-    let lo = [tmin.x, tmin.y, tmin.z];
-    let hi = [tmax.x, tmax.y, tmax.z];
-    let mn = [mb.min.x, mb.min.y, mb.min.z];
-    let mx = [mb.max.x, mb.max.y, mb.max.z];
-    let axes = [Vec3::X, Vec3::Y, Vec3::Z];
-    // (normal, offset, clear_inner) in `bisect_mesh` convention.
-    let mut plane: Option<(Vec3, f64, bool)> = None;
-    for k in 0..3 {
-        // Mesh strictly inside this slab: this axis imposes no cut.
-        if mn[k] > lo[k] && mx[k] < hi[k] {
-            continue;
-        }
-        if plane.is_some() {
-            return None; // crosses two or more slabs: general case
-        }
-        if mn[k] > lo[k] && mn[k] < hi[k] && mx[k] > hi[k] {
-            // Only the top face cuts: keep n·x >= hi.
-            plane = Some((axes[k], hi[k], true));
-        } else if mx[k] < hi[k] && mx[k] > lo[k] && mn[k] < lo[k] {
-            // Only the bottom face cuts: keep n·x <= lo.
-            plane = Some((axes[k], lo[k], false));
-        } else {
-            return None; // coplanar, touching, or spanning both faces
-        }
-    }
-    let (normal, offset, clear_inner) = plane?;
-    let dir = if clear_inner { -normal } else { normal };
-    let d_plane = if clear_inner { -offset } else { offset };
-    bisect_plane_direct(mesh, dir, d_plane, op_id)
 }
 
 /// Cuts `mesh` along plane `n · x = offset`, keeping `n · x <= offset`

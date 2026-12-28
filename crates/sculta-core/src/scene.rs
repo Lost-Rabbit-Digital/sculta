@@ -1218,8 +1218,27 @@ impl Scene {
         match ext.trim_start_matches('.').to_lowercase().as_str() {
             "glb" => self.export_scene_glb_bytes(true),
             "obj" => {
-                let meshes = self.collect_scene_meshes()?;
-                let refs: Vec<(&str, &PolyMesh)> = meshes
+                let smoothed: Vec<(String, std::borrow::Cow<'_, PolyMesh>)> = self
+                    .collect_scene_meshes()?
+                    .into_iter()
+                    .map(|(n, m)| {
+                        let (angle, weighted) =
+                            crate::export_opts::effective_smoothing(&m, &self.export_settings);
+                        let own = (
+                            m.smooth_angle_deg.filter(|a| *a > 0.0),
+                            m.weighted_normals,
+                        );
+                        if own == (angle, weighted) {
+                            (n, m)
+                        } else {
+                            let mut cloned = m.into_owned();
+                            cloned.smooth_angle_deg = angle;
+                            cloned.weighted_normals = weighted;
+                            (n, std::borrow::Cow::Owned(cloned))
+                        }
+                    })
+                    .collect();
+                let refs: Vec<(&str, &PolyMesh)> = smoothed
                     .iter()
                     .map(|(n, m)| (n.as_str(), m.as_ref()))
                     .collect();

@@ -287,6 +287,27 @@ pub fn write_glb_bytes_opts_named(
     add_glb_provenance(&glb, opts.unit, &[])
 }
 
+/// Export a mesh to Wavefront `.obj` bytes while applying `settings`'s default smoothing
+/// policy (`smooth(angle)` / `flat()`, preserving any per-part override on `mesh`).
+pub fn write_obj_bytes_with_settings(
+    mesh: &PolyMesh,
+    settings: &ExportSettings,
+) -> Result<Vec<u8>, String> {
+    let (angle, weighted) = effective_smoothing(mesh, settings);
+    let own = (
+        mesh.smooth_angle_deg.filter(|a| *a > 0.0),
+        mesh.weighted_normals,
+    );
+    if own == (angle, weighted) {
+        crate::export::write_obj_bytes(mesh)
+    } else {
+        let mut m = mesh.clone();
+        m.smooth_angle_deg = angle;
+        m.weighted_normals = weighted;
+        crate::export::write_obj_bytes(&m)
+    }
+}
+
 /// Export by extension string into memory bytes; `.glb` honours `opts.settings` (pivot, smoothing).
 pub fn export_mesh_bytes_opts(
     mesh: &PolyMesh,
@@ -295,6 +316,7 @@ pub fn export_mesh_bytes_opts(
 ) -> Result<Vec<u8>, String> {
     match ext.trim_start_matches('.').to_lowercase().as_str() {
         "glb" => write_glb_bytes_opts(mesh, opts),
+        "obj" => write_obj_bytes_with_settings(mesh, &opts.settings),
         _ => export_mesh_bytes_with_unit(mesh, ext, opts.unit),
     }
 }
@@ -323,6 +345,10 @@ pub fn export_mesh_with_options_named(
     match ext.as_str() {
         "glb" => {
             let bytes = write_glb_bytes_opts_named(mesh, opts, name)?;
+            std::fs::write(path, bytes).map_err(|e| format!("create {}: {e}", path.display()))
+        }
+        "obj" => {
+            let bytes = write_obj_bytes_with_settings(mesh, &opts.settings)?;
             std::fs::write(path, bytes).map_err(|e| format!("create {}: {e}", path.display()))
         }
         #[cfg(not(target_arch = "wasm32"))]

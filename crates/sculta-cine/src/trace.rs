@@ -446,6 +446,11 @@ impl Bvh {
         self.tree.closest(o, d, far, |_| true).map(|(t, b, tri)| Hit { t, b, tri: self.tris[tri as usize] })
     }
 
+    /// `closest`, passing over the triangles not to `keep`.
+    pub fn closest_where(&self, o: V3, d: V3, far: f32, keep: impl Fn(&Tri) -> bool) -> Option<Hit> {
+        self.tree.closest(o, d, far, |i| keep(&self.tris[i as usize])).map(|(t, b, tri)| Hit { t, b, tri: self.tris[tri as usize] })
+    }
+
     /// The share of light that gets `far` along a ray: 0 behind anything solid, else
     /// the product of `through` over what it crosses.
     pub fn clear(&self, o: V3, d: V3, far: f32, mut through: impl FnMut(&Hit) -> V3) -> V3 {

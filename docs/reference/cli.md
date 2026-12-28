@@ -15,6 +15,7 @@ Sculta ships two command-line executables backed by the same `sculta-lang` and `
 | `draw` | Yes | Yes | Evaluate a script and generate a 3-view orthographic SVG blueprint (`--out blueprint.svg` required; pass `--scene` for all parts). |
 | `inspect` | Yes | No | Inspect invariants and features of a mesh file (`.glb`, `.obj`, `.stl`). See [inspect](#inspect). |
 | `shot` | Yes | No | Render every frame of an animated shot file (`SHOT.json`) in one process. See [shot](#shot). |
+| `sprite` | Yes | No | Render game sprites, team masks and ground shadows from `JOB.json` files. See [`docs/sprite.md`](../sprite.md). |
 | `motion` | Yes | No | Browse the built-in humanoid clips: `list`, `show` (contact sheet), `mannequin` (print a rigged figure), `pack`. See [motion](#motion). |
 | `spec` | Yes | Yes | Print the compiled `Sculta-Pipe` or `Sculta-DSL` specification, a progressive `--topic` spec, or the `--gbnf` grammar. |
 | `mcp` | Separate binary (`sculta-mcp`) | Yes (`sculta mcp` / `sculta-mcp`) | Start the stdio JSON-RPC 2.0 MCP server. |
@@ -68,7 +69,7 @@ Run `sculta spec` for the language reference.
 The default `quad` shows front, right, top and isometric views. When a projected bounding box is more than 8 times as wide as it is tall or vice versa, that panel switches to an alternate isometric view (`ISO-B`, `ISO-L`, then `ISO-F` in panel order). To inspect a thin edge directly, request a single view such as `--view front`.
 
 - Native: `sculta render [--dialect pipe|compact] [--unit m|cm|mm|um|in|ft] [--scene] [--view quad|front|back|right|left|top|iso|uv] [--size 512] --out preview.png [file|-]`
-- Native explicit camera: `sculta render --camera frame.json --out preview.png scene.sculta`. `--camera` is accepted by `render` only (on `eval` it is an unknown flag, exit `2`) and cannot be combined with `--size` or `--view` (exit `2`). A camera that fails to parse, has an unknown field, has a width or height outside `1..2048`, or has zero or two projection parameters exits `1`.
+- Native explicit camera: `sculta render --camera frame.json --out preview.png scene.sculta`. `--camera` is accepted by `render` only (on `eval` it is an unknown flag, exit `2`) and cannot be combined with `--size` or `--view` (exit `2`). A camera that fails to parse, has an unknown field, has a width or height outside `1..2048`, or has zero or two projection parameters exits `1`. `"transparent": true` writes RGBA with a transparent background. `"ground_shadow": [x, y, z]`, the direction the light travels (z below 0), draws the model flattened onto z = 0 from the same camera, so shadow and picture line up.
   One file describes one frame, e.g.
   `{"eye":[3,-4,2],"target":[0,0,0],"up":[0,0,1],"width":800,"height":600,"ortho_height":4}`.
   Vectors use Sculta scene units and axes (Z up). Supply exactly one vertical projection
@@ -330,7 +331,7 @@ Use [`sculta-print check part.sculta`](../../contribute/sculta-print.md) to chec
 | In-script `units("mm")` declaration | Yes | Yes | Portable across every runtime surface. |
 | CLI `--unit` / `-u` flag | Yes | Yes | Sets initial unit before evaluating the script. |
 | CLI `--view` single-angle PNG flag | Yes | Yes | Both CLIs support `quad`, `front`, `back`, `right`, `left`, `top`, `iso`. Native also accepts `uv`. |
-| `inspect`, `shot`, `--camera`, `--rig`, `--pose`, `--time`, `--frames`, `--cols`, `--frame-to`, `--rigged`, `--game-ready`, `--external-textures`, `--bone-names` | Yes | No | Native only (`bin/sculta.mjs` rejects these flags). |
+| `inspect`, `shot`, `sprite`, `--camera`, `--rig`, `--pose`, `--time`, `--frames`, `--cols`, `--frame-to`, `--rigged`, `--game-ready`, `--external-textures`, `--bone-names` | Yes | No | Native only (`bin/sculta.mjs` rejects these flags). |
 | `--profile`, `--no-fs`, `--allow-import-dir` / `--fs-root`, `--max-statements`, `--max-macro-calls`, `--report-disjoint`, `--contact-tolerance` | Yes | No | Native only. The npm CLI rejects these as unknown flags. |
 | `.glb`, `.step`, `.3mf`, `.stl`, `.obj`, `.png`, `.svg` | Yes | Yes | Identical exporters and software rasterizer. |
 | `.blend` stock-Blender bridge export | Yes | Yes (Node CLI/MCP) | Uses local Blender (`BLENDER_BIN` or `blender` on `PATH`). |

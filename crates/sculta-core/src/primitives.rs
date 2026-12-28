@@ -609,6 +609,67 @@ pub fn make_revolve_with_warning(
     Ok((m, warning))
 }
 
+/// Sweep a circular tube whose radius changes along the path, one radius per point: horns, roots,
+/// muscle strands, tentacles. The ends are flat; `overlap` as in [`make_tube_overlapping`].
+pub fn make_tapered_tube(
+    points: &[Vec3],
+    radii: &[f64],
+    ring_segs: usize,
+    overlap: bool,
+    op_id: u32,
+) -> Result<PolyMesh, String> {
+    if points.len() != radii.len() {
+        return Err(format!("tube: {} radii for {} path points (give one radius per point)", radii.len(), points.len()));
+    }
+    if let Some(bad) = radii.iter().find(|r| !r.is_finite() || **r <= 1e-9) {
+        return Err(format!("tube requires every radius > 0 (got {bad})"));
+    }
+    if points.len() > 256 {
+        return Err("tube path exceeds maximum of 256 points".into());
+    }
+    if let Some(bad) = points.iter().position(|p| !p.is_finite()) {
+        return Err(format!("tube: path point {bad} is not finite"));
+    }
+    let mut path: Vec<Vec3> = Vec::with_capacity(points.len());
+    let mut sizes: Vec<f64> = Vec::with_capacity(points.len());
+    for (&p, &r) in points.iter().zip(radii) {
+        if path.last().is_none_or(|q| (p - *q).len_sq() > (r * 1e-6).powi(2)) {
+            path.push(p);
+            sizes.push(r);
+        }
+    }
+    let n = path.len();
+    if n < 2 {
+        return Err("tube requires at least 2 distinct path points".into());
+    }
+    let ring_segs = ring_segs.clamp(6, 64);
+    let mut m = PolyMesh::new();
+    let ring = |i: usize| -> Vec<(f64, f64)> {
+        (0..ring_segs)
+            .map(|j| {
+                let (s, c) = (2.0 * PI * (j as f64) / (ring_segs as f64)).sin_cos();
+                (sizes[i] * c, sizes[i] * s)
+            })
+            .collect()
+    };
+    let rings = add_sweep_rings(&mut m, &path, false, Vec3::Y, "tube", &ring)?;
+    for pair in rings.windows(2) {
+        for j in 0..ring_segs {
+            let nj = (j + 1) % ring_segs;
+            m.add_face(smallvec![pair[0][j], pair[1][j], pair[1][nj], pair[0][nj]], op_id, Some("tube"));
+        }
+    }
+    let start: smallvec::SmallVec<[usize; 4]> = rings[0].iter().copied().collect();
+    m.add_face(start, op_id, Some("cap_start"));
+    let end: smallvec::SmallVec<[usize; 4]> = rings[n - 1].iter().rev().copied().collect();
+    m.add_face(end, op_id, Some("cap_end"));
+    m.ensure_outward_winding();
+    if !overlap && crate::boolean::has_self_intersections(&m) {
+        return Err("tube: sweep self-intersects (the path turns tighter than its radii allow; widen the turn or reduce r, or pass overlap=true to build it anyway)".into());
+    }
+    Ok(m)
+}
+
 /// How far from each open end of a long tube an extra ring goes, in tube radii.
 const END_RING_RADII: f64 = 40.0;
 
@@ -1307,6 +1368,42 @@ pub fn make_loft_ext(
     m.add_face(top_f, op_id, Some("top"));
     m.ensure_outward_winding();
     Ok(m)
+}
+
+/// Most points and most faces one [`make_mesh`] takes.
+pub const MESH_MAX: usize = 200_000;
+
+/// A mesh from its own points and faces (corner indices, counter-clockwise seen from outside),
+/// for surfaces that no other primitive makes. It may be open.
+pub fn make_mesh(points: &[Vec3], faces: &[Vec<usize>], op_id: u32) -> Result<PolyMesh, String> {
+    if points.len() > MESH_MAX || faces.len() > MESH_MAX {
+        return Err(format!("mesh takes at most {MESH_MAX} points and {MESH_MAX} faces"));
+    }
+    if faces.is_empty() {
+        return Err("mesh requires at least one face".into());
+    }
+    if points.iter().any(|p| !p.x.is_finite() || !p.y.is_finite() || !p.z.is_finite()) {
+        return Err("mesh points contain non-finite coordinates".into());
+    }
+    let mut mesh = PolyMesh::new();
+    for p in points {
+        mesh.add_vert(*p);
+    }
+    for (i, face) in faces.iter().enumerate() {
+        if face.len() < 3 {
+            return Err(format!("mesh face {i} has fewer than 3 corners"));
+        }
+        for (k, &v) in face.iter().enumerate() {
+            if v >= points.len() {
+                return Err(format!("mesh face {i} uses point {v}, but there are {}", points.len()));
+            }
+            if face[..k].contains(&v) {
+                return Err(format!("mesh face {i} uses point {v} twice"));
+            }
+        }
+        mesh.add_face(face.as_slice(), op_id, None);
+    }
+    Ok(mesh)
 }
 
 /// Watertight thickened 3D parametric surface sheet built from a `rows x cols` grid of 3D points.

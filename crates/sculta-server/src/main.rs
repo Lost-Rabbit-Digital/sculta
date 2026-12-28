@@ -23,6 +23,8 @@ use std::time::{Duration, Instant};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const MAX_BODY_BYTES: usize = 16 * 1024 * 1024; // 16 MB request cap
+const MAX_ASSET_BYTES: usize = 32 * 1024 * 1024; // also bounds what a small file can unpack to
+const MAX_ASSET_FACES: usize = 200_000;
 const MAX_HEADER_LINE_BYTES: usize = 16 * 1024; // 16 KB per HTTP request/header line
 const REQUEST_READ_DEADLINE: Duration = Duration::from_secs(15);
 
@@ -668,6 +670,7 @@ fn send_503(mut s: TcpStream, reason: &'static str) {
 
 fn main() {
     let cfg = parse_args();
+    sculta_core::import::limit_imports(MAX_ASSET_BYTES, MAX_ASSET_FACES);
     let listener = TcpListener::bind(&cfg.bind).unwrap_or_else(|e| {
         eprintln!("ERR: failed to bind {}: {e}", cfg.bind);
         std::process::exit(1);
@@ -721,6 +724,39 @@ mod tests {
         let body = json!({ "code": "a = [i for i in range(513)]" }).to_string();
         let resp = handle_eval(body.as_bytes());
         assert_eq!(resp.status, 422);
+    }
+
+    /// A mesh of 60 triangles drawn by 4,000 nodes: a small upload for 240,000 faces.
+    #[test]
+    fn a_small_upload_cannot_unpack_past_the_face_limit() {
+        sculta_core::import::limit_imports(MAX_ASSET_BYTES, MAX_ASSET_FACES);
+        let mut bin: Vec<u8> = [0f32, 0., 0., 1., 0., 0., 0., 1., 0.].iter().flat_map(|v| v.to_le_bytes()).collect();
+        bin.extend((0..180u16).flat_map(|i| (i % 3).to_le_bytes()));
+        let gltf = json!({
+            "asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": (0..4000).collect::<Vec<_>>()}],
+            "nodes": (0..4000).map(|i| json!({"mesh": 0, "translation": [i * 2, 0, 0]})).collect::<Vec<_>>(),
+            "meshes": [{"primitives": [{"attributes": {"POSITION": 0}, "indices": 1}]}],
+            "accessors": [
+                {"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3", "min": [0, 0, 0], "max": [1, 1, 0]},
+                {"bufferView": 1, "componentType": 5123, "count": 180, "type": "SCALAR"}],
+            "bufferViews": [{"buffer": 0, "byteLength": 36}, {"buffer": 0, "byteOffset": 36, "byteLength": 360}],
+            "buffers": [{"byteLength": bin.len()}],
+        });
+        let mut text = gltf.to_string().into_bytes();
+        text.resize(text.len().next_multiple_of(4), b' ');
+        let mut glb = b"glTF".to_vec();
+        for n in [2, 28 + text.len() + bin.len(), text.len()] {
+            glb.extend((n as u32).to_le_bytes());
+        }
+        glb.extend(b"JSON");
+        glb.extend(&text);
+        glb.extend((bin.len() as u32).to_le_bytes());
+        glb.extend(b"BIN\0");
+        glb.extend(&bin);
+        let request = json!({"code": "a = load(\"a.glb\")", "assets": {"a.glb": base64_encode(&glb)}});
+        let response = handle_eval(request.to_string().as_bytes());
+        let text = String::from_utf8_lossy(&response.body);
+        assert!(text.contains("max face budget (200000)"), "{text}");
     }
 
     #[test]

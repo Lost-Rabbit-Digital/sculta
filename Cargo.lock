@@ -442,6 +442,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "sculta-hellforge"
+version = "0.1.0"
+dependencies = [
+ "image",
+ "rayon",
+ "sculta-core",
+ "sculta-gamedev",
+ "sculta-lang",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "sculta-lang"
 version = "0.4.6"
 dependencies = [

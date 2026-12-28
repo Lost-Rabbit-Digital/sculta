@@ -80,7 +80,7 @@ Upstream history keeps the original author names. Do not rewrite history to remo
 
 Facts:
 
-- `LICENSE` is the GNU GPL version 3 text. It is byte-identical to upstream: `git diff origin/main upstream/main -- LICENSE` is empty.
+- `LICENSE` is the GNU GPL version 3 text. Upstream changed to MIT with `45f7851` (2026-12-28, first release v0.6.0), after rewriting code whose authors had not agreed. Its earlier releases stay under the GPL, and so does the code we took before that commit.
 - `Cargo.toml:26` sets `license = "GPL-3.0-or-later"` for the workspace. Crates use `license.workspace = true` (for example `crates/sculta-core/Cargo.toml:6`, `crates/sculta-cine/Cargo.toml:6`). Some crates set the same value directly: `crates/sculta-cad/Cargo.toml:5`, `crates/sculta-gamedev/Cargo.toml:6`, `crates/sculta-print/Cargo.toml:6`.
 - `vendor/texturecraft` holds five crates of `storytold/texturecraft`, MIT OR Apache-2.0, used by `layer()` and by `sculta-gamedev bake-maps`. `crates/sculta-core/src/layer_presets.rs` and `lettering.rs` are copied from it. The font of `lettering()` is Hack, from the `epaint_default_fonts` crate.
 - `crates/sculta-texture` and the library it uses, `vendor/craft-material-graph` (from `storytold/craft-libs`), are MIT OR Apache-2.0. Keep Sculta's own code out of the first, or it becomes GPL. Keep `LICENSE-MIT`, `LICENSE-APACHE` and `NOTICE` in the second.
@@ -109,6 +109,43 @@ Expected conflicts and follow-ups, based on the 6 pending commits:
 - `CONTRIBUTING.md` and `ROADMAP.md` (both changed upstream in `c259a99`, `0458c43` and `bdf8553`, per `git log origin/main..upstream/main -- ROADMAP.md CONTRIBUTING.md`). Keep our fork text when merging.
 - `wasm/sculta.wasm` differs by 8 bytes between `origin/main` and `upstream/main` (`git cat-file -s`). Rebuild it with `npm run build:wasm` (defined in `package.json:57`) rather than taking either side.
 - Upstream's release checklist (`CONTRIBUTING.md` on upstream/main, "Release checklist") sets versions in the Cargo workspace and npm package. Our version is still `0.4.6` (`Cargo.toml:23`).
+
+### Work from Echo-0-Code/sculta
+
+[Echo-0-Code/sculta](https://github.com/Echo-0-Code/sculta) is a fork of this one, under the same licence. Its main branch was merged on 2026-12-28 up to `239dfad`, with the original commits and authors. Do not squash that merge: it would drop the credit and make the next sync harder.
+
+| From there | Where |
+| --- | --- |
+| UV atlas: turned charts are no longer mirrored, fast packing | `crates/sculta-gamedev/src/uvs.rs` |
+| `mesh(points=, faces=)` | `crates/sculta-core/src/primitives.rs`, `crates/sculta-lang/src/pipeline.rs` |
+| `tube(..., r=[...])`, and imports of up to 2,000,000 faces (the server keeps 200,000) | `crates/sculta-core/src/primitives.rs`, `import.rs` |
+| `transparent` and `ground_shadow` in `sculta render --camera` | `crates/sculta-core/src/render.rs`, `src/render/camera.rs` |
+| `sculta sprite`, and a stand-in `bpy` for Blender sprite recipes | `crates/sculta-cine/src/sprite.rs`, `tools/sprite-bpy`, [`sprite.md`](sprite.md) |
+| HellForge exporter: hidden faces, shared atlas space, wear textures, model checks | `crates/sculta-hellforge`, [`hellforge.md`](hellforge.md) |
+
+To take over later work:
+
+```bash
+git fetch https://github.com/Echo-0-Code/sculta.git main
+git log --oneline HEAD..FETCH_HEAD      # what is pending
+git merge FETCH_HEAD
+```
+
+### Fixes ported from upstream 0.6.0
+
+Taken on 2026-12-28 from `wrong-nebula/sculta` at `b7079ac` (v0.6.0, MIT), not by merging. Their licence notice is in [`LICENSE-UPSTREAM-MIT`](../LICENSE-UPSTREAM-MIT). The numbers are upstream issues.
+
+| Fix | Where |
+| --- | --- |
+| GLB export no longer drops very thin triangles (`9b5d74b`) | `export.rs` |
+| A shallow cut into a coarse cylinder works at any rotation (877) | `boolean.rs` |
+| A sphere can be cut into a cylinder of the same radius (802) | `boolean.rs` |
+| `inset` works on faces with holes and on faces split into triangles (799) | `ops.rs` |
+| `bevel("all")` skips flat edges, and rim bevels warn about skipped holes (838, 839) | `selector.rs`, `ops.rs` |
+| OBJ import reads CR line ends, OBJ export writes normals and UVs (845, 897) | `import.rs`, `export.rs` |
+| Box cuts with one side keep surfaces, tags and smoothing (805) | `boolean/boxes.rs`, `remesh.rs` |
+
+The last one replaces our own `box_difference_direct`, which lost them. Tests: `crates/sculta-core/tests/upstream_fixes.rs` and `crates/sculta-lang/tests/upstream_fixes.rs`.
 
 ## 5. Build and test
 

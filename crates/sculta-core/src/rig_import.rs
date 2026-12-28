@@ -438,7 +438,7 @@ pub(crate) fn numbers(gltf: &Value, bin: &[u8], index: u64) -> Result<(Vec<f64>,
     };
     let component = |v: &Value| v["componentType"].as_u64().ok_or_else(bad);
     let mut out = if acc["bufferView"].is_null() {
-        if count > crate::import::MAX_IMPORT_FACES * 3 {
+        if count > crate::import::max_import_faces() * 3 {
             return Err(bad());
         }
         vec![0.0; count * width]

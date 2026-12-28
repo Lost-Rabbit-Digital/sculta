@@ -2898,6 +2898,47 @@ fn split_touching_solids(mesh: &mut PolyMesh) -> bool {
     split_any
 }
 
+/// Mark every referenced vertex whose position coincides with another distinct referenced vertex
+/// (e.g. vertices duplicated by `split_touching_solids`). Collapsing or flipping across such a
+/// vertex or edge destroys the conforming split and lets the twin shell touch the interior of the
+/// merged triangle (#802).
+fn coincident_vertex_mask(mesh: &PolyMesh) -> Vec<bool> {
+    let nv = mesh.verts.len();
+    let mut used = vec![false; nv];
+    for f in &mesh.faces {
+        for &vi in &f.verts {
+            if vi < nv {
+                used[vi] = true;
+            }
+        }
+    }
+    let canon = |x: f64| if x == 0.0 { 0.0_f64.to_bits() } else { x.to_bits() };
+    let mut keyed: Vec<([u64; 3], usize)> = Vec::with_capacity(nv);
+    for (vi, &p) in mesh.verts.iter().enumerate() {
+        if used[vi] {
+            keyed.push(([canon(p.x), canon(p.y), canon(p.z)], vi));
+        }
+    }
+    keyed.sort_unstable_by_key(|&(k, _)| k);
+    let mut mask = vec![false; nv];
+    let mut any = false;
+    let mut i = 0;
+    while i < keyed.len() {
+        let mut j = i + 1;
+        while j < keyed.len() && keyed[j].0 == keyed[i].0 {
+            j += 1;
+        }
+        if j - i >= 2 {
+            any = true;
+            for &(_, vi) in &keyed[i..j] {
+                mask[vi] = true;
+            }
+        }
+        i = j;
+    }
+    if any { mask } else { Vec::new() }
+}
+
 fn assemble_clean_mesh(
     out_tris: Vec<OutTri>,
     tag_table: &[(SmallVec<[Tag; 2]>, u32)],
@@ -2956,14 +2997,14 @@ fn assemble_clean_mesh(
 
     m.weld_and_clean(1e-6);
     cancel_opposing_and_dup_tris(&mut m);
-    split_touching_solids(&mut m);
+    let mut did_split = split_touching_solids(&mut m);
     let mut bad = count_bad_or_unoriented_edges(&m, fz);
     if bad > 0 {
         eliminate_t_junctions(&mut m, 1e-5, fz);
         cancel_opposing_and_dup_tris(&mut m);
         conform_touching_edges(&mut m, fz);
         cancel_opposing_and_dup_tris(&mut m);
-        split_touching_solids(&mut m);
+        did_split |= split_touching_solids(&mut m);
         bad = count_bad_or_unoriented_edges(&m, fz);
         if bad > 0 {
             repair_seam_micro_edges(&mut m, fz);
@@ -2979,9 +3020,14 @@ fn assemble_clean_mesh(
             }
         }
     }
+    let pinned = if bad == 0 && did_split {
+        coincident_vertex_mask(&m)
+    } else {
+        Vec::new()
+    };
     if bad == 0 && m.faces.len() > 12 {
         let mut undo: Vec<(usize, SmallVec<[usize; 4]>)> = Vec::new();
-        if unfold_coplanar_slivers(&mut m, Some(&mut undo))
+        if unfold_coplanar_slivers(&mut m, Some(&mut undo), &pinned)
             && count_bad_or_unoriented_edges(&m, fz) > 0
         {
             for (fi, verts) in undo {
@@ -2991,12 +3037,12 @@ fn assemble_clean_mesh(
     }
     if bad == 0 && m.faces.len() > 24 {
         let saved = m.clone();
-        let mut changed = simplify_coplanar_mesh(&mut m, fz);
-        changed |= unfold_coplanar_slivers(&mut m, None);
+        let mut changed = simplify_coplanar_mesh(&mut m, fz, &pinned);
+        changed |= unfold_coplanar_slivers(&mut m, None, &pinned);
         if !fz.keys.is_empty() {
             // Localized rebuilds only: a whole-mesh boolean keeps its established triangulation,
             // which later operators (bevel, selectors) are tuned against.
-            changed |= delaunay_flip_coplanar(&mut m);
+            changed |= delaunay_flip_coplanar(&mut m, &pinned);
         }
         if changed && count_bad_or_unoriented_edges(&m, fz) > 0 {
             m = saved;
@@ -3232,6 +3278,7 @@ type FaceVertsUndo = Vec<(usize, SmallVec<[usize; 4]>)>;
 fn unfold_coplanar_slivers(
     mesh: &mut PolyMesh,
     mut undo: Option<&mut FaceVertsUndo>,
+    pinned: &[bool],
 ) -> bool {
     let nf = mesh.faces.len();
     if nf < 4 {
@@ -3295,7 +3342,12 @@ fn unfold_coplanar_slivers(
                     let b2 = mesh.faces[f2].verts[(e2 + 1) % 3];
                     let d = mesh.faces[f2].verts[(e2 + 2) % 3];
                     // Must be consistently opposed half-edges: f1 has (a -> b), f2 has (b -> a)
-                    if a2 == b && b2 == a && c != d && mesh.faces[f1].surface == mesh.faces[f2].surface {
+                    if a2 == b
+                        && b2 == a
+                        && c != d
+                        && !(is_frozen(pinned, a) && is_frozen(pinned, b))
+                        && mesh.faces[f1].surface == mesh.faces[f2].surface
+                    {
                         let pa = mesh.verts[a];
                         let pb = mesh.verts[b];
                         let pc = mesh.verts[c];
@@ -3451,7 +3503,7 @@ impl FlipEdgeSet {
 
 /// Delaunay edge flips between coplanar triangles of one planar region (same material, tag and
 /// analytic surface) using a single-build half-edge twin table and dirty-edge worklist.
-fn delaunay_flip_coplanar(mesh: &mut PolyMesh) -> bool {
+fn delaunay_flip_coplanar(mesh: &mut PolyMesh, pinned: &[bool]) -> bool {
     let nf = mesh.faces.len();
     if nf < 4 {
         return false;
@@ -3549,7 +3601,15 @@ fn delaunay_flip_coplanar(mesh: &mut PolyMesh) -> bool {
             mesh.faces[f2].verts[(e2 + 1) % 3],
             mesh.faces[f2].verts[(e2 + 2) % 3],
         );
-        if a2 != b || b2 != a || c == d || c == a || c == b || d == a || d == b {
+        if a2 != b
+            || b2 != a
+            || c == d
+            || c == a
+            || c == b
+            || d == a
+            || d == b
+            || (is_frozen(pinned, a) && is_frozen(pinned, b))
+        {
             continue;
         }
         let cd_key = ukey(c, d);
@@ -3662,14 +3722,24 @@ fn flip_improves_coplanar(pa: Vec3, pb: Vec3, pc: Vec3, pd: Vec3) -> bool {
 /// Strictly manifold-preserving, zero-error coplanar & collinear-ridge half-edge collapse.
 /// Enforces the exact Edelsbrunner Link Condition (`|N(u) ∩ N(v)| == 2`, `shared_faces == 2`)
 /// plus positive oriented area preservation so `WT=true, NM=0` and exact volume are invariant.
-fn simplify_coplanar_mesh(mesh: &mut PolyMesh, fz: &Frozen) -> bool {
+fn simplify_coplanar_mesh(mesh: &mut PolyMesh, fz: &Frozen, pinned: &[bool]) -> bool {
     let nv = mesh.verts.len();
     let nf = mesh.faces.len();
     if nf < 12 || nv < 8 {
         return false;
     }
-    // Seam vertices neither collapse nor receive a collapse: their link is only half visible.
-    let fmask = fz.mask(&mesh.verts);
+    // Seam and split-touching vertices neither collapse nor receive a collapse: their full
+    // topological neighborhood is not visible from one vertex's incident fan alone.
+    let mut fmask = fz.mask(&mesh.verts);
+    if !pinned.is_empty() {
+        if fmask.is_empty() {
+            fmask = pinned.to_vec();
+        } else {
+            for (dst, &p) in fmask.iter_mut().zip(pinned.iter()) {
+                *dst |= p;
+            }
+        }
+    }
     let mut alive = vec![true; nf];
     let mut f_norm: Vec<Vec3> = Vec::with_capacity(nf);
     let mut v_faces: Vec<SmallVec<[u32; 8]>> = vec![SmallVec::new(); nv];
@@ -4667,7 +4737,7 @@ fn repair_seam_micro_edges(mesh: &mut PolyMesh, fz: &Frozen) {
                     && f.verts[2] != f.verts[0]
             });
             cancel_opposing_and_dup_tris(mesh);
-            unfold_coplanar_slivers(mesh, None);
+            unfold_coplanar_slivers(mesh, None, &[]);
             eliminate_t_junctions(mesh, snap_tol.clamp(1e-5, 2e-5), fz);
             cancel_opposing_and_dup_tris(mesh);
         } else if snap_tol > 1e-5 && snap_tol <= 2e-5 {
@@ -5008,13 +5078,17 @@ type OwnedBoolStepResult = Result<(PolyMesh, (bool, bool)), Box<(PolyMesh, Strin
 
 fn boolean_op_owned_step(
     mut a: PolyMesh,
-    a_certs: (bool, bool),
+    mut a_certs: (bool, bool),
     b: &PolyMesh,
     op: BoolOp,
     b_name: Option<&str>,
     op_id: u32,
     require_clean_edges: bool,
 ) -> OwnedBoolStepResult {
+    if let Some(refined) = refine_analytic_cylinders_for_tool(&a, b) {
+        a = refined;
+        a_certs = a.certificates();
+    }
     let (a_si, a_manifold) = a_certs;
     let a_si_eff = a_si
         || (a.faces.len() <= SI_CERTIFY_SMALL_FACES
@@ -5112,6 +5186,9 @@ fn boolean_op_with_certs(
     op_id: u32,
     write_certs: bool,
 ) -> Result<(PolyMesh, (bool, bool)), String> {
+    let refined_a = refine_analytic_cylinders_for_tool(a, b);
+    let known_a_certs = if refined_a.is_some() { None } else { known_a_certs };
+    let a = refined_a.as_ref().unwrap_or(a);
     let arr_mattered = Cell::new(false);
     let (mut res, mut prov, _) =
         boolean_op_unchecked_core(OperandA::Borrowed(a), b, op, b_name, op_id, true, &arr_mattered)?;
@@ -5148,6 +5225,316 @@ fn boolean_op_with_certs(
         record_tool_nudge(event);
     }
     Ok((res, (si, manifold)))
+}
+
+/// The outer wall (faces pointing away from the axis) of one analytic cylinder of a mesh.
+#[derive(Clone, Copy)]
+struct CylinderWall {
+    origin: Vec3,
+    /// Unit vector.
+    axis: Vec3,
+    radius: f64,
+    faces: usize,
+    /// Axial range relative to `origin`.
+    t_min: f64,
+    t_max: f64,
+    /// Longest edge running around the axis.
+    max_chord: f64,
+}
+
+impl CylinderWall {
+    /// A wall without any face yet; `None` for other surfaces and unusable cylinders.
+    fn of(surface: &crate::analytic::AnalyticSurface) -> Option<Self> {
+        match *surface {
+            crate::analytic::AnalyticSurface::Cylinder { origin, axis, radius, .. }
+                if radius.is_finite() && radius > 1e-6 && axis.len_sq() >= 0.5 =>
+            {
+                Some(Self {
+                    origin,
+                    axis: axis.normalized(),
+                    radius,
+                    faces: 0,
+                    t_min: f64::INFINITY,
+                    t_max: f64::NEG_INFINITY,
+                    max_chord: 0.0,
+                })
+            }
+            _ => None,
+        }
+    }
+
+    fn add_face(&mut self, corners: &[usize], verts: &[Vec3]) {
+        let station = |vi: usize| (verts[vi], (verts[vi] - self.origin).dot(self.axis));
+        self.faces += 1;
+        let Some(&last) = corners.last() else { return };
+        let mut previous = station(last);
+        for &vi in corners {
+            let current = station(vi);
+            self.t_min = self.t_min.min(current.1);
+            self.t_max = self.t_max.max(current.1);
+            if (current.1 - previous.1).abs() <= 1e-4 * self.radius {
+                self.max_chord = self.max_chord.max((current.0 - previous.0).len());
+            }
+            previous = current;
+        }
+    }
+
+    /// Into how many pieces to split every edge around the wall so that a shallow cut by `tool`
+    /// cannot fall between the flats and the true radius. `None` when the wall is fine as it is.
+    fn split_for(&self, tool: &PolyMesh, tool_bb: &Aabb) -> Option<usize> {
+        let &Self { origin, axis, radius, t_min, t_max, .. } = self;
+        let is_wall = self.faces >= 6 && (t_max - t_min).is_finite() && t_max > t_min + 1e-9;
+        let half_chord = 0.5 * self.max_chord;
+        if !is_wall || half_chord <= 1e-9 || half_chord >= radius {
+            return None;
+        }
+        // How far the middle of a flat lies below the true surface.
+        let sagitta = radius - (radius * radius - half_chord * half_chord).sqrt();
+        let ends = [origin + axis * t_min, origin + axis * t_max];
+        let envelope = Aabb {
+            min: ends[0].min(ends[1]) - Vec3::splat(radius),
+            max: ends[0].max(ends[1]) + Vec3::splat(radius),
+        };
+        if sagitta <= 1e-9 * radius || !tool_bb.overlaps(&envelope, 1e-6) {
+            return None;
+        }
+
+        // The slow part: exact distance from the tool's triangles to the axis.
+        let d_axis = min_dist_mesh_to_segment(tool, ends[0], ends[1]);
+        let penetration = radius - d_axis;
+        // Refine only when the tool goes about as deep as the flats or less, so that the rotation
+        // of the polygon could decide whether they meet.
+        if !d_axis.is_finite() || d_axis >= radius - 1e-7 * radius || sagitta < 0.75 * penetration {
+            return None;
+        }
+        let present = 2.0 * (half_chord / radius).asin();
+        let apothem_ratio = ((d_axis + 0.5 * penetration) / radius).clamp(0.0, 1.0 - 1e-9);
+        let required = 2.0 * apothem_ratio.acos();
+        (required > 1e-6).then(|| ((present / required).ceil() as usize).clamp(2, 16))
+    }
+}
+
+/// Detect when a coarse rotated outer analytic cylinder on `a` has chordal sagitta large enough
+/// to miss a shallow cut from `b` (e.g. a 0.03 mm flat on a 32-seg cylinder rotated 5.625°, #877).
+/// Returns a refined copy of `a` whose affected cylinder rings are subdivided onto the exact
+/// analytic radius `R` so the cut succeeds cleanly at any rotation angle.
+fn refine_analytic_cylinders_for_tool(a: &PolyMesh, b: &PolyMesh) -> Option<PolyMesh> {
+    if a.faces.is_empty() || b.faces.is_empty() {
+        return None;
+    }
+    let mut walls: Vec<Option<CylinderWall>> = a.surfaces.iter().map(CylinderWall::of).collect();
+    if walls.iter().all(Option::is_none) {
+        return None;
+    }
+    for face in &a.faces {
+        let outward = face.surface.filter(|surface| surface.same_sense);
+        if let Some(Some(wall)) = outward.and_then(|surface| walls.get_mut(surface.id as usize)) {
+            wall.add_face(&face.verts, &a.verts);
+        }
+    }
+
+    let tool_bb = b.aabb();
+    let mut refined: Option<PolyMesh> = None;
+    for (id, wall) in walls.iter().enumerate() {
+        let Some(wall) = wall else { continue };
+        if let Some(pieces) = wall.split_for(b, &tool_bb) {
+            let current = refined.as_ref().unwrap_or(a);
+            refined = Some(subdivide_outer_cylinder_surface(
+                current,
+                id as u32,
+                wall.origin,
+                wall.axis,
+                wall.radius,
+                pieces,
+            )?);
+        }
+    }
+    refined.filter(|mesh| crate::invariants::MeshInvariants::compute(mesh).is_valid_solid())
+}
+
+/// Minimum Euclidean distance from any triangle of `mesh` to line segment `[seg_a, seg_b]`.
+fn min_dist_mesh_to_segment(mesh: &PolyMesh, seg_a: Vec3, seg_b: Vec3) -> f64 {
+    let ab = seg_b - seg_a;
+    let ab2 = ab.len_sq();
+    let sample_steps = 16usize;
+    let mut best_d2 = f64::INFINITY;
+    for fi in 0..mesh.faces.len() {
+        for [i0, i1, i2] in mesh.triangulate_face(fi) {
+            let tri = [mesh.verts[i0], mesh.verts[i1], mesh.verts[i2]];
+            // Sample segment endpoints + intermediate stations, plus project triangle vertices onto segment.
+            for k in 0..=sample_steps {
+                let t = (k as f64) / (sample_steps as f64);
+                let q = seg_a + ab * t;
+                if let Some((d2, _)) = crate::spatial::closest_barycentric_on_tri(q, &tri) {
+                    if d2 < best_d2 {
+                        best_d2 = d2;
+                    }
+                }
+            }
+            if ab2 > 1e-24 {
+                for &tv in &tri {
+                    let t = ((tv - seg_a).dot(ab) / ab2).clamp(0.0, 1.0);
+                    let q = seg_a + ab * t;
+                    if let Some((d2, _)) = crate::spatial::closest_barycentric_on_tri(q, &tri) {
+                        if d2 < best_d2 {
+                            best_d2 = d2;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    best_d2.sqrt()
+}
+
+/// Watertightly subdivide circumferential edges of outer analytic cylinder `sid` by factor `mult`,
+/// projecting new vertices onto exact radius `radius` and splicing matching cap polygon rims.
+fn subdivide_outer_cylinder_surface(
+    mesh: &PolyMesh,
+    sid: u32,
+    origin: Vec3,
+    axis: Vec3,
+    radius: f64,
+    mult: usize,
+) -> Option<PolyMesh> {
+    let target_sr = Some(SurfaceRef::new(sid, true));
+    let mut out = PolyMesh::new();
+    out.verts = mesh.verts.clone();
+    out.materials = mesh.materials.clone();
+    out.surfaces = mesh.surfaces.clone();
+    out.smooth_angle_deg = mesh.smooth_angle_deg;
+    out.weighted_normals = mesh.weighted_normals;
+    out.pivot = mesh.pivot;
+    out.render_meta = mesh.render_meta.clone();
+
+    // Split every circumferential edge on faces belonging to `target_sr`.
+    let mut split_map: std::collections::HashMap<(usize, usize), Vec<usize>> =
+        std::collections::HashMap::new();
+    let is_circ_edge = |verts: &[Vec3], u: usize, v: usize| -> bool {
+        let tu = (verts[u] - origin).dot(axis);
+        let tv = (verts[v] - origin).dot(axis);
+        (tv - tu).abs() <= 1e-4 * radius
+    };
+
+    for f in &mesh.faces {
+        if f.surface != target_sr {
+            continue;
+        }
+        let n = f.verts.len();
+        for i in 0..n {
+            let u = f.verts[i];
+            let v = f.verts[(i + 1) % n];
+            if !is_circ_edge(&mesh.verts, u, v) {
+                continue;
+            }
+            let key = if u < v { (u, v) } else { (v, u) };
+            split_map.entry(key).or_insert_with(|| {
+                let (lo, hi) = key;
+                let p0 = mesh.verts[lo];
+                let p1 = mesh.verts[hi];
+                let t_mid = 0.5 * ((p0 - origin).dot(axis) + (p1 - origin).dot(axis));
+                let center = origin + axis * t_mid;
+                let r0 = (p0 - center).normalized();
+                let r1 = (p1 - center).normalized();
+                let cos_a = r0.dot(r1).clamp(-1.0, 1.0);
+                let ang = cos_a.acos();
+                let mut chain = Vec::with_capacity(mult + 1);
+                chain.push(lo);
+                for s in 1..mult {
+                    let frac = (s as f64) / (mult as f64);
+                    let dir = if ang.abs() > 1e-8 {
+                        let sin_a = ang.sin();
+                        (r0 * ((1.0 - frac) * ang).sin() + r1 * (frac * ang).sin()) * (1.0 / sin_a)
+                    } else {
+                        r0.lerp(r1, frac).normalized()
+                    };
+                    chain.push(out.add_vert(center + dir.normalized() * radius));
+                }
+                chain.push(hi);
+                chain
+            });
+        }
+    }
+
+    if split_map.is_empty() {
+        return None;
+    }
+
+    let get_chain = |u: usize, v: usize| -> Option<Vec<usize>> {
+        let key = if u < v { (u, v) } else { (v, u) };
+        let c = split_map.get(&key)?;
+        if u == key.0 {
+            Some(c.clone())
+        } else {
+            Some(c.iter().copied().rev().collect())
+        }
+    };
+
+    for f in &mesh.faces {
+        if f.surface == target_sr && f.verts.len() == 4 {
+            // Quad cylinder wall: find the two opposite split circumferential edges.
+            let c01 = get_chain(f.verts[0], f.verts[1]);
+            let c23 = get_chain(f.verts[2], f.verts[3]);
+            if let (Some(bot), Some(top_rev)) = (c01, c23) {
+                if bot.len() == mult + 1 && top_rev.len() == mult + 1 {
+                    let top: Vec<usize> = top_rev.into_iter().rev().collect();
+                    for s in 0..mult {
+                        let fi = out.add_face_with_tags(
+                            SmallVec::from_slice(&[bot[s], bot[s + 1], top[s + 1], top[s]]),
+                            f.op_id,
+                            Some(f.lineage),
+                            &f.tags,
+                        );
+                        out.faces[fi].mat_id = f.mat_id;
+                        out.faces[fi].surface = f.surface;
+                    }
+                    continue;
+                }
+            }
+            let c12 = get_chain(f.verts[1], f.verts[2]);
+            let c30 = get_chain(f.verts[3], f.verts[0]);
+            if let (Some(bot), Some(top_rev)) = (c12, c30) {
+                if bot.len() == mult + 1 && top_rev.len() == mult + 1 {
+                    let top: Vec<usize> = top_rev.into_iter().rev().collect();
+                    for s in 0..mult {
+                        let fi = out.add_face_with_tags(
+                            SmallVec::from_slice(&[bot[s], bot[s + 1], top[s + 1], top[s]]),
+                            f.op_id,
+                            Some(f.lineage),
+                            &f.tags,
+                        );
+                        out.faces[fi].mat_id = f.mat_id;
+                        out.faces[fi].surface = f.surface;
+                    }
+                    continue;
+                }
+            }
+        }
+        // Any other face (caps, or triangulated cylinder sides): splice split edges cleanly.
+        let mut new_verts: SmallVec<[usize; 4]> = SmallVec::with_capacity(f.verts.len());
+        let n = f.verts.len();
+        for i in 0..n {
+            let u = f.verts[i];
+            let v = f.verts[(i + 1) % n];
+            if let Some(chain) = get_chain(u, v) {
+                for &vid in &chain[..chain.len() - 1] {
+                    new_verts.push(vid);
+                }
+            } else {
+                new_verts.push(u);
+            }
+        }
+        let untouched = new_verts.len() == n;
+        let fi = out.add_face_with_tags(new_verts, f.op_id, Some(f.lineage), &f.tags);
+        out.faces[fi].mat_id = f.mat_id;
+        if untouched {
+            out.faces[fi].uvs = f.uvs.clone();
+            out.faces[fi].colors = f.colors.clone();
+        }
+        out.faces[fi].surface = f.surface;
+    }
+
+    Some(out)
 }
 
 /// Safety net against a boolean that silently returns operand A untouched (or nothing) although
@@ -5505,6 +5892,11 @@ fn boolean_op_unchecked_core(
     }
 
     if let Some(result) = boxes::combine(a_op.as_ref(), b, [bb_a, bb_b], op, b_name, op_id) {
+        return Ok((result, Provenance::default(), None));
+    }
+    if let Some(result) =
+        boxes::single_plane_slab_cut(a_op.as_ref(), b, [bb_a, bb_b], op, b_name, op_id)
+    {
         return Ok((result, Provenance::default(), None));
     }
 
