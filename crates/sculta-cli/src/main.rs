@@ -97,7 +97,7 @@ fn command_usage(cmd: &str) -> Option<String> {
             "{SCRIPT_OPTIONS} (--out|-o|--render) PNG [--draw SVG] [{PREVIEW_OPTIONS} | --camera FILE] {POSE_OPTIONS} [file|-]"
         ),
         "draw" => format!(
-            "{SCRIPT_OPTIONS} (--out|-o|--draw) SVG [--render PNG] {PREVIEW_OPTIONS} [file|-]"
+            "{SCRIPT_OPTIONS} (--out|-o|--draw) SVG|DXF [--section [x=|y=|z=]AT] [--render PNG] {PREVIEW_OPTIONS} [file|-]"
         ),
         "inspect" => "[--unit|-u m|cm|mm|um|in|ft] [--yup|--no-yup] [--json] <file.(glb|obj|stl)>".into(),
         "spec" => "[--dialect|-d pipe|compact] [--topic|-t TOPIC | TOPIC] [--gbnf]".into(),
@@ -153,7 +153,8 @@ fn print_help() {
            --frame-to rest|union|x0,y0,z0,x1,y1,z1\n\
                                  Frame every cell on the rest pose, on all cells together (default), or on a\n\
                                  box, so the camera stays put; parts leaving a fixed frame are cut\n\
-           --draw SVG            Emit 3-view orthographic blueprint SVG (combine with --scene for full assembly)\n\
+           --draw SVG|DXF        3-view orthographic blueprint SVG, or a 1:1 DXF of --view (combine with --scene for full assembly)\n\
+           --section [z=]AT      With a DXF: the outline of a cut at that height, or at x=AT or y=AT\n\
            --unit, -u UNIT       Model unit: m|cm|mm|um|in|ft (default: m)\n\
            --strict/--no-strict  Enforce watertight manifold geometry and reject perturbed Boolean results (default: --strict)\n\
            --critique            Run deterministic craftsmanship lint & assembly contact checks\n\
@@ -489,6 +490,7 @@ fn main() {
     let mut out_paths: Vec<PathBuf> = Vec::new();
     let mut render_path: Option<PathBuf> = None;
     let mut draw_path: Option<PathBuf> = None;
+    let mut section: Option<(usize, f64)> = None;
     let mut render_size: usize = 512;
     let mut render_view: String = "quad".into();
     let mut camera_path = None;
@@ -570,7 +572,7 @@ fn main() {
             }
             "--draw" => {
                 if option_value(&args, i).is_none() {
-                    eprintln!("ERR: --draw requires SVG path");
+                    eprintln!("ERR: --draw requires an SVG or DXF path");
                     process::exit(2);
                 }
                 draw_path = Some(PathBuf::from(&args[i + 1]));
@@ -661,6 +663,22 @@ fn main() {
                     eprintln!("ERR: invalid --size '0': expected positive integer");
                     process::exit(2);
                 }
+                i += 2;
+            }
+            "--section" => {
+                let Some(v) = option_value(&args, i) else {
+                    eprintln!("ERR: --section requires a height, or x=, y= or z= and a place");
+                    process::exit(2);
+                };
+                let (axis, at) = v.split_once('=').unwrap_or(("z", v));
+                let axis = ["x", "y", "z"].iter().position(|a| a.eq_ignore_ascii_case(axis.trim()));
+                section = match (axis, at.trim().parse::<f64>()) {
+                    (Some(axis), Ok(at)) if at.is_finite() => Some((axis, at)),
+                    _ => {
+                        eprintln!("ERR: --section expects a height such as 12.5, or x=0, y=0 or z=0 (got '{v}')");
+                        process::exit(2);
+                    }
+                };
                 i += 2;
             }
             "--view" => {
@@ -885,14 +903,19 @@ fn main() {
         }
     }
     if is_draw_cmd && draw_path.is_none() {
-        eprintln!("ERR: `sculta draw` requires `--out blueprint.svg`");
+        eprintln!("ERR: `sculta draw` requires `--out blueprint.svg` or `--out drawing.dxf`");
         process::exit(2);
     }
     if let Some(ref png) = render_path {
         require_extension(if is_render_cmd { "--out" } else { "--render" }, png, "png");
     }
-    if let Some(ref svg) = draw_path {
-        require_extension(if is_draw_cmd { "--out" } else { "--draw" }, svg, "svg");
+    let is_dxf = |p: &Path| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("dxf"));
+    if let Some(path) = draw_path.as_ref().filter(|p| !is_dxf(p)) {
+        require_extension(if is_draw_cmd { "--out" } else { "--draw" }, path, "svg");
+    }
+    if section.is_some() && !draw_path.as_deref().is_some_and(is_dxf) {
+        eprintln!("ERR: --section goes with a .dxf drawing");
+        process::exit(2);
     }
 
     let fail_io = |msg: String| -> ! {
@@ -1031,7 +1054,9 @@ fn main() {
                 }
             }
             if let Some(ref svg) = draw_path {
-                let res = if export_scene {
+                let res = if is_dxf(svg) {
+                    scene.export_dxf(svg, None, export_scene, &render_view, section)
+                } else if export_scene {
                     scene.export_blueprint_svg_scene(svg)
                 } else {
                     scene.export_blueprint_svg(svg, None)

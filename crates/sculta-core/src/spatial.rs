@@ -595,6 +595,78 @@ pub fn clearance(a: &PolyMesh, b: &PolyMesh) -> ClearanceReport {
     }
 }
 
+/// How far two solids run into each other.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Overlap {
+    pub volume: f64,
+    /// How far the deepest point of one part lies below the surface of the other.
+    pub depth: f64,
+    /// That point.
+    pub at: [f64; 3],
+}
+
+impl std::fmt::Display for Overlap {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let [x, y, z] = self.at;
+        write!(f, "overlap depth={:.4} volume={:.4} at=[{x:.3},{y:.3},{z:.3}]", self.depth, self.volume)
+    }
+}
+
+/// Measure the shared volume of two closed parts. `None` when they share none, or when it cannot be
+/// cut out exactly.
+pub fn overlap(a: &PolyMesh, b: &PolyMesh) -> Option<Overlap> {
+    let both = crate::boolean::boolean_op(a, b, crate::boolean::BoolOp::Intersect, None, 0).ok()?;
+    let volume = both.signed_volume();
+    if both.faces.is_empty() || volume <= 0.0 {
+        return None;
+    }
+    let sides = [mesh_tris(a), mesh_tris(b)].map(|t| (SpatialBvh::build(&t), t));
+    let mut deepest = (0.0f64, both.verts[0]);
+    // Every point of the shared solid lies on one part, so the other part's surface is the way out.
+    let centres = (0..both.faces.len()).map(|f| both.face_centroid(f));
+    for p in both.verts.iter().copied().chain(centres) {
+        let out = sides
+            .iter()
+            .filter_map(|(bvh, tris)| bvh.nearest_tri(tris, p).map(|i| (closest_pt_on_tri(p, tris[i].v[0], tris[i].v[1], tris[i].v[2]) - p).len()))
+            .fold(0.0, f64::max);
+        if out > deepest.0 {
+            deepest = (out, p);
+        }
+    }
+    Some(Overlap { volume, depth: deepest.0, at: deepest.1.to_array() })
+}
+
+/// Two parts that do not go together, from [`misfits`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct Misfit {
+    pub a: usize,
+    pub b: usize,
+    /// Smallest gap; 0 when they touch or overlap.
+    pub gap: f64,
+    /// Whether they run into each other.
+    pub hit: bool,
+    pub overlap: Option<Overlap>,
+}
+
+/// Check pairs of `parts` and return those that overlap or stay closer than `min`, worst first.
+/// Touching parts are fine when `min` is 0.
+pub fn misfits(parts: &[&PolyMesh], pairs: &[(usize, usize)], min: f64) -> Vec<Misfit> {
+    let boxes: Vec<Aabb> = parts.iter().map(|p| p.aabb()).collect();
+    let near: Vec<(usize, usize)> = pairs.iter().copied().filter(|&(a, b)| boxes[a].overlaps(&boxes[b], min)).collect();
+    let mut out: Vec<Misfit> = crate::sdf::par_map(&near, |&(a, b)| {
+        let c = clearance(parts[a], parts[b]);
+        let hit = c.intersecting;
+        let bad = hit || c.min_distance < min;
+        bad.then(|| Misfit { a, b, gap: c.min_distance, hit, overlap: if hit { overlap(parts[a], parts[b]) } else { None } })
+    })
+    .into_iter()
+    .flatten()
+    .collect();
+    let depth = |m: &Misfit| m.overlap.map_or(if m.hit { f64::INFINITY } else { -m.gap }, |o| o.depth);
+    out.sort_by(|x, y| depth(y).total_cmp(&depth(x)).then((x.a, x.b).cmp(&(y.a, y.b))));
+    out
+}
+
 /// Pairwise assembly contact classification for Layer A deterministic critique.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ContactKind {
