@@ -35,6 +35,8 @@ concrete). To make your own, copy one of those;
 | `chips` | Share of corners with a chunk knocked off. |
 | `tile_width`, `tile_gaps` | `[narrow, wide]` roof tiles, and the share that is missing. |
 | `shade_low` | Tint at the foot of each material, fading out to the top. |
+| `edge_light` | How much darker flat faces are than their worn, light edges (0 to 1; try 0.1). |
+| `crease_dark` | How much darker short pieces get where they go into another one (try 0.2). |
 | `max_tris`, `max_prop_tris` | Budget of a part, and of one under 2 units across. |
 | `palette` | Names to display sRGB `[r, g, b]`, or `{"color":, "roughness":, "metallic":, "emissive":, "emissive_strength":}`. |
 
@@ -62,7 +64,7 @@ Ready-made, all facing -Y:
 
 | Piece | |
 |---|---|
-| `door((w,h), frame=, metal=)` | Leaf, frame, lintel, straps and knob. Foot at z = 0, wall face at y = 0. |
+| `door((w,h), round=false, frame=, metal=)` | Leaf, frame, lintel, strap hinges and handle. Foot at z = 0, wall face at y = 0. `round=true` is cut to fill an `arch` of the same size. |
 | `window((w,h), shutters=false, pane=, shutter=)` | Middle at z = 0, wall face at y = 0. `pane="glow"` lights it. |
 | `arch((w,h), depth=0.35, n=9)` | Stones around an opening of that size. |
 | `stairs((w,d,h), n=5)` | Rising towards +Y. |
@@ -81,6 +83,27 @@ beams and walls follow one shape: `sag` sinks the middle of the ridge, `flare` k
 `spread` widens the walls towards the eaves (0.05 = 5 %), `lean` tips the top towards +X. Long beams and
 sheets get extra corners where the shape bends, so they follow it.
 
+## Everything is held, and has a job
+
+No piece may hang in the air or hold on by a corner. `sculta eval` and `lint` measure the real gaps between
+surfaces (bounding boxes hide small ones) and name the piece, its place and its size:
+
+| Finding | Meaning |
+|---|---|
+| `STYLE_FLOATING` | Nothing holds the piece. Each part must hang together by itself, and either touch the rest of the model or stand on the ground. |
+| `STYLE_BARELY_HELD` | Less than 1.2 % of its surface touches anything. Sink it deeper into what carries it. |
+
+`sculta-gamedev compile --lowpoly` writes nothing while there is one; `--allow-loose` overrides that.
+
+The check cannot tell whether a piece makes sense. Ask of each one what holds it up and what it is for:
+
+- Beams end on posts, posts on something solid, and braces run from corner to corner.
+- Hinges sit on the post side, and handles opposite them. A door fills its opening.
+- What moves has something to turn on: a wheel an axle, a shutter its frame.
+- Wear has a cause. Plaster falls where rain splashes, and shows what the wall is made of; mud reaches as high as splashes do.
+
+Then look at it from behind, from the side and from above, not only from the front.
+
 ## Making it look handmade
 
 - **One big idea per model**: a huge roof, a tiny door. Then a clear big, medium and small shape.
@@ -93,6 +116,26 @@ sheets get extra corners where the shape bends, so they follow it.
 `STYLE_SMOOTH`. It cannot see a dull shape: use `lineup` for that.
 
 ![The pistol of the examples, from both sides](assets/lowpoly-pistol.png)
+
+## People
+
+![A man and a woman, the base characters](assets/lowpoly-people.png)
+
+[`man.sculta`](../examples/lowpoly/man.sculta) (1.86 m with hair) and [`woman.sculta`](../examples/lowpoly/woman.sculta) (1.75 m) are bases to
+copy: change colours, hair and clothes, keep the bones. About 3,000 triangles each. `body` is one closed skin, so
+nothing comes apart when it moves; `hair` is a part of its own, to swap. They share the style file `people.json`.
+
+`limb([(x, y, z, half_width, half_depth, boxy), ...], sides=8, mat=)` makes each body part from cross-sections along a path;
+`mat=` may be a list, one colour per stretch, for sleeves and collars. Join them with `union([...])`, then `kit`.
+
+```bash
+sculta eval --rigged --out man.glb man.sculta              # skeleton, weights, walk and idle
+sculta render --pose walk --frames 8 --view right -o walk.png man.sculta
+```
+
+The bones have Godot's humanoid names, so any clip of `sculta motion list` fits; add `motion("run", "ual1/Jog_Fwd")`. Give
+realistic people the `ual1` and `ual2` clips; `kaykit` ones are made for short cartoon figures. A hand bone must reach to the
+fingertips, or automatic weights tie the fingers to the thigh.
 
 ## Rendering
 
@@ -125,7 +168,7 @@ slide = kit([...]) | pivot((0, 8.5, 11.9))
   the shading into vertex colours (`COLOR_0`), which the engine's material must multiply in.
 - **Parts kept apart** (`--parts`): one node per named part, placed at its pivot, so the game can turn or slide it. Each is
   a draw call. Not together with `--lods` or `--quantize`.
-- **Hidden faces left out** (`--drop-hidden`): faces buried in other pieces. Each moving part is looked at on its own, so what
+- **Hidden faces left out** (`--drop-hidden`): faces that lie wholly inside one other piece. Each moving part is looked at on its own, so what
   it uncovers is there. The model is no longer closed, so use it for the game file only; colliders are made before.
 - **No tangents or lightmap UVs**, which flat colours do not need.
 - **Metres**, whatever `units()` the script uses. Without `--lowpoly` or `--scale`, `compile` writes the script's own numbers

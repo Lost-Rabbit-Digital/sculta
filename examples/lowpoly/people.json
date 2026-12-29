@@ -1,0 +1,27 @@
+{
+  "name": "people",
+  "chamfer": [0.003, 0.007],
+  "min_thickness": 0.006,
+  "trim_scale": 1.0,
+  "wobble": 0.01,
+  "chips": 0,
+  "tile_width": [0.05, 0.1],
+  "tile_gaps": 0,
+  "shade_low": [0.93, 0.90, 0.94],
+  "edge_light": 0.06,
+  "crease_dark": 0.0,
+  "max_tris": 4000,
+  "max_prop_tris": 4000,
+  "palette": {
+    "skin": [0.87, 0.64, 0.49],
+    "skin_dark": [0.70, 0.45, 0.35],
+    "hair": [0.31, 0.20, 0.15],
+    "eye": [0.13, 0.11, 0.13],
+    "shirt": [0.73, 0.71, 0.66],
+    "trousers": [0.33, 0.38, 0.47],
+    "belt": [0.30, 0.21, 0.16],
+    "metal": [0.66, 0.63, 0.55],
+    "shoes": [0.29, 0.23, 0.20],
+    "sole": [0.17, 0.15, 0.15]
+  }
+}

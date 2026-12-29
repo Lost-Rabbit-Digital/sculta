@@ -522,7 +522,11 @@ fn load_scene_as(shot: &Shot, root: &Path, at_rest: bool) -> Result<Scene, Strin
         } else {
             let parts = sculta_core::import::read_glb_parts_file(&path, None)
                 .map_err(|e| format!("{}: {e}", path.display()))?;
-            for (name, mesh) in parts {
+            for (name, mut mesh) in parts {
+                if shot.stylized {
+                    // Facets are the point of low-poly models, and a file does not say how flat they are.
+                    mesh.smooth_angle_deg = None;
+                }
                 scene.add_mesh(&name, m.group.clone(), &mesh);
             }
         }

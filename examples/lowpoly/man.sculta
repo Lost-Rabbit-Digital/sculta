@@ -1,0 +1,73 @@
+# A basic man, 1.82 m, in shirt, trousers and shoes: the base for other characters.
+# Metres, soles at z = 0, facing -Y, arms held a little out so that clothes and weights sit well.
+# `body` is one closed skin: head, trunk, arms and legs are joined, with no loose parts. The hair is a
+# part of its own, to swap. Copy this file and change colours, hair or clothes; keep the bones.
+style("people.json")
+
+# --- trunk: hips, waist, ribs, shoulders. The shirt hangs over the belt line.
+_trunk = limb([(0,0.006,0.845,0.118,0.092,0.4), (0,0.006,0.92,0.166,0.112,0.45), (0,0.002,0.99,0.16,0.106,0.45), (0,0,1.005,0.172,0.116,0.5), (0,-0.002,1.09,0.158,0.106,0.45), (0,-0.006,1.21,0.182,0.118,0.45), (0,-0.012,1.345,0.206,0.13,0.5), (0,-0.002,1.435,0.19,0.108,0.45), (0,0.008,1.495,0.112,0.078,0.3), (0,0.008,1.515,0.074,0.066,0.1)], sides=12, mat=["trousers","trousers","shirt","shirt","shirt","shirt","shirt","shirt","shirt"])
+_belt = limb([(0,0.002,0.972,0.168,0.113,0.45), (0,0.002,1.008,0.167,0.112,0.45)], sides=12, mat="belt")
+_buckle = chunk((0.042,0.016,0.034), mat="metal", at=(0,-0.112,0.990))
+
+# --- head: jaw, cheeks, brow, crown. `big` sets the size of the head, measured from the chin.
+def big(p) = p | move(0,0,-1.578) | scale(1.1,1.1,1.1) | move(0,0,1.578)
+_neck = limb([(0,0.012,1.47,0.066,0.064,0.1), (0,0.006,1.55,0.058,0.06,0.1), (0,0,1.63,0.056,0.062,0.1)], sides=8)
+_skull = big(limb([(0,-0.03,1.578,0.04,0.05,0.45), (0,-0.03,1.598,0.062,0.082,0.45), (0,-0.018,1.65,0.08,0.102,0.45), (0,-0.008,1.712,0.088,0.112,0.4), (0,-0.002,1.765,0.086,0.11,0.35), (0,0.004,1.808,0.064,0.084,0.25), (0,0.008,1.826,0.03,0.042,0.1)], sides=12))
+_nose = big(slab([(0,0.024),(0.006,0.024),(0.026,-0.010),(0.022,-0.018),(0,-0.020)], 0.028, chamfer=0.006, mat="skin") | rot(0,0,-90) | move(0,-0.112,1.680))
+_ears = [big(slab([(-0.014,-0.026),(0.004,-0.028),(0.018,0.010),(0.012,0.030),(-0.012,0.030),(-0.018,0.004)], 0.018, chamfer=0.004, mat="skin") | rot(0,0,sx*90+sx*14) | move(sx*.088,0.012,1.694)) for sx in (-1,1)]
+_eyes = [big(chunk((.030,0.012,.014), mat="eye", at=(sx*.042,-.108,1.708), rot=(0,0,sx*19), wobble=0)) for sx in (-1,1)]
+_brows = [big(chunk((0.040,0.014,.013), mat="hair", at=(sx*(.042+0.001),-.108-0.002,1.708+.025), rot=(0,sx*1,sx*19), wobble=0)) for sx in (-1,1)]
+_mouth = big(chunk((.044,0.012,0.007), mat="skin_dark", at=(0,-.110,1.634), wobble=0))
+
+# --- arms: out of the chest, over the shoulder, then `s` metres down the arm, 52 degrees below level
+SX = 0.182
+SY = 0.004
+SZ = 1.428
+def down(s, y, across, deep, boxy) = (SX + s*0.616, SY + y, SZ - s*0.788, across, deep, boxy)
+_arm = limb([(0.07,0,1.405,0.06,0.07,0.3), (0.14,0.002,1.412,0.064,0.074,0.3), (0.192,0.004,1.392,0.066,0.072,0.3), down(0.085,0,0.064,0.066,0.3), down(0.155,0,0.06,0.062,0.3), down(0.157,0,0.047,0.05,0.25), down(0.235,0,0.045,0.049,0.25), down(0.285,0,0.04,0.043,0.25), down(0.345,0.002,0.044,0.047,0.25), down(0.43,0,0.037,0.04,0.3), down(0.515,0,0.026,0.031,0.35)], sides=8, mat=["shirt","shirt","shirt","shirt","shirt","skin","skin","skin","skin","skin"])
+_palm = limb([down(0.5,0,0.023,0.03,0.35), down(0.545,-0.002,0.021,0.04,0.5), down(0.59,0,0.018,0.045,0.6), down(0.612,0,0.014,0.043,0.6)], sides=8)
+# Four fingers, a little bent, and a thumb that points forward.
+_fingers = [limb([down(.602,y,0.0095*k,0.0100*k,0.4), down(.602+0.036*l,y,0.0090*k,0.0092*k,0.4), (SX+(.602+0.074*l)*0.616-0.010, SY+y, SZ-(.602+0.074*l)*0.788-0.004, 0.0068*k, 0.0072*k, 0.4)], sides=5) for (y,l,k) in [(-0.0315,0.92,1.2),(-0.0105,1.04,1.2),(0.0105,0.98,1.2),(0.0310,0.80,1.2*0.94)]]
+_thumb = limb([down(.530,-0.022,0.013,0.014,0.4), down(.530+0.026,-0.047,0.0115,0.0125,0.4), down(.530+0.058,-0.060,0.0085,0.0095,0.4)], sides=6)
+_arm_l = union([_arm, _palm, _thumb] + _fingers)
+
+# --- legs and shoes
+_leg_l = limb([(0.09,0.004,0.955,0.074,0.092,0.4), (0.098,0.004,0.86,0.086,0.1,0.4), (0.1,0,0.7,0.074,0.086,0.35), (0.1,-0.004,0.555,0.06,0.068,0.35), (0.1,-0.01,0.495,0.059,0.068,0.35), (0.1,0.002,0.43,0.056,0.064,0.35), (0.1,0.014,0.34,0.059,0.07,0.35), (0.1,0.014,0.2,0.05,0.058,0.35), (0.1,0.01,0.085,0.05,0.06,0.35)], sides=8, mat="trousers")
+_shoe_l = limb([(0.1,0.082,0.052,0.036,0.044,0.5), (0.101,0.05,0.056,0.044,0.058,0.5), (0.102,-0.01,0.052,0.045,0.054,0.5), (0.104,-0.075,0.04,0.05,0.04,0.5), (0.104,-0.14,0.03,0.05,0.031,0.5), (0.102,-0.188,0.024,0.034,0.023,0.4)], sides=8, mat="shoes") | cut(box(0.4,0.6,0.1, at=(0.1,0,-0.05)))
+
+_solid = union([_trunk, _neck, _skull, _arm_l, _arm_l | mirror(x), _leg_l, _leg_l | mirror(x), _shoe_l, _shoe_l | mirror(x)])
+body = kit([_solid, _belt, _buckle, _nose, _mouth] + _ears + _eyes + _brows)
+
+# --- hair: short, cropped high at the brow and low at the neck
+hair = kit([big(limb([(0,0.052,1.676,0.086,0.080,0.35), (0,0.018,1.744,0.0965,0.128,0.4), (0,0.006,1.798,0.092,0.120,0.35), (0,0.000,1.842,0.066,0.086,0.25), (0,0.000,1.857,0.034,0.044,0.1)], sides=12, mat="hair"))])
+
+# --- skeleton: Godot's humanoid names, which motion(...) needs
+bone("Hips", "", (0.000, 0.000, 0.930), (0.000, 0.000, 1.020))
+bone("Spine", "Hips", (0.000, 0.000, 1.020), (0.000, 0.000, 1.150))
+bone("Chest", "Spine", (0.000, 0.000, 1.150), (0.000, 0.000, 1.300))
+bone("UpperChest", "Chest", (0.000, 0.000, 1.300), (0.000, 0.008, 1.485))
+bone("Neck", "UpperChest", (0.000, 0.008, 1.485), (0.000, 0.000, 1.585))
+bone("Head", "Neck", (0.000, 0.000, 1.585), (0.000, 0.000, 1.850))
+bone("LeftShoulder", "UpperChest", (0.030, 0.004, 1.438), (0.182, 0.004, 1.428))
+bone("LeftUpperArm", "LeftShoulder", (0.182, 0.004, 1.428), (0.358, 0.004, 1.203))
+bone("LeftLowerArm", "LeftUpperArm", (0.358, 0.004, 1.203), (0.499, 0.004, 1.022))
+bone("LeftHand", "LeftLowerArm", (0.499, 0.004, 1.022), (0.607, 0.004, 0.884))
+bone("LeftUpperLeg", "Hips", (0.100, 0.000, 0.930), (0.100, -0.006, 0.495))
+bone("LeftLowerLeg", "LeftUpperLeg", (0.100, -0.006, 0.495), (0.100, 0.012, 0.085))
+bone("LeftFoot", "LeftLowerLeg", (0.100, 0.012, 0.085), (0.100, -0.100, 0.030))
+bone("LeftToes", "LeftFoot", (0.100, -0.100, 0.030), (0.100, -0.180, 0.025))
+bone("RightShoulder", "UpperChest", (-0.030, 0.004, 1.438), (-0.182, 0.004, 1.428))
+bone("RightUpperArm", "RightShoulder", (-0.182, 0.004, 1.428), (-0.358, 0.004, 1.203))
+bone("RightLowerArm", "RightUpperArm", (-0.358, 0.004, 1.203), (-0.499, 0.004, 1.022))
+bone("RightHand", "RightLowerArm", (-0.499, 0.004, 1.022), (-0.607, 0.004, 0.884))
+bone("RightUpperLeg", "Hips", (-0.100, 0.000, 0.930), (-0.100, -0.006, 0.495))
+bone("RightLowerLeg", "RightUpperLeg", (-0.100, -0.006, 0.495), (-0.100, 0.012, 0.085))
+bone("RightFoot", "RightLowerLeg", (-0.100, 0.012, 0.085), (-0.100, -0.100, 0.030))
+bone("RightToes", "RightFoot", (-0.100, -0.100, 0.030), (-0.100, -0.180, 0.025))
+bind("body", "all", smooth=8)
+bind("hair", "Head")
+# The thumbs start so near the wrist that they have to be told whose they are.
+weight("body", "LeftHand", (0.533, -0.050, 0.979), 0.055, 1, 0.7)
+weight("body", "RightHand", (-0.533, -0.050, 0.979), 0.055, 1, 0.7)
+motion("walk", "ual1/Walk")
+motion("idle", "ual1/Idle")

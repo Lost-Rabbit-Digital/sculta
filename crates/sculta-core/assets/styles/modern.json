@@ -8,6 +8,8 @@
   "tile_width": [0.24, 0.46],
   "tile_gaps": 0.08,
   "shade_low": [0.87, 0.84, 0.90],
+  "edge_light": 0.11,
+  "crease_dark": 0.22,
   "max_tris": 9000,
   "max_prop_tris": 3500,
   "palette": {
@@ -39,6 +41,7 @@
     "iron": [0.33, 0.34, 0.40],
     "cloth": [0.62, 0.26, 0.24],
     "plaster": [0.82, 0.78, 0.73],
+    "mortar": [0.66, 0.58, 0.47],
     "mud": [0.44, 0.34, 0.25],
     "glow": {
       "color": [1.0, 0.78, 0.4],

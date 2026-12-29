@@ -1,6 +1,6 @@
 //! Bigger pieces made of blocks, and the two flat ones: outlines and patches.
 
-use super::{add_block, add_timber, dims, new_piece, Block, Dice, Style, KIT_TAG, SOFT_TAG};
+use super::{add_block, add_timber, dims, new_piece, Block, Dice, Style, EDGE_TAG, KIT_TAG, SOFT_TAG};
 use crate::math::Vec3;
 use crate::mesh::PolyMesh;
 use smallvec::{smallvec, SmallVec};
@@ -141,9 +141,78 @@ fn slab_raw(style: &Style, outline: &[(f64, f64)], holes: &[Vec<(f64, f64)>], th
             let (a, b) = (ring(i), ring(j));
             for k in 0..3 {
                 m.add_face(smallvec![a[k], b[k], b[k + 1], a[k + 1]], op_id, Some(KIT_TAG));
+                if k != 1 {
+                    if let Some(f) = m.faces.last_mut() {
+                        f.add_tag(EDGE_TAG);
+                    }
+                }
             }
         }
         first += 2 * n;
+    }
+    Ok(m)
+}
+
+/// One cross-section of a [`limb`].
+#[derive(Debug, Clone, Copy)]
+pub struct Ring {
+    pub at: Vec3,
+    /// Half the width and half the depth.
+    pub half: [f64; 2],
+    /// 0 is round, 1 a box.
+    pub boxy: f64,
+}
+
+/// A faceted body part: cross-sections along a path, joined by flat faces. Depth runs along Y, or
+/// along Z where the path itself runs along Y (feet). One material for all, or one per stretch.
+pub fn limb(style: &Style, rings: &[Ring], sides: usize, mats: &[&str], op_id: u32) -> Result<PolyMesh, String> {
+    if !(2..=64).contains(&rings.len()) || !(3..=32).contains(&sides) {
+        return Err("needs 2 to 64 rings and 3 to 32 sides".into());
+    }
+    if mats.len() != 1 && mats.len() != rings.len() - 1 {
+        return Err(format!("mat is one colour, or a list of {}: one per stretch between rings", rings.len() - 1));
+    }
+    if rings.iter().any(|r| !r.at.is_finite() || r.half.iter().any(|h| !h.is_finite() || *h <= 0.0) || !(0.0..=1.0).contains(&r.boxy)) {
+        return Err("ring sizes must be above 0 and boxy 0 to 1".into());
+    }
+    if rings.windows(2).any(|w| (w[1].at - w[0].at).len() < 1e-9) {
+        return Err("rings must be apart".into());
+    }
+    let mut m = new_piece(style, mats[0])?;
+    let ids: Vec<u16> = mats.iter().map(|n| Ok(m.add_material(style.need(n)?))).collect::<Result<_, String>>()?;
+    let n = rings.len();
+    // The depth axis is chosen once, from the path as a whole, so the part does not twist.
+    let whole = (rings[n - 1].at - rings[0].at).normalized();
+    let deep = if whole.y.abs() > 0.8 { Vec3::Z } else { Vec3::Y };
+    for (i, r) in rings.iter().enumerate() {
+        let ahead = (rings[(i + 1).min(n - 1)].at - r.at).normalized();
+        let behind = (r.at - rings[i.saturating_sub(1)].at).normalized();
+        let t = (ahead + behind).normalized();
+        let v = (deep - t * deep.dot(t)).normalized();
+        let u = v.cross(t);
+        for k in 0..sides {
+            let a = std::f64::consts::TAU * (k as f64 + 0.5) / sides as f64;
+            let (c, s) = (a.cos(), a.sin());
+            let square = 1.0 / c.abs().max(s.abs());
+            let reach = 1.0 + (square - 1.0) * r.boxy;
+            m.add_vert(r.at + u * (c * reach * r.half[0]) + v * (s * reach * r.half[1]));
+        }
+    }
+    let mut face = |v: SmallVec<[usize; 4]>, stretch: usize| {
+        m.add_face(v, op_id, Some(KIT_TAG));
+        if let Some(f) = m.faces.last_mut() {
+            // Skin and cloth have no worn edges.
+            f.add_tag(SOFT_TAG);
+            f.mat_id = ids[stretch.min(ids.len() - 1)];
+        }
+    };
+    face((0..sides).rev().collect(), 0);
+    face(((n - 1) * sides..n * sides).collect(), n - 2);
+    for i in 0..n - 1 {
+        for k in 0..sides {
+            let (a, b) = (i * sides + k, i * sides + (k + 1) % sides);
+            face(smallvec![a, b, b + sides, a + sides], i);
+        }
     }
     Ok(m)
 }
@@ -239,7 +308,7 @@ pub fn arch(style: &Style, size: [f64; 2], depth: f64, stones: usize, mat: &str,
             let tall = foot / courses as f64;
             let wide = ring * if i == 0 { 1.35 } else { 1.0 + b.off(0.1) };
             let at = Vec3::new(side * (w * 0.5 + wide * 0.5), 0.0, tall * (i as f64 + 0.5));
-            b.put(&Block::new(Vec3::new(wide, depth * if i == 0 { 1.12 } else { 1.0 }, tall * 0.99), at), 0);
+            b.put(&Block::new(Vec3::new(wide, depth * if i == 0 { 1.12 } else { 1.0 }, tall * 1.06), at), 0);
         }
     }
     let middle = (stones - 1) as f64 * 0.5;
@@ -249,7 +318,7 @@ pub fn arch(style: &Style, size: [f64; 2], depth: f64, stones: usize, mat: &str,
         let tall = ring * if key { 1.3 } else { 1.0 + b.off(0.08) };
         let r = w * 0.5 + tall * 0.5;
         let long = 2.0 * (w * 0.5 + ring * 0.5) * (std::f64::consts::PI / stones as f64 * 0.5).tan();
-        let block = Block::new(Vec3::new(long * 0.94, depth * if key { 1.1 } else { 1.0 }, tall), Vec3::new(r * a.cos(), 0.0, foot + r * a.sin()))
+        let block = Block::new(Vec3::new(long * 1.02, depth * if key { 1.1 } else { 1.0 }, tall), Vec3::new(r * a.cos(), 0.0, foot + r * a.sin()))
             .turned(0.0, 90.0 - a.to_degrees(), 0.0)
             .tapered(1.12, 1.0);
         b.put(&block, 0);
@@ -274,46 +343,71 @@ pub fn window(style: &Style, size: [f64; 2], shutters: bool, mats: [&str; 3], se
     b.put(&neat(style, at(t * 0.4, t * 0.7, h), at(0.0, -t * 0.2, 0.0)), 0);
     b.put(&neat(style, at(w, t * 0.6, t * 0.4), at(0.0, -t * 0.2, h * 0.08)), 0);
     if shutters {
+        // Each folded back flat against the wall, hinged on the frame: two boards held by two battens.
+        let (leaf, deep) = (w * 0.5, t * 0.5);
         for side in [-1.0, 1.0] {
-            let turn = side * (b.off(5.0) - 12.0);
-            let leaf = w * 0.5;
-            for k in [-0.5, 0.5] {
-                let x = side * (w * 0.5 + t * 1.1 + leaf * (0.5 + 0.5 * k * side));
-                let y = -t * 0.35 - (x.abs() - w * 0.5 - t) * turn.to_radians().sin().abs();
-                let block = neat(style, at(leaf * 0.47, t * 0.45, h * (1.0 + b.off(0.02))), at(x, y, 0.0)).turned(0.0, b.off(1.5), turn);
-                b.put(&block, shut);
+            let inner = w * 0.5 + t * 0.85;
+            for k in 0..2 {
+                let x = side * (inner + leaf * (0.25 + 0.5 * k as f64));
+                let tall = h * (1.0 + b.off(0.02));
+                b.put(&neat(style, at(leaf * 0.5, deep, tall), at(x, -deep * 0.4, 0.0)), shut);
+            }
+            for z in [-0.28, 0.28] {
+                b.put(&neat(style, at(leaf * 1.02, deep * 0.7, h * 0.11), at(side * (inner + leaf * 0.5), -deep, h * z)), shut);
             }
         }
     }
     Ok(b.m)
 }
 
-/// A plank door with frame, straps and knob in a wall that faces -Y with its face at y = 0. `size` is
-/// the leaf, foot at z = 0.
-pub fn door(style: &Style, size: [f64; 2], mats: [&str; 3], seed: u64, op_id: u32) -> Result<PolyMesh, String> {
+/// A plank door in a wall that faces -Y with its face at y = 0. `size` is the leaf, foot at z = 0. A
+/// square one brings its frame; a round one is cut to fill an [`arch`] of the same size.
+pub fn door(style: &Style, size: [f64; 2], round: bool, mats: [&str; 3], seed: u64, op_id: u32) -> Result<PolyMesh, String> {
     let [w, h] = size;
     dims("size", &size)?;
+    if round && h < w * 0.5 {
+        return Err("a round door must be at least half as high as wide".into());
+    }
     let mut b = Bench::new(style, mats[0], seed, &size, op_id)?;
     let (frame, metal) = (b.mat(mats[1])?, b.mat(mats[2])?);
     let t = (0.095 * style.trim_scale * w).max(style.min_thickness);
     let at = |x: f64, y: f64, z: f64| Vec3::new(x, y, z);
-    let planks = 4;
+    // How high the leaf is at x.
+    let top = |x: f64| if round { h - w * 0.5 + (w * w * 0.25 - x * x).max(0.0).sqrt() } else { h };
+    let planks = 5;
+    let pw = w / planks as f64;
     for i in 0..planks {
-        let pw = w / planks as f64;
-        let tall = h * (0.985 + b.off(0.012));
-        let deep = t * (0.8 + b.off(0.1));
-        b.put(&neat(style, at(pw * 0.95, deep, tall), at(-w * 0.5 + pw * (i as f64 + 0.5), -t * 0.2, tall * 0.5)), 0);
+        let (l, r) = (-w * 0.5 + pw * i as f64, -w * 0.5 + pw * (i + 1) as f64);
+        let deep = t * (0.8 + b.off(0.06));
+        if round {
+            // Into the stones a little at the top, so no light shows.
+            let into = |x: f64| top(x) + t * 0.25;
+            let g = pw * 0.03;
+            let plank = [(l + g, 0.0), (r - g, 0.0), (r - g, into(r)), ((l + r) * 0.5, into((l + r) * 0.5)), (l + g, into(l))];
+            let mut m = slab_raw(style, &plank, &[], deep, style.chamfer[0], false, mats[0], op_id)?;
+            m.translate(at(0.0, -t * 0.2, 0.0));
+            b.m.append_mesh(&m);
+        } else {
+            b.put(&neat(style, at(pw * 0.96, deep, h), at((l + r) * 0.5, -t * 0.2, h * 0.5)), 0);
+        }
     }
-    for side in [-1.0, 1.0] {
-        let x = side * (w + t) * 0.5;
-        b.beam(at(x, -t * 0.4, 0.0), at(x, -t * 0.4, h + t * 0.3), t * 1.15, frame);
+    if !round {
+        for side in [-1.0, 1.0] {
+            let x = side * (w + t) * 0.5;
+            b.beam(at(x, -t * 0.4, 0.0), at(x, -t * 0.4, h + t * 0.3), t * 1.15, frame);
+        }
+        let tilt = b.off(1.5);
+        b.put(&Block::new(at(w + t * 3.2, t * 1.8, t * 1.25), at(0.0, -t * 0.55, h + t * 0.55)).turned(0.0, tilt, 0.0), frame);
     }
-    let tilt = b.off(1.5);
-    b.put(&Block::new(at(w + t * 3.2, t * 1.8, t * 1.25), at(0.0, -t * 0.55, h + t * 0.55)).turned(0.0, tilt, 0.0), frame);
-    for z in [0.24, 0.78] {
-        b.put(&neat(style, at(w * 0.72, t * 0.35, h * 0.065), at(-w * 0.12, -t * 0.72, h * z)), metal);
+    // Strap hinges reach from the hinge side over most planks and tie them together.
+    for z in [0.2, if round { 0.62 } else { 0.8 }] {
+        b.put(&neat(style, at(w * 0.8, t * 0.4, h * 0.065), at(-w * 0.1, -t * 0.68, h * z)), metal);
+        b.put(&neat(style, at(t * 0.5, t * 0.8, h * 0.1), at(-w * 0.49, -t * 0.62, h * z)), metal);
     }
-    b.put(&neat(style, at(w * 0.1, t * 0.7, w * 0.1), at(w * 0.33, -t * 0.8, h * 0.5)), metal);
+    // The handle: a plate on the wood, and a grip on the plate.
+    let (x, z) = (w * 0.36, h * if round { 0.42 } else { 0.5 });
+    b.put(&neat(style, at(w * 0.1, t * 0.3, w * 0.24), at(x, -t * 0.66, z)), metal);
+    b.put(&neat(style, at(w * 0.055, t * 0.75, w * 0.14), at(x, -t * 0.98, z)), metal);
     Ok(b.m)
 }
 
@@ -486,7 +580,9 @@ mod tests {
         for seed in 0..20 {
             solid("arch", arch(&s, [1.2, 2.0], 0.4, 9, "stone", seed, 1));
             solid("window", window(&s, [0.6, 0.7], true, ["wood", "glass_dark", "wood_dark"], seed, 1));
-            solid("door", door(&s, [0.8, 1.6], ["wood_dark", "wood", "iron"], seed, 1));
+            for round in [false, true] {
+                solid("door", door(&s, [0.8, 1.6], round, ["wood_dark", "wood", "iron"], seed, 1));
+            }
             solid("stairs", stairs(&s, Vec3::new(1.0, 1.2, 0.9), 5, "stone", seed, 1));
             solid("wheel", wheel(&s, 0.5, 0.12, 8, ["wood_dark", "wood", "iron"], seed, 1));
             solid("fence", fence(&s, [4.0, 1.0], ["wood_dark", "wood"], seed, 1));
@@ -494,6 +590,51 @@ mod tests {
             solid("skirt", patch(&s, [1.8, 0.4], PatchShape::Skirt, 9, "stone", seed, 1));
             for c in &cloths {
                 solid("cloth", cloth(&s, c, ["cloth", "plaster"], seed, 1));
+            }
+        }
+    }
+
+    #[test]
+    fn limbs_run_any_way_and_change_colour_along_the_way() {
+        let s = village();
+        let ring = |x: f64, y: f64, z: f64| Ring { at: Vec3::new(x, y, z), half: [0.1, 0.06], boxy: 0.4 };
+        for path in [[(0.0, 0.0, 0.0), (0.0, 0.02, 0.4), (0.0, 0.0, 0.8)], [(0.0, 0.0, 0.0), (0.3, 0.0, -0.3), (0.5, -0.1, -0.7)], [(0.0, 0.1, 0.0), (0.0, -0.1, 0.0), (0.0, -0.3, -0.02)]] {
+            let m = solid("limb", limb(&s, &path.map(|(x, y, z)| ring(x, y, z)), 8, &["wood", "stone"], 1));
+            assert_eq!(m.faces.iter().filter(|f| m.materials[f.mat_id as usize].name == "stone").count(), 9);
+        }
+        assert!(limb(&s, &[ring(0.0, 0.0, 0.0), ring(0.0, 0.0, 1.0)], 8, &["wood", "stone"], 1).is_err());
+    }
+
+    #[test]
+    fn nothing_in_a_piece_hangs_loose() {
+        use super::super::{assemble, gable_roof, loose_pieces, GableRoof};
+        for name in ["village", "modern"] {
+            let s = Style::named(name).expect("style");
+            let wall = || {
+                let b = Block { wobble: Some(0.0), chips: Some(0.0), ..Block::new(Vec3::new(3.0, 0.3, 3.0), Vec3::new(0.0, 0.15, 1.5)) };
+                super::super::chunk(&s, &b, "plaster", 0, 1).expect("wall")
+            };
+            let roof = GableRoof { size: [2.4, 3.0], rise: 1.6, over: 0.35, rows: 5 };
+            for seed in 0..12 {
+                let raised = |m: Result<PolyMesh, String>, z: f64| {
+                    let mut m = m.expect("piece");
+                    m.translate(Vec3::new(0.0, 0.0, z));
+                    m
+                };
+                let sets = [
+                    ("window", vec![wall(), raised(window(&s, [0.6, 0.7], true, ["wood", "glass_dark", "wood_dark"], seed, 1), 1.5)]),
+                    ("door", vec![wall(), raised(door(&s, [0.8, 1.6], false, ["wood_dark", "wood", "iron"], seed, 1), 0.0)]),
+                    ("gate", vec![raised(arch(&s, [1.2, 2.0], 0.4, 9, "stone", seed, 1), 0.0), raised(door(&s, [1.2, 2.0], true, ["wood_dark", "wood", "iron"], seed, 1), 0.0)]),
+                    ("fence", vec![raised(fence(&s, [4.0, 1.0], ["wood_dark", "wood"], seed, 1), 0.0)]),
+                    ("wheel", vec![raised(wheel(&s, 0.5, 0.12, 8, ["wood_dark", "wood", "iron"], seed, 1), 0.0)]),
+                    ("stairs", vec![raised(stairs(&s, Vec3::new(1.0, 1.2, 0.9), 5, "stone", seed, 1), 0.0)]),
+                    ("roof", vec![raised(gable_roof(&s, &roof, ["roof", "roof_under", "wood"], seed, 1), 0.0)]),
+                ];
+                for (what, set) in sets {
+                    let kit = assemble(&s, &set, true).expect("kit");
+                    let loose = loose_pieces(&s, &[(what, &kit)]);
+                    assert!(loose.is_empty(), "{name} {what}, seed {seed}: {}", loose[0]);
+                }
             }
         }
     }

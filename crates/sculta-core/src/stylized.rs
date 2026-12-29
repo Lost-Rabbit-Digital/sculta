@@ -14,13 +14,17 @@ use crate::mesh::{Material, PolyMesh};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 
+mod joined;
 mod pieces;
-pub use pieces::{arch, cloth, door, fence, patch, slab, stairs, wheel, window, Cloth, PatchShape};
+pub use joined::{buried_faces, loose_pieces, Fault, Loose};
+pub use pieces::{arch, cloth, door, fence, limb, patch, slab, stairs, wheel, window, Cloth, PatchShape, Ring};
 
 /// Marks faces of loose pieces whose overlaps are deliberate.
 pub const KIT_TAG: &str = "kit";
 /// Marks faces of cloth, whose thin edges need no chamfer.
 const SOFT_TAG: &str = "kit_soft";
+/// Marks chamfers, which catch the light.
+const EDGE_TAG: &str = "kit_edge";
 const SHADED_TAG: &str = "kit_shaded";
 const VILLAGE: &str = include_str!("../assets/styles/village.json");
 const MODERN: &str = include_str!("../assets/styles/modern.json");
@@ -73,6 +77,12 @@ pub struct Style {
     pub tile_gaps: f64,
     /// Display sRGB tint at the foot of each material; it fades out towards the top.
     pub shade_low: [f32; 3],
+    /// How much darker flat faces are than their worn, light edges.
+    #[serde(default)]
+    pub edge_light: f32,
+    /// How much darker pieces get where they go into another one.
+    #[serde(default)]
+    pub crease_dark: f32,
     /// Triangle budget of a part, and of one under 2 units across.
     pub max_tris: usize,
     pub max_prop_tris: usize,
@@ -110,8 +120,8 @@ impl Style {
             return Err("style: the palette is empty".into());
         }
         let share = |v: &f32| (0.0..=1.0).contains(v);
-        if !self.shade_low.iter().all(share) {
-            return Err("style: shade_low must be 0 to 1".into());
+        if !self.shade_low.iter().chain([&self.edge_light, &self.crease_dark]).all(share) {
+            return Err("style: shade_low, edge_light and crease_dark must be 0 to 1".into());
         }
         for (name, swatch) in &self.palette {
             let ok = match swatch {
@@ -305,7 +315,7 @@ fn add_block(m: &mut PolyMesh, style: &Style, dice: &mut Dice, b: &Block, mat: u
         Vec3::from_array(std::array::from_fn(|c| sign(k, c) * (half[c] - if c == axis { 0.0 } else { cut[k] })))
     };
     let at = |k: usize, axis: usize| first + k * 3 + axis;
-    let mut face = |v: &[usize]| {
+    let mut face = |v: &[usize], edge: bool| {
         let [p, q, r] = [plain(v[0]), plain(v[1]), plain(v[2])];
         let mut v = smallvec::SmallVec::<[usize; 4]>::from_slice(v);
         if (q - p).cross(r - p).dot(p + q + r) < 0.0 {
@@ -314,21 +324,24 @@ fn add_block(m: &mut PolyMesh, style: &Style, dice: &mut Dice, b: &Block, mat: u
         let f = m.faces.len();
         m.add_face(v, op_id, Some(KIT_TAG));
         m.faces[f].mat_id = mat;
+        if edge {
+            m.faces[f].add_tag(EDGE_TAG);
+        }
     };
     for a in 0..3 {
         let (u, v) = ((a + 1) % 3, (a + 2) % 3);
         for s in 0..2 {
             let k = s << a;
-            face(&[k, k | 1 << u, k | 1 << u | 1 << v, k | 1 << v].map(|k| at(k, a)));
+            face(&[k, k | 1 << u, k | 1 << u | 1 << v, k | 1 << v].map(|k| at(k, a)), false);
         }
         for side in 0..4 {
             let k0 = (side & 1) << u | (side >> 1) << v;
             let k1 = k0 | 1 << a;
-            face(&[at(k0, u), at(k1, u), at(k1, v), at(k0, v)]);
+            face(&[at(k0, u), at(k1, u), at(k1, v), at(k0, v)], true);
         }
     }
     for k in 0..8 {
-        face(&[at(k, 0), at(k, 1), at(k, 2)]);
+        face(&[at(k, 0), at(k, 1), at(k, 2)], true);
     }
 }
 
@@ -486,8 +499,9 @@ pub fn gable_roof(style: &Style, roof: &GableRoof, mats: [&str; 3], seed: u64, o
                 }
                 let edge = r + 1 == roof.rows || y == -l * 0.5 || tw >= left;
                 if edge || !dice.chance(style.tile_gaps) {
-                    let len = row * dice.range(1.15, 1.5);
-                    let s = r as f64 * row + len * 0.5 + if r > 0 { dice.range(-0.12, 0.12) * row } else { 0.0 };
+                    let last = r + 1 == roof.rows;
+                    let len = row * if last { dice.range(1.12, 1.24) } else { dice.range(1.15, 1.5) };
+                    let s = r as f64 * row + len * 0.5 + if r > 0 && !last { dice.range(-0.12, 0.12) * row } else { 0.0 };
                     let mut b = Block::new(Vec3::new(len, tw * 0.96, thick), on(side, s, y + tw * 0.5, thick * 0.95))
                         .turned(dice.range(-2.0, 2.0), side * (deg - 5.0), dice.range(-3.0, 3.0));
                     b.chamfer = small;
@@ -501,8 +515,8 @@ pub fn gable_roof(style: &Style, roof: &GableRoof, mats: [&str; 3], seed: u64, o
     let caps = ((l / 0.55).round() as usize).clamp(2, 256);
     for i in 0..caps {
         let len = l / caps as f64;
-        let at = Vec3::new(0.0, -l * 0.5 + len * (i as f64 + 0.5), rise + thick * 1.5);
-        let b = Block::new(Vec3::new(0.34, len * 1.05, 0.12 * style.trim_scale), at)
+        let at = Vec3::new(0.0, -l * 0.5 + len * (i as f64 + 0.5), rise + thick * 0.8);
+        let b = Block::new(Vec3::new(0.40, len * 1.08, 0.15 * style.trim_scale), at)
             .turned(dice.range(-3.0, 3.0), 0.0, dice.range(-3.0, 3.0))
             .tapered(0.55, 1.0);
         add_block(&mut m, style, &mut dice, &b, 0, op_id);
@@ -597,6 +611,10 @@ fn shade_feet(m: &mut PolyMesh, style: &Style) {
             *s = (s.0.min(z), s.1.max(z));
         }
     }
+    let reach = style.chamfer[1] * 1.5;
+    let creases = if style.crease_dark > 0.0 { joined::covered(m, reach) } else { Vec::new() };
+    // On a long face the dark of a corner would run across the whole of it.
+    let short = style.chamfer[1] * 24.0;
     for f in &mut m.faces {
         // An inner kit() has shaded its own pieces already.
         if f.has_tag(SHADED_TAG) {
@@ -608,10 +626,14 @@ fn shade_feet(m: &mut PolyMesh, style: &Style) {
         }
         let glows = m.materials.get(f.mat_id as usize).is_some_and(Material::has_emissive);
         let (lo, hi) = span[&f.mat_id];
+        let flat = if glows || f.has_tag(EDGE_TAG) { 1.0 } else { 1.0 - style.edge_light };
+        let n = f.verts.len();
+        let creased = !glows && !creases.is_empty() && (0..n).all(|i| (m.verts[f.verts[i]] - m.verts[f.verts[(i + 1) % n]]).len() < short);
         for (c, &v) in f.colors.iter_mut().zip(&f.verts) {
             let t = if glows || hi - lo < 1e-9 { 1.0 } else { ((m.verts[v].z - lo) / (hi - lo)) as f32 };
+            let shade = if creased && creases[v] { flat * (1.0 - style.crease_dark) } else { flat };
             for k in 0..3 {
-                c[k] *= low[k] + (1.0 - low[k]) * t;
+                c[k] *= (low[k] + (1.0 - low[k]) * t) * shade;
             }
         }
     }
