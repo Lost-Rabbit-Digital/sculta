@@ -90,7 +90,7 @@ Minimize round-trips and output tokens by treating `Sculta-Pipe` as a parametric
 | `cyl(r, h, segs=32, axis=x\|y\|z, at=, z0=)` | Cylinder (`axis=x`, `y`, or `z` unquoted, default `z`; `segs=6` gives hex vertices at `k*60°`) |
 | `cone(r0, r1, h)` | Frustum / cone |
 | `sphere(r, segs=32, rings=)` | UV sphere (`rings` = latitude bands, default `max(segs/2, 12)`; set both low for a faceted ball) |
-| `terrain(size=(x,y), cells=(nx,ny), noise=[(freq,height),...], seed=0)` | Height field ground with a closed skirt; `heightmap="h.png", heights=(lo,hi)` reads an image, `anchor=(x,y)` makes cells finer there; `\| flatten(path, width, z)`, `raise`/`dig(at, radius, h)`, `ground_color()`; place props with `ground_z(ground, x, y)` |
+| `terrain(size=(x,y), cells=(nx,ny), noise=[(freq,height),...], seed=0)` | Height field ground with a closed skirt; `heightmap="h.png", heights=(lo,hi)` reads an image, `terrain(heightmap="survey.tif")` or an `.xyz` file a survey at its real size, `anchor=(x,y)` makes cells finer there; `\| flatten(path, width, z)`, `raise`/`dig(at, radius, h)`, `ground_color()`; place props with `ground_z(ground, x, y)` |
 | `icosphere(r, subdiv=1)` | Icosphere: near-equal triangles with no poles, `20 * 4^subdiv` faces (subdiv 0..5; the shape Blender calls Ico Sphere) |
 | `torus(R, r, segs=32, rings=)` | Major radius `R` and tube radius `r` must satisfy `0 < r < R`. Use `segs` around the ring and `rings` around the tube (default `max(segs/2, 12)`). Try `segs=6, rings=4` for a low-poly ring. |
 | `pipe(ro, ri, h)` | Hollow cylindrical tube (`segs=32`, 3..128) |

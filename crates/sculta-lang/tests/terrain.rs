@@ -409,3 +409,102 @@ fn anchor_arguments_are_checked() {
     assert!(err("anchor=(0, 0), reach=0.000000001").contains("collapse"));
     assert!(err("anchor=(100000000000000000000, 0), reach=1").contains("collapse"));
 }
+
+impl Maps {
+    fn save(&self, file: &str, data: &[u8]) -> String {
+        std::fs::write(self.path(file), data).expect("write");
+        self.path(file)
+    }
+}
+
+/// Eight by six points 2.5 m apart far from the origin, a slope of 1 in 5 along X and 1 in 10 along Y.
+fn slope(i: usize, j: usize) -> [f64; 3] {
+    [430_000.0 + 2.5 * i as f64, 5_100_000.0 + 2.5 * j as f64, -30.0 + 0.5 * i as f64 + 0.25 * j as f64]
+}
+
+/// The scene and what it says, for ground without a base.
+fn open(script: &str) -> (Scene, String) {
+    let mut s = Scene::new();
+    let obs = eval_script(&mut s, Dialect::Pipe, script).unwrap_or_else(|e| panic!("{script}\n{e}"));
+    (s, obs.text)
+}
+
+fn assert_slope(s: &Scene, k: f64) {
+    let bb = s.get_part("g").expect("g").aabb();
+    let near = |a: f64, b: f64| (a - b).abs() < 1e-3 * k;
+    assert!(near(bb.max.x, 8.75 * k) && near(bb.max.y, 6.25 * k), "{bb:?}");
+    assert!(near(bb.min.z, -30.0 * k) && near(bb.max.z, -25.25 * k), "{bb:?}");
+    let g = s.get_part("g").expect("g");
+    assert_eq!(g.verts.len(), 48, "a corner for every point");
+    for v in &g.verts {
+        let z = -30.0 + 0.2 * (v.x / k + 8.75) + 0.1 * (v.y / k + 6.25);
+        assert!(near(v.z, z * k), "{v:?} should be at {z}");
+    }
+}
+
+#[test]
+fn a_survey_of_points_keeps_its_size_and_heights() {
+    let maps = Maps::new("xyz");
+    let line = |(i, j): (usize, usize)| { let [x, y, z] = slope(i, j); format!("{x:.2};{y:.2};{z:.3}\n") };
+    // From the last point to the first, with one missing.
+    let all = || (0..48).rev().map(|n| (n % 8, n / 8));
+    let text: String = std::iter::once("Easting;Northing;Depth\n".to_string()).chain(all().map(line)).collect();
+    let path = maps.save("slope.xyz", text.as_bytes());
+    assert_slope(&open(&format!("g = terrain(heightmap=\"{path}\", skirt=0)")).0, 1.0);
+    assert_slope(&open(&format!("units(\"mm\")\ng = terrain(heightmap=\"{path}\", skirt=0)")).0, 1000.0);
+    let gap: String = all().filter(|&p| p != (3, 2)).map(line).collect();
+    let path = maps.save("gap.xyz", gap.as_bytes());
+    let (s, said) = open(&format!("g = terrain(heightmap=\"{path}\", skirt=0)"));
+    assert_slope(&s, 1.0);
+    assert!(said.contains("no height at 1 of its 48 points"), "{said}");
+    let (s, _) = open(&format!("g = terrain(size=(4, 4), cells=(2, 2), heightmap=\"{path}\", heights=(0, 1), skirt=0)"));
+    assert!((s.get_part("g").expect("g").aabb().max.z - 1.0).abs() < 1e-6, "heights= and size= win");
+}
+
+#[test]
+fn text_that_is_no_grid_is_explained() {
+    let maps = Maps::new("text");
+    let scattered: String = (0..200).map(|i| { let a = f64::from(i) * 2.4; format!("{:.3} {:.3} 1\n", a.cos() * f64::from(i), a.sin() * f64::from(i)) }).collect();
+    for (name, text, want) in [
+        ("words.txt", "hello\nthere\n".to_string(), "lines of `x y z`"),
+        ("scattered.xyz", scattered, "grid the survey first"),
+        ("row.xyz", "0 0 1\n1 0 1\n2 0 1\n".to_string(), "same y"),
+        ("broken.xyz", "0 0 1\n1 0 1\n0 1\n".to_string(), "line 3"),
+    ] {
+        let path = maps.save(name, text.as_bytes());
+        let e = eval_err(&format!("g = terrain(heightmap=\"{path}\")"));
+        assert!(e.contains(want), "{name}: {e}");
+    }
+}
+
+/// The slope as a GeoTIFF, with these geographic keys and one point set to the no-data value.
+fn geotiff(maps: &Maps, name: &str, keys: &[u16], scale: f64) -> String {
+    use tiff::{encoder::{colortype::Gray32Float, TiffEncoder}, tags::Tag};
+    let mut out = std::io::Cursor::new(Vec::new());
+    let mut z: Vec<f32> = (0..48).map(|n| slope(n % 8, 5 - n / 8)[2] as f32).collect();
+    z[19] = -99999.0;
+    {
+        let mut file = TiffEncoder::new(&mut out).expect("tiff");
+        let mut image = file.new_image::<Gray32Float>(8, 6).expect("image");
+        let e = image.encoder();
+        e.write_tag(Tag::ModelPixelScaleTag, &[scale, scale, 0.0][..]).expect("scale");
+        e.write_tag(Tag::GeoKeyDirectoryTag, keys).expect("keys");
+        e.write_tag(Tag::GdalNodata, "-99999").expect("no data");
+        image.write_data(&z).expect("data");
+    }
+    maps.save(name, &out.into_inner())
+}
+
+#[test]
+fn a_geotiff_keeps_its_size_and_heights() {
+    let maps = Maps::new("tiff");
+    let path = geotiff(&maps, "slope.tif", &[1, 1, 0, 1, 1024, 0, 1, 1], 2.5);
+    let (s, said) = open(&format!("g = terrain(heightmap=\"{path}\", skirt=0)"));
+    assert_slope(&s, 1.0);
+    assert!(said.contains("no height at 1 of"), "{said}");
+    let feet = geotiff(&maps, "feet.tif", &[1, 1, 0, 3, 1024, 0, 1, 1, 3076, 0, 1, 9002, 4099, 0, 1, 9002], 2.5);
+    assert_slope(&open(&format!("g = terrain(heightmap=\"{feet}\", skirt=0)")).0, 0.3048);
+    let degrees = geotiff(&maps, "degrees.tif", &[1, 1, 0, 1, 1024, 0, 1, 2], 0.001);
+    assert!(eval_err(&format!("g = terrain(heightmap=\"{degrees}\")")).contains("give size="));
+    eval(&format!("g = terrain(size=(100, 80), heightmap=\"{degrees}\")"));
+}
