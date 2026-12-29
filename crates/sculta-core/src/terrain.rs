@@ -18,14 +18,46 @@ const MAX_HEIGHTMAP_SIDE: u32 = 8192;
 #[cfg(feature = "textures")]
 const MAX_HEIGHTMAP_PIXELS: u64 = 4097 * 4097;
 
-/// A grey image read as heights, 16 bits per pixel. The top row is the +Y edge of the terrain.
+/// An image or a survey read as heights. The top row is the +Y edge of the terrain.
 pub struct HeightMap {
-    width: usize,
-    height: usize,
-    grey: Vec<u16>,
+    pub(crate) width: usize,
+    pub(crate) height: usize,
+    /// Rows from the top, 0 at the lowest height there can be.
+    pub(crate) values: Vec<f32>,
+    /// The highest there can be: white in an image.
+    pub(crate) top: f32,
+    /// What a survey says about itself; an image has none.
+    pub survey: Option<Survey>,
+}
+
+/// The real size of a survey grid.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Survey {
+    /// Metres from the first point to the last along X and Y, if the file says.
+    pub size: Option<(f64, f64)>,
+    /// Lowest and highest point, in metres.
+    pub heights: (f64, f64),
+    /// Points without a height, filled in from those around them.
+    pub filled: usize,
 }
 
 impl HeightMap {
+    /// Read a height map or a survey: a PNG or JPEG, a GeoTIFF, or lines of `x y z`.
+    pub fn read(bytes: &[u8]) -> Result<Self, String> {
+        if crate::survey::is_tiff(bytes) {
+            return crate::survey::read_tiff(bytes);
+        }
+        match std::str::from_utf8(bytes) {
+            Ok(text) if !text.trim().is_empty() => crate::survey::read_xyz(text),
+            _ => Self::decode(bytes),
+        }
+    }
+
+    /// Points along X and Y.
+    pub fn points(&self) -> (usize, usize) {
+        (self.width, self.height)
+    }
+
     /// Read a PNG (8 or 16 bit) or JPEG. Colour images are reduced to luminance, alpha is ignored
     /// and pixel values are used as stored, without gamma conversion.
     #[cfg(feature = "textures")]
@@ -47,7 +79,7 @@ impl HeightMap {
             ));
         }
         let image = open()?.decode().map_err(|e| e.to_string())?.into_luma16();
-        Ok(Self { width: w as usize, height: h as usize, grey: image.into_raw() })
+        Ok(Self { width: w as usize, height: h as usize, values: image.into_raw().into_iter().map(f32::from).collect(), top: f32::from(u16::MAX), survey: None })
     }
 
     #[cfg(not(feature = "textures"))]
@@ -73,8 +105,8 @@ impl HeightMap {
         };
         let x = u.clamp(0.0, 1.0) * (self.width - 1) as f64;
         let y = v.clamp(0.0, 1.0) * (self.height - 1) as f64;
-        let row = |j: usize| around(x, self.width, &|i| f64::from(self.grey[j * self.width + i]));
-        (around(y, self.height, &row) / f64::from(u16::MAX)).clamp(0.0, 1.0)
+        let row = |j: usize| around(x, self.width, &|i| f64::from(self.values[j * self.width + i]));
+        (around(y, self.height, &row) / f64::from(self.top)).clamp(0.0, 1.0)
     }
 }
 

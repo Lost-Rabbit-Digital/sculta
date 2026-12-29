@@ -9,7 +9,8 @@ license.workspace = true
 sculta-core = { path = "../sculta-core" }
 
 [dev-dependencies]
-sculta-core = { path = "../sculta-core", features = ["textures"] }
+sculta-core = { path = "../sculta-core", features = ["textures", "survey"] }
+tiff = { version = "0.11", default-features = false, features = ["deflate", "lzw"] }
 serde_json = "1.0"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 

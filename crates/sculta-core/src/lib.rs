@@ -66,6 +66,7 @@ pub(crate) mod simd;
 pub mod spatial;
 pub mod step_brep;
 pub mod stylized;
+pub mod survey;
 pub mod terrain;
 pub mod units;
 pub mod uv;

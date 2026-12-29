@@ -4445,13 +4445,6 @@ impl<'a> Parser<'a> {
             name if crate::joint_ops::CALLS.contains(&name) => crate::joint_ops::make(name, &pos, &kw, &ctx, op_id)?,
             name if crate::kit_ops::CALLS.contains(&name) => crate::kit_ops::make(self.scene, name, &pos, &kw, &ctx, op_id)?,
             "terrain" => {
-                let size = kw.get("size").or_else(|| pos.first())
-                    .ok_or_else(|| format!("{ctx}: terrain(size=(x, y), cells=(nx, ny), noise=[(frequency, height), ...])"))?;
-                let size = point2(size, &ctx)?;
-                let cells = match kw.get("cells").or_else(|| pos.get(1)) {
-                    Some(v) => point2(v, &ctx)?,
-                    None => (64.0, 64.0),
-                };
                 let noise = match kw.get("noise") {
                     Some(Val::List(layers)) => layers.iter().map(|l| point2(l, &ctx)).collect::<Result<Vec<_>, _>>()?,
                     Some(_) => return Err(format!("{ctx}: noise is a list of (frequency, height) pairs")),
@@ -4459,16 +4452,45 @@ impl<'a> Parser<'a> {
                 };
                 let seed = kw.get("seed").map(|v| v.as_num(&ctx)).transpose()?.unwrap_or(0.0);
                 let heights = kw.get("heights").map(|v| point2(v, &ctx)).transpose()?;
-                let heightmap = match (kw.get("heightmap"), heights) {
-                    (Some(v), Some(heights)) => {
+                let together = || format!("{ctx}: heightmap=\"file.png\" and heights=(black, white) go together");
+                let units = 1.0 / self.scene.unit.meters_per_unit();
+                let heightmap = match kw.get("heightmap") {
+                    Some(v) => {
                         let path = v.as_str(&ctx)?;
                         let fail = |e: String| format!("{ctx}: heightmap '{path}': {e}");
                         let bytes = self.scene.read_asset_bytes(path, sculta_core::terrain::MAX_HEIGHTMAP_BYTES)
                             .map_err(|e| format!("{ctx}: heightmap: {e}"))?;
-                        Some((sculta_core::terrain::HeightMap::decode(&bytes).map_err(fail)?, heights))
+                        let map = sculta_core::terrain::HeightMap::read(&bytes).map_err(fail)?;
+                        // A survey knows its own heights, in metres.
+                        let own = map.survey.as_ref().map(|s| (s.heights.0 * units, s.heights.1 * units));
+                        if let Some(s) = map.survey.as_ref().filter(|s| s.filled > 0) {
+                            let (w, h) = map.points();
+                            self.scene.push_warning(format!(
+                                "{ctx}: '{path}' has no height at {} of its {} points; they are filled in from those around them", s.filled, w * h
+                            ));
+                        }
+                        let heights = heights.or(own).ok_or_else(together)?;
+                        Some((map, heights))
                     }
-                    (None, None) => None,
-                    _ => return Err(format!("{ctx}: heightmap=\"file.png\" and heights=(black, white) go together")),
+                    None if heights.is_some() => return Err(together()),
+                    None => None,
+                };
+                let survey = heightmap.as_ref().and_then(|(map, _)| Some((map.points(), map.survey.as_ref()?.size)));
+                let size = match (kw.get("size").or_else(|| pos.first()), survey) {
+                    (Some(v), _) => point2(v, &ctx)?,
+                    (None, Some((_, Some((x, y))))) => (x * units, y * units),
+                    (None, Some((_, None))) => return Err(format!("{ctx}: the survey does not say how many metres it covers (its positions may be in degrees); give size=(x, y)")),
+                    (None, None) => return Err(format!("{ctx}: terrain(size=(x, y), cells=(nx, ny), noise=[(frequency, height), ...])")),
+                };
+                let cells = match (kw.get("cells").or_else(|| pos.get(1)), survey) {
+                    (Some(v), _) => point2(v, &ctx)?,
+                    // As fine as the survey, or as fine as a terrain may be.
+                    (None, Some(((w, h), _))) => {
+                        let (x, y) = ((w - 1) as f64, (h - 1) as f64);
+                        let less = (sculta_core::terrain::MAX_TERRAIN_CELLS as f64 / (x * y)).sqrt().min(1.0);
+                        ((x * less).floor().max(1.0), (y * less).floor().max(1.0))
+                    }
+                    (None, None) => (64.0, 64.0),
                 };
                 let reach = kw.get("reach").map(|v| v.as_num(&ctx)).transpose()?;
                 let anchor = match kw.get("anchor") {

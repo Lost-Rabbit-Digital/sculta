@@ -16,7 +16,7 @@ sculta-cine = { path = "../sculta-cine" }
 serde_json = "1.0"
 
 [features]
-default = ["recipes", "layers", "cook", "labels"]
+default = ["recipes", "layers", "cook", "labels", "survey"]
 # Cook the .tcgraph recipes named in `mat(texture=)`. Without it, Rust 1.82 is enough.
 recipes = ["sculta-core/recipes", "sculta-cine/recipes"]
 # Bake the images of `layer()` materials. The same applies.
@@ -25,6 +25,8 @@ layers = ["sculta-core/layers"]
 cook = ["sculta-cine/cook"]
 # Text in the shots of `sculta shot`. The same applies.
 labels = ["sculta-cine/labels"]
+# GeoTIFF files in `terrain()`. Needs Rust 1.85.
+survey = ["sculta-core/survey"]
 
 [lints]
 workspace = true

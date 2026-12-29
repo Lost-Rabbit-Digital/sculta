@@ -21,8 +21,11 @@ harfrust = { version = "0.12", optional = true }
 skrifa = { version = "0.44", default-features = false, features = ["std"], optional = true }
 epaint_default_fonts = { version = "0.38", optional = true }
 rayon = { version = "1", optional = true }
+tiff = { version = "0.11", default-features = false, features = ["deflate", "lzw"], optional = true }
 
 [features]
+# Read GeoTIFF surveys in `terrain()`. Needs Rust 1.85.
+survey = ["dep:tiff"]
 # Draw text from a font.
 lettering = ["dep:harfrust", "dep:skrifa", "dep:epaint_default_fonts"]
 # Read the images of textured parts for a game-ready atlas. Off for the WebAssembly build.
