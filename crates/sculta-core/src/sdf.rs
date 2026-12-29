@@ -13,6 +13,8 @@ use smallvec::smallvec;
 
 /// Most grid nodes one field may use (about 100 MB per input at 6 bytes a node).
 pub const MAX_NODES: usize = 16_000_000;
+/// Most grid nodes when the caller has lifted the face limit (about 1 GB of memory while building).
+pub const MAX_NODES_LARGE: usize = 100_000_000;
 /// Most nodes along one axis.
 pub const MAX_AXIS: usize = 640;
 
@@ -46,17 +48,36 @@ impl Grid {
     /// A grid covering `bb` plus `pad` on every side with spacing about `h`. The spacing grows when
     /// the requested one would exceed [`MAX_AXIS`] or [`MAX_NODES`].
     pub fn around(bb: &Aabb, h: f64, pad: f64) -> Grid {
+        Self::around_within(bb, h, pad, MAX_NODES)
+    }
+
+    /// [`Grid::around`] with a chosen node limit. Above [`MAX_NODES`] only the total counts.
+    pub fn around_within(bb: &Aabb, h: f64, pad: f64, max_nodes: usize) -> Grid {
+        let max_axis = if max_nodes > MAX_NODES { usize::MAX } else { MAX_AXIS };
         let size = bb.size();
         let mut h = h.max(1e-5);
         loop {
             let n = |s: f64| ((s + 2.0 * pad) / h).ceil() as usize + 3;
             let (nx, ny, nz) = (n(size.x), n(size.y), n(size.z));
-            if nx.max(ny).max(nz) <= MAX_AXIS && nx.saturating_mul(ny).saturating_mul(nz) <= MAX_NODES {
+            if nx.max(ny).max(nz) <= max_axis && nx.saturating_mul(ny).saturating_mul(nz) <= max_nodes {
                 let origin = bb.min - Vec3::new(pad + h, pad + h, pad + h);
                 return Grid { origin, h, nx, ny, nz };
             }
             h *= 1.15;
         }
+    }
+
+    /// The nodes of this grid within `pad` of `bb`, as a grid of its own, and the index of its first node.
+    fn window(&self, bb: &Aabb, pad: f64) -> (Grid, [usize; 3]) {
+        let span = |lo: f64, hi: f64, orig: f64, n: usize| {
+            let a = (((lo - pad - orig) / self.h).floor() - 1.0).clamp(0.0, (n - 1) as f64) as usize;
+            let b = (((hi + pad - orig) / self.h).ceil() + 1.0).clamp(a as f64, (n - 1) as f64) as usize;
+            (a, b - a + 1)
+        };
+        let (x, nx) = span(bb.min.x, bb.max.x, self.origin.x, self.nx);
+        let (y, ny) = span(bb.min.y, bb.max.y, self.origin.y, self.ny);
+        let (z, nz) = span(bb.min.z, bb.max.z, self.origin.z, self.nz);
+        (Grid { origin: self.pos(x, y, z), h: self.h, nx, ny, nz }, [x, y, z])
     }
 
     pub fn len(&self) -> usize {
@@ -243,7 +264,7 @@ pub fn mesh_field(mesh: &PolyMesh, grid: &Grid, band: f64) -> MeshField {
 }
 
 /// `f(item)` for every item, spread over threads where the platform has them.
-fn par_map<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
+pub(crate) fn par_map<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
     #[cfg(not(target_arch = "wasm32"))]
     {
         let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(items.len()).max(1);
@@ -278,6 +299,9 @@ pub struct SdfReport {
     pub voxel: f64,
     pub nodes: usize,
     pub coarsened: bool,
+    /// Share of the inputs' surface that is thinner than the grid can hold and is missing from the
+    /// result (0 to 1). Only measured for a plain union.
+    pub lost: f64,
 }
 
 /// How [`build`] combines its inputs.
@@ -292,11 +316,13 @@ pub struct SdfSpec<'a> {
     pub round: f64,
     /// Requested voxel size (> 0).
     pub voxel: f64,
+    /// Most grid nodes, usually [`MAX_NODES`]. A bigger model gets larger voxels.
+    pub max_nodes: usize,
 }
 
 /// Build the zero level set of `smax(smin_k(inputs) - offset, clip, round)`.
 pub fn build(spec: &SdfSpec<'_>, op_id: u32) -> Result<(PolyMesh, SdfReport), String> {
-    let SdfSpec { inputs, k, offset, clip, round, voxel } = *spec;
+    let SdfSpec { inputs, k, offset, clip, round, voxel, max_nodes } = *spec;
     for (name, v) in [("k", k), ("round", round), ("voxel_size", voxel)] {
         if !v.is_finite() || v < 0.0 {
             return Err(format!("{name} must be finite and >= 0 (got {v})"));
@@ -327,37 +353,186 @@ pub fn build(spec: &SdfSpec<'_>, op_id: u32) -> Result<(PolyMesh, SdfReport), St
             return Err("the clip region does not overlap the mesh".into());
         }
     }
-    let grid0 = Grid::around(&bb, voxel, grow + 2.0 * voxel);
+    let grid0 = Grid::around_within(&bb, voxel, grow + 2.0 * voxel, max_nodes);
     let h = grid0.h;
     let band = k + offset.abs() + round + 3.0 * h;
-    let grid = Grid::around(&bb, h, grow + 2.0 * h);
-    let fields: Vec<MeshField> = par_map(inputs, |m| mesh_field(m, &grid, band));
+    let grid = Grid::around_within(&bb, h, grow + 2.0 * h, max_nodes);
+    // Each input only fills the part of the grid around it: many small pieces of a big model
+    // would otherwise each need a field the size of the whole.
+    let fields: Vec<PartField> = par_map(inputs, |m| {
+        let (window, first) = grid.window(&m.aabb(), band);
+        PartField { field: mesh_field(m, &window, band), window, first, band }
+    });
     let clip_field = clip.map(|c| mesh_field(c, &grid, band).d);
 
     let n = grid.len();
-    let mut field = vec![0f32; n];
-    for (i, out) in field.iter_mut().enumerate() {
-        let mut acc = f64::from(fields[0].d[i]);
-        for f in &fields[1..] {
-            acc = smin(acc, f64::from(f.d[i]), k);
+    let mut field = vec![band as f32; n];
+    for f in &fields {
+        let (w, [x0, y0, z0]) = (&f.window, f.first);
+        for z in 0..w.nz {
+            for y in 0..w.ny {
+                let (from, to) = (w.idx(0, y, z), grid.idx(x0, y0 + y, z0 + z));
+                for x in 0..w.nx {
+                    let v = &mut field[to + x];
+                    *v = smin(f64::from(*v), f64::from(f.field.d[from + x]), k) as f32;
+                }
+            }
         }
-        acc -= offset;
-        if let Some(c) = &clip_field {
-            acc = smax(acc, f64::from(c[i]), round);
+    }
+    if offset != 0.0 || clip_field.is_some() {
+        for (i, out) in field.iter_mut().enumerate() {
+            let mut acc = f64::from(*out) - offset;
+            if let Some(c) = &clip_field {
+                acc = smax(acc, f64::from(c[i]), round);
+            }
+            *out = acc as f32;
         }
-        *out = acc as f32;
+    }
+    let lost = if offset >= 0.0 && clip.is_none() { lost_share(inputs, &grid, &field) } else { 0.0 };
+    if offset >= 0.0 && clip.is_none() {
+        drop_specks(&grid, &mut field);
     }
     let mut out = surface(&grid, &mut field, op_id, "sdf")?;
-    assign_materials(&mut out, inputs, &fields, &grid);
+    assign_materials(&mut out, inputs, &fields);
     out.smooth_angle_deg = inputs.iter().find_map(|m| m.smooth_angle_deg).or(Some(75.0));
     out.weighted_normals = inputs.iter().any(|m| m.weighted_normals);
-    let report = SdfReport { voxel: h, nodes: n, coarsened: h > voxel * 1.0001 };
+    let report = SdfReport { voxel: h, nodes: n, coarsened: h > voxel * 1.0001, lost };
     Ok((out, report))
+}
+
+/// The field of one input on its own part of the shared grid.
+struct PartField {
+    field: MeshField,
+    window: Grid,
+    /// Index of the window's first node in the shared grid.
+    first: [usize; 3],
+    band: f64,
+}
+
+impl PartField {
+    /// Signed distance at `p` and the material slot there. Outside the window it is the full band.
+    fn at(&self, p: Vec3) -> (f64, usize) {
+        let w = &self.window;
+        let g = (p - w.origin) * (1.0 / w.h);
+        let within = |v: f64, n: usize| v >= 0.0 && v <= (n - 1) as f64;
+        let mat = self.field.mat[w.nearest(p)] as usize;
+        if within(g.x, w.nx) && within(g.y, w.ny) && within(g.z, w.nz) {
+            (w.sample(&self.field.d, p), mat)
+        } else {
+            (self.band, mat)
+        }
+    }
+}
+
+/// Remove crumbs and fill pinholes of a few nodes. A wall about as thin as a voxel breaks up into
+/// them, and they are too small to be a shape. Nothing changes when there is nothing bigger.
+fn drop_specks(grid: &Grid, field: &mut [f32]) {
+    const MOST: usize = 27;
+    const SMALL: u8 = 1;
+    const BIG: u8 = 2;
+    let (row, layer) = (grid.nx, grid.nx * grid.ny);
+    let n = field.len();
+    let mut seen = vec![0u8; n];
+    let mut specks: Vec<usize> = Vec::new();
+    let mut big_inside = false;
+    let mut group: Vec<usize> = Vec::with_capacity(MOST + 8);
+    for seed in 0..n {
+        if seen[seed] != 0 {
+            continue;
+        }
+        let inside = field[seed] < 0.0;
+        group.clear();
+        group.push(seed);
+        seen[seed] = SMALL;
+        let (mut next, mut big) = (0, false);
+        while next < group.len() && !big {
+            let i = group[next];
+            next += 1;
+            let (x, y) = (i % row, (i / row) % grid.ny);
+            let around = [
+                (x > 0).then(|| i - 1),
+                (x + 1 < grid.nx).then(|| i + 1),
+                (y > 0).then(|| i - row),
+                (y + 1 < grid.ny).then(|| i + row),
+                (i >= layer).then(|| i - layer),
+                (i + layer < n).then(|| i + layer),
+            ];
+            for j in around.into_iter().flatten() {
+                if (field[j] < 0.0) != inside || seen[j] == SMALL {
+                    continue;
+                }
+                if seen[j] == BIG {
+                    big = true;
+                    break;
+                }
+                seen[j] = SMALL;
+                group.push(j);
+            }
+            big |= group.len() > MOST;
+        }
+        if big {
+            for &i in &group {
+                seen[i] = BIG;
+            }
+            big_inside |= inside;
+        } else {
+            specks.extend_from_slice(&group);
+        }
+    }
+    if big_inside {
+        let tiny = (1e-4 * grid.h) as f32;
+        for i in specks {
+            field[i] = if field[i] < 0.0 { tiny } else { -tiny };
+        }
+    }
+}
+
+/// Share of the inputs' area where the grid has no inside node next to the surface. A surface
+/// through a cell always has corners on both sides, unless the piece is thinner than the cell.
+fn lost_share(inputs: &[PolyMesh], grid: &Grid, field: &[f32]) -> f64 {
+    let (mut all, mut lost) = (0.0, 0.0);
+    for m in inputs {
+        for fi in 0..m.faces.len() {
+            for t in m.triangulate_face(fi) {
+                let [a, b, c] = t.map(|v| m.verts[v]);
+                let across = (b - a).cross(c - a);
+                let area = across.len() * 0.5;
+                if area <= 0.0 {
+                    continue;
+                }
+                // Just under the surface, so a face lying in a plane of nodes looks at the cell inside.
+                let a = a - across.normalized() * (0.1 * grid.h);
+                let (b, c) = (b - m.verts[t[0]] + a, c - m.verts[t[0]] + a);
+                let n = ((area.sqrt() / (2.0 * grid.h)).ceil() as usize).clamp(1, 16);
+                let mut out = 0usize;
+                for i in 0..n {
+                    for j in 0..n {
+                        // Even samples of a square, folded onto the triangle.
+                        let (mut u, mut v) = ((i as f64 + 0.5) / n as f64, (j as f64 + 0.25) / n as f64);
+                        if u + v > 1.0 {
+                            (u, v) = (1.0 - u, 1.0 - v);
+                        }
+                        let p = a + (b - a) * u + (c - a) * v;
+                        let g = (p - grid.origin) * (1.0 / grid.h);
+                        let (x, y, z) = (g.x as usize, g.y as usize, g.z as usize);
+                        if x + 1 >= grid.nx || y + 1 >= grid.ny || z + 1 >= grid.nz {
+                            continue;
+                        }
+                        let empty = (0..8).all(|c| field[grid.idx(x + (c & 1), y + ((c >> 1) & 1), z + (c >> 2))] >= 0.0);
+                        out += usize::from(empty);
+                    }
+                }
+                all += area;
+                lost += area * out as f64 / (n * n) as f64;
+            }
+        }
+    }
+    if all > 0.0 { lost / all } else { 0.0 }
 }
 
 /// Each face gets the material of the input whose surface it lies closest to (the smallest
 /// signed distance at its centroid), and of that input's nearest face.
-fn assign_materials(out: &mut PolyMesh, inputs: &[PolyMesh], fields: &[MeshField], grid: &Grid) {
+fn assign_materials(out: &mut PolyMesh, inputs: &[PolyMesh], fields: &[PartField]) {
     if inputs.iter().all(|m| m.materials.is_empty()) {
         out.materials.clear();
         return;
@@ -387,11 +562,11 @@ fn assign_materials(out: &mut PolyMesh, inputs: &[PolyMesh], fields: &[MeshField
     let nslots = mats.len();
     let group_dist = |p: Vec3| -> Vec<f64> {
         let mut d = vec![f64::INFINITY; nslots];
-        let node = grid.nearest(p);
         for (i, f) in fields.iter().enumerate() {
             let table = &remap[i];
-            let slot = table.get(f.mat[node] as usize).or(table.first()).copied().unwrap_or(0) as usize;
-            d[slot] = d[slot].min(grid.sample(&f.d, p));
+            let (dist, mat) = f.at(p);
+            let slot = table.get(mat).or(table.first()).copied().unwrap_or(0) as usize;
+            d[slot] = d[slot].min(dist);
         }
         d
     };
@@ -513,6 +688,7 @@ pub fn surface(grid: &Grid, field: &mut [f32], op_id: u32, tag: &str) -> Result<
     const EDGES: [(usize, usize); 12] =
         [(0, 1), (2, 3), (4, 5), (6, 7), (0, 2), (1, 3), (4, 6), (5, 7), (0, 4), (1, 5), (2, 6), (3, 7)];
     let mut out = PolyMesh::new();
+    let mut centres: Vec<Vec3> = Vec::new();
     let mut cell_vert = vec![u32::MAX; nx * ny * nz];
     for z in 0..nz - 1 {
         for y in 0..ny - 1 {
@@ -540,6 +716,7 @@ pub fn surface(grid: &Grid, field: &mut [f32], op_id: u32, tag: &str) -> Result<
                     sum += pa + (pb - pa) * t;
                     cnt += 1.0;
                 }
+                centres.push(grid.pos(x, y, z) + Vec3::splat(0.5 * h));
                 cell_vert[idx(x, y, z)] = out.add_vert(sum / cnt) as u32;
             }
         }
@@ -599,8 +776,50 @@ pub fn surface(grid: &Grid, field: &mut [f32], op_id: u32, tag: &str) -> Result<
             *v = start + moved.normalized() * limit;
         }
     }
+    untangle(&mut out, &centres, h);
     out.ensure_outward_winding();
     Ok(out)
+}
+
+/// Where the shape is thinner than a cell, vertices pulled onto the surface can pass each other.
+/// Move the vertices of such faces back towards the middle of their own cells until nothing
+/// crosses. With every vertex in the middle the faces are squares of the grid, which never cross,
+/// so this always ends.
+fn untangle(out: &mut PolyMesh, centres: &[Vec3], h: f64) {
+    const ROUNDS: usize = 40;
+    let mut tries = vec![0u8; centres.len()];
+    let mut check: Option<Vec<bool>> = None;
+    for round in 0..ROUNDS {
+        let bad = crate::boolean::self_intersecting_faces(out, check.as_deref());
+        if bad.is_empty() {
+            // Every pair was just looked at: the strict check need not do it again.
+            out.add_certificates(true, false);
+            return;
+        }
+        let mut moved = vec![false; centres.len()];
+        for fi in bad {
+            for &v in &out.faces[fi].verts {
+                moved[v] = true;
+            }
+        }
+        for (v, _) in moved.iter().enumerate().filter(|(_, m)| **m) {
+            let off = out.verts[v] - centres[v];
+            tries[v] = tries[v].saturating_add(1);
+            out.verts[v] = match tries[v] {
+                // Inside its own cell first, then half as far from the middle each time.
+                1 => {
+                    let lim = 0.48 * h;
+                    centres[v] + Vec3::new(off.x.clamp(-lim, lim), off.y.clamp(-lim, lim), off.z.clamp(-lim, lim))
+                }
+                2..=4 => centres[v] + off * 0.5,
+                _ => centres[v],
+            };
+        }
+        if round + 2 == ROUNDS {
+            out.verts.copy_from_slice(centres);
+        }
+        check = Some(out.faces.iter().map(|f| f.verts.iter().any(|&v| moved[v])).collect());
+    }
 }
 
 #[cfg(test)]
@@ -652,7 +871,7 @@ mod tests {
     fn blend_is_watertight_and_fills_the_join() {
         let a = sphere_at(0.3, Vec3::new(-0.25, 0.0, 0.0));
         let b = sphere_at(0.3, Vec3::new(0.25, 0.0, 0.0));
-        let spec = |k| SdfSpec { inputs: &[], k, offset: 0.0, clip: None, round: 0.0, voxel: 0.02 };
+        let spec = |k| SdfSpec { inputs: &[], k, offset: 0.0, clip: None, round: 0.0, voxel: 0.02, max_nodes: MAX_NODES };
         let inputs = [a, b];
         let hard = build(&SdfSpec { inputs: &inputs, ..spec(0.0) }, 7).expect("hard union");
         let soft = build(&SdfSpec { inputs: &inputs, ..spec(0.15) }, 7).expect("smooth union");
@@ -674,7 +893,7 @@ mod tests {
         let mut b = sphere_at(0.3, Vec3::new(0.0, 0.0, 0.3));
         b.assign_material(Material { name: "skin".into(), ..Material::default() }, None);
         let inputs = [a, b];
-        let (m, _) = build(&SdfSpec { inputs: &inputs, k: 0.1, offset: 0.0, clip: None, round: 0.0, voxel: 0.02 }, 1)
+        let (m, _) = build(&SdfSpec { inputs: &inputs, k: 0.1, offset: 0.0, clip: None, round: 0.0, voxel: 0.02, max_nodes: MAX_NODES }, 1)
             .expect("blend");
         let names: Vec<&str> = m.materials.iter().map(|x| x.name.as_str()).collect();
         assert_eq!(names, ["shirt", "skin"]);
@@ -691,7 +910,7 @@ mod tests {
         let body = make_box(0.4, 0.4, 0.4, 1);
         let inputs = [body];
         let (grown, _) =
-            build(&SdfSpec { inputs: &inputs, k: 0.0, offset: 0.05, clip: None, round: 0.0, voxel: 0.01 }, 1)
+            build(&SdfSpec { inputs: &inputs, k: 0.0, offset: 0.05, clip: None, round: 0.0, voxel: 0.01, max_nodes: MAX_NODES }, 1)
                 .expect("offset");
         closed(&grown);
         let bb = grown.aabb();
@@ -699,7 +918,7 @@ mod tests {
         let mut region = make_box(1.0, 1.0, 0.3, 1);
         region.translate(Vec3::new(0.0, 0.0, 0.2));
         let (shirt, _) = build(
-            &SdfSpec { inputs: &inputs, k: 0.0, offset: 0.03, clip: Some(&region), round: 0.02, voxel: 0.01 },
+            &SdfSpec { inputs: &inputs, k: 0.0, offset: 0.03, clip: Some(&region), round: 0.02, voxel: 0.01, max_nodes: MAX_NODES },
             1,
         )
         .expect("clipped");
@@ -714,5 +933,78 @@ mod tests {
         let bb = Aabb { min: Vec3::ZERO, max: Vec3::new(100.0, 100.0, 100.0) };
         let g = Grid::around(&bb, 0.001, 0.0);
         assert!(g.len() <= MAX_NODES && g.nx <= MAX_AXIS);
+    }
+    #[test]
+    fn walls_thinner_than_a_voxel_never_cross() {
+        // Tilted fins, crossing plates and cones that end in a point, at many voxel sizes.
+        for step in 0..12 {
+            let voxel = 0.05 + 0.013 * f64::from(step);
+            let mut inputs = Vec::new();
+            for i in 0..6 {
+                let mut fin = make_box(1.6, 0.04 + 0.01 * f64::from(i), 1.2, 1);
+                fin.rotate_deg(9.0 * f64::from(i), 0.0, 31.0 * f64::from(i));
+                inputs.push(fin);
+            }
+            let spec =
+                SdfSpec { inputs: &inputs, k: 0.001, offset: 0.0, clip: None, round: 0.0, voxel, max_nodes: MAX_NODES };
+            let (m, _) = build(&spec, 1).expect("fins");
+            closed(&m);
+            assert!(!crate::boolean::has_self_intersections(&m), "faces cross at voxel {voxel}");
+        }
+    }
+
+    #[test]
+    fn reports_what_was_too_thin_for_the_grid() {
+        let mut plate = make_box(2.0, 2.0, 0.01, 1);
+        plate.translate(Vec3::new(0.0, 0.0, 0.713));
+        let inputs = [make_box(1.0, 1.0, 1.0, 1), plate];
+        let lost = |voxel| {
+            let spec =
+                SdfSpec { inputs: &inputs, k: 0.0, offset: 0.0, clip: None, round: 0.0, voxel, max_nodes: MAX_NODES };
+            build(&spec, 1).expect("builds").1.lost
+        };
+        assert!(lost(0.1) > 0.3, "{}", lost(0.1));
+        let spec = SdfSpec {
+            inputs: &inputs[..1],
+            k: 0.0,
+            offset: 0.0,
+            clip: None,
+            round: 0.0,
+            voxel: 0.1,
+            max_nodes: MAX_NODES,
+        };
+        assert!(build(&spec, 1).expect("box").1.lost < 0.02);
+    }
+
+    #[test]
+    fn crumbs_go_and_small_shapes_stay() {
+        // A sheet about as thin as a voxel, tilted against the grid, breaks up at its edge.
+        let mut sheet = make_box(3.0, 3.0, 0.045, 1);
+        sheet.rotate_deg(4.0, 7.0, 0.0);
+        let inputs = [make_box(1.0, 1.0, 1.0, 1), sheet];
+        let shells = |inputs: &[PolyMesh]| {
+            let spec =
+                SdfSpec { inputs, k: 0.0, offset: 0.0, clip: None, round: 0.0, voxel: 0.05, max_nodes: MAX_NODES };
+            let (m, _) = build(&spec, 1).expect("builds");
+            closed(&m);
+            MeshInvariants::compute(&m).components
+        };
+        assert!(shells(&inputs) < 40, "{} shells", shells(&inputs));
+        assert_eq!(shells(&[make_box(1.0, 1.0, 1.0, 1), sphere_at(0.12, Vec3::new(1.0, 0.0, 0.0))]), 2);
+        assert_eq!(shells(&[sphere_at(0.08, Vec3::ZERO)]), 1);
+    }
+
+    #[test]
+    fn small_pieces_far_apart_match_a_single_build() {
+        let near = [sphere_at(0.2, Vec3::ZERO)];
+        let far = [sphere_at(0.2, Vec3::ZERO), sphere_at(0.2, Vec3::new(3.0, 1.0, 0.5))];
+        let vol = |inputs: &[PolyMesh]| {
+            let spec =
+                SdfSpec { inputs, k: 0.05, offset: 0.0, clip: None, round: 0.0, voxel: 0.02, max_nodes: MAX_NODES };
+            let (m, _) = build(&spec, 1).expect("spheres");
+            closed(&m);
+            m.signed_volume()
+        };
+        assert!((vol(&far) - 2.0 * vol(&near)).abs() < 0.002);
     }
 }

@@ -1706,7 +1706,7 @@ impl Scene {
         }
         if self.max_faces_per_part > 0 && mesh.faces.len() > self.max_faces_per_part {
             return Err(SceneError::OpFailed(format!(
-                "part '{name}' has {} faces, exceeding safety budget ({})",
+                "part '{name}' has {} faces, exceeding safety budget ({}); simplify it or raise the limit (sculta eval --max-faces N)",
                 mesh.faces.len(),
                 self.max_faces_per_part
             )));
@@ -2072,7 +2072,7 @@ impl Scene {
         }
         if self.max_faces_per_part > 0 && proto.faces.len() > self.max_faces_per_part {
             return Err(SceneError::OpFailed(format!(
-                "instance prototype '{name}' has {} faces, exceeding safety budget ({})",
+                "instance prototype '{name}' has {} faces, exceeding safety budget ({}); simplify it or raise the limit (sculta eval --max-faces N)",
                 proto.faces.len(),
                 self.max_faces_per_part
             )));

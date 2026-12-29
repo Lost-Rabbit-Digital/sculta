@@ -52,6 +52,7 @@ Run `sculta spec` for the language reference.
 | `--allow-import-dir <DIR>`, `--fs-root <DIR>` | None | Yes | No | Folder that `load()` / `import()` may read from (`--fs-root .` loads a file from the current folder). |
 | `--max-statements <N>` | `4096` | Yes | No | Script statement limit; `0` = no limit. Exceeding it exits `1`. |
 | `--max-macro-calls <N>` | `2048` | Yes | No | Total macro-call limit; `0` = no limit. |
+| `--max-faces <N>` | `200000` | Yes | No | Face limit for each part; `0` = no limit. Above the default, `blend` and `offset` may also use a grid of 100 million nodes instead of 16 million (about 1 GB of memory). |
 | `--rig <rig.json>` | Script's own rig | Yes | No | Rig JSON that replaces the rig defined in the script. Pose options draw a PNG; see [Pose, rig and clip rendering](#pose-rig-and-clip-rendering). |
 | `--pose <NAME\|FILE[,..]>`, `--time <T[,..]>`, `--frames <N>`, `--cols <N>`, `--frame-to <rest\|union\|BOX>` | see section | Yes | No | Posed PNG renders (need `--render` / `--out` with a `.png` path). Only `eval` and `render`; rejected by `lint` and `draw`. |
 | `--rigged` | Disabled | Yes | No | `eval` only. Write a skinned `.glb` (implies `--scene`). See [Pose, rig and clip rendering](#pose-rig-and-clip-rendering). |
@@ -332,7 +333,7 @@ Use [`sculta-print check part.sculta`](../../contribute/sculta-print.md) to chec
 | CLI `--unit` / `-u` flag | Yes | Yes | Sets initial unit before evaluating the script. |
 | CLI `--view` single-angle PNG flag | Yes | Yes | Both CLIs support `quad`, `front`, `back`, `right`, `left`, `top`, `iso`. Native also accepts `uv`. |
 | `inspect`, `shot`, `sprite`, `--camera`, `--rig`, `--pose`, `--time`, `--frames`, `--cols`, `--frame-to`, `--rigged`, `--game-ready`, `--external-textures`, `--bone-names` | Yes | No | Native only (`bin/sculta.mjs` rejects these flags). |
-| `--profile`, `--no-fs`, `--allow-import-dir` / `--fs-root`, `--max-statements`, `--max-macro-calls`, `--report-disjoint`, `--contact-tolerance` | Yes | No | Native only. The npm CLI rejects these as unknown flags. |
+| `--profile`, `--no-fs`, `--allow-import-dir` / `--fs-root`, `--max-statements`, `--max-macro-calls`, `--max-faces`, `--report-disjoint`, `--contact-tolerance` | Yes | No | Native only. The npm CLI rejects these as unknown flags. |
 | `.glb`, `.step`, `.3mf`, `.stl`, `.obj`, `.png`, `.svg` | Yes | Yes | Identical exporters and software rasterizer. |
 | `.blend` stock-Blender bridge export | Yes | Yes (Node CLI/MCP) | Uses local Blender (`BLENDER_BIN` or `blender` on `PATH`). |
 | Built-in `mcp` subcommand | Separate binary (`sculta-mcp`) | Yes (`sculta mcp`) | Native builds separate `sculta` and `sculta-mcp` binaries. |

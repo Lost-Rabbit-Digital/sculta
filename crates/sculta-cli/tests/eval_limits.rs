@@ -47,3 +47,26 @@ fn macro_call_limit_can_be_raised() {
 fn limit_flags_need_a_whole_number() {
     assert_eq!(eval(&["--max-statements", "lots"], "a = box(1, 1, 1)\n").0, Some(2));
 }
+
+#[test]
+fn face_limit_can_be_raised_or_lowered() {
+    let script = "a = icosphere(1, subdiv=5) | array(12, (3, 0, 0))\n";
+    let (code, text) = eval(&[], script);
+    assert_eq!(code, Some(1));
+    assert!(text.contains("face limit"), "{text}");
+    assert_eq!(eval(&["--max-faces", "300000"], script).0, Some(0));
+    assert_eq!(eval(&["--max-faces", "0"], script).0, Some(0));
+    let (_, text) = eval(&["--max-faces", "10"], "a = sphere(1)\n");
+    assert!(text.contains("--max-faces"), "the message names the flag: {text}");
+}
+
+#[test]
+fn blend_joins_walls_thinner_than_a_voxel() {
+    for voxel in ["0.1", "0.08", "0.06"] {
+        let script = format!("a = blend([box(2,2,0.05), box(2,0.05,2)], k=0.001, voxel_size={voxel})\n");
+        let (code, text) = eval(&["--strict"], &script);
+        assert_eq!(code, Some(0), "voxel {voxel}: {text}");
+    }
+    let (_, text) = eval(&[], "a = blend([box(1,1,1), box(3,3,0.01,at=(0,0,0.713))], k=0.001, voxel_size=0.1)\n");
+    assert!(text.contains("thinner than the voxels"), "{text}");
+}
