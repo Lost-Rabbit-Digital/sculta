@@ -1,10 +1,10 @@
 //! From TextureCraft at b7ce09a (`crates/paint/src/text.rs`), MIT OR Apache-2.0
 //! (`vendor/texturecraft/LICENSE-MIT`, `LICENSE-APACHE`). Changed here: it also returns the height
-//! of a capital letter.
+//! of a capital letter, and lines of text can line up on a side.
 //!
 //! Text as a coverage image, for decals: each line shaped with harfrust
 //! (kerning, ligatures, joined scripts), drawn from the font's outlines (skrifa) and filled with
-//! a non-zero scanline rasterizer, lines centered.
+//! a non-zero scanline rasterizer, lines centered on request.
 
 use harfrust::{FontRef, ShapeOptions, ShaperData, UnicodeBuffer};
 use skrifa::MetadataProvider;
@@ -35,7 +35,7 @@ type Placed = (u32, f32, f32);
 
 /// Coverage 0..=255 per texel, rows top to bottom.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct TextImage {
+pub struct TextImage {
     pub width: u32,
     pub height: u32,
     /// Texels a capital letter is high.
@@ -43,9 +43,15 @@ pub(crate) struct TextImage {
     pub coverage: Vec<u8>,
 }
 
+/// Draw `text` in the built-in font, `px` texels per em; see [`render_text`] for `align`.
+pub fn text_image(text: &str, px: f32, align: f32) -> Result<TextImage, String> {
+    render_text(FONT, 0, text, px, align)
+}
+
 /// Draw `text` (one or more lines) with face `index` of `font` at `px` texels per em, cropped to
-/// the ink with a margin of a tenth of an em.
-pub(crate) fn render_text(font: &[u8], index: u32, text: &str, px: f32) -> Result<TextImage, String> {
+/// the ink with a margin of a tenth of an em. Lines line up on the left at `align` 0, in the middle
+/// at 0.5 and on the right at 1.
+pub(crate) fn render_text(font: &[u8], index: u32, text: &str, px: f32, align: f32) -> Result<TextImage, String> {
     const INK_MARGIN_EM: f32 = 0.1;
 
     let text = text.trim_end();
@@ -82,7 +88,7 @@ pub(crate) fn render_text(font: &[u8], index: u32, text: &str, px: f32) -> Resul
     let outlines = font.outline_glyphs();
     let mut pen = Edges { scale: px / upem, ..Edges::default() };
     for (row, (line_width, glyphs)) in lines.into_iter().enumerate() {
-        let left = (widest - line_width) * 0.5;
+        let left = (widest - line_width) * align;
         for (id, x, y) in glyphs {
             let Some(glyph) = outlines.get(skrifa::GlyphId::new(id)) else { continue };
             pen.origin = ((left + x) * pen.scale, (line * row as f32 - y) * pen.scale);
@@ -278,9 +284,9 @@ mod tests {
     #[test]
     fn text_is_laid_out_and_filled() {
         let font = FONT;
-        let one = render_text(font, 0, "H", 64.0).unwrap();
-        let two = render_text(font, 0, "HH", 64.0).unwrap();
-        let lines = render_text(font, 0, "H\nH", 64.0).unwrap();
+        let one = render_text(font, 0, "H", 64.0, 0.5).unwrap();
+        let two = render_text(font, 0, "HH", 64.0, 0.5).unwrap();
+        let lines = render_text(font, 0, "H\nH", 64.0, 0.5).unwrap();
 
         assert!(two.width > one.width && two.height == one.height);
         assert!(lines.height > one.height && lines.width == one.width, "lines stack");
@@ -296,14 +302,14 @@ mod tests {
     #[test]
     fn large_layouts_are_drawn_in_full() {
         let font = FONT;
-        let half = render_text(font, 0, &"W".repeat(8), MAX_TEXELS_PER_EM / 2.0).unwrap();
-        let full = render_text(font, 0, &"W".repeat(8), MAX_TEXELS_PER_EM).unwrap();
+        let half = render_text(font, 0, &"W".repeat(8), MAX_TEXELS_PER_EM / 2.0, 0.5).unwrap();
+        let full = render_text(font, 0, &"W".repeat(8), MAX_TEXELS_PER_EM, 0.5).unwrap();
 
         // Twice the size gives twice the image; it is not scaled down to a side limit
         assert!(full.width * 10 >= half.width * 19 && full.height * 10 >= half.height * 19);
 
-        let few = render_text(font, 0, &"x".repeat(1000), MIN_TEXELS_PER_EM).unwrap();
-        let many = render_text(font, 0, &"x".repeat(2000), MIN_TEXELS_PER_EM).unwrap();
+        let few = render_text(font, 0, &"x".repeat(1000), MIN_TEXELS_PER_EM, 0.5).unwrap();
+        let many = render_text(font, 0, &"x".repeat(2000), MIN_TEXELS_PER_EM, 0.5).unwrap();
 
         assert!(many.width * 10 >= few.width * 19, "a long text is not cut short");
     }
@@ -316,7 +322,7 @@ mod tests {
 
     #[test]
     fn bad_input_is_an_error() {
-        assert!(render_text(b"not a font", 0, "Hi", 64.0).is_err());
-        assert!(render_text(b"", 0, "   ", 64.0).is_err());
+        assert!(render_text(b"not a font", 0, "Hi", 64.0, 0.5).is_err());
+        assert!(render_text(b"", 0, "   ", 64.0, 0.5).is_err());
     }
 }

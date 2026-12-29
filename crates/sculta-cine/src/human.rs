@@ -371,7 +371,7 @@ fn material(name: String, path: Option<&Path>, looks: &str) -> Result<Mat, Strin
         relief: None,
         tiles: Vec::new(),
         fade: None,
-        wear: None,
+        wear: None, contours: None,
         alpha_mode: crate::AlphaMode::Opaque,
         transmission: 0.0,
         ior: 1.5,

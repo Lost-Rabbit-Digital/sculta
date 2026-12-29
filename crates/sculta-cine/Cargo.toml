@@ -16,6 +16,8 @@ texturecraft-texel = { path = "../../vendor/texturecraft/crates/texel", optional
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "hdr"] }
 
 [features]
+# Text in `labels`. Needs the Rust version of the font crates.
+labels = ["sculta-core/lettering"]
 # Texture recipes named in `tiles`. Needs the Rust version of sculta-texture.
 recipes = ["sculta-core/recipes"]
 # Bake a shot's materials into a model's images. Needs the Rust version of vendor/texturecraft.

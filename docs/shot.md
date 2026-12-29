@@ -310,6 +310,37 @@ Lens and film effects, all off by default and each constant or keyed:
 
 `ao` and focus are screen-space: translucent materials cast no occlusion and are blurred with what is behind them.
 
+## Lines, contours and labels
+
+For technical pictures: edges, frames and waterlines of a set width, depth lines on a seabed, and text.
+
+```json
+"lines": [
+  {"edges": "hull", "width": 3, "color": [0.05, 0.1, 0.2], "hidden": 0.15},
+  {"section": {"of": "hull", "axis": "x", "every": 0.75}, "width": 1.5, "draw": [[0, 0], [30, 1]]},
+  {"section": {"of": "hull", "axis": "z", "at": [-0.5], "space": "world"}, "width": 4, "color": [0.9, 0.2, 0.1]},
+  {"points": [[-6, -2.4, 0], [6, -2.4, 0]], "group": "ship", "dash": [14, 8]}],
+"labels": [
+  {"text": "Waterline", "at": [5.5, 0, -0.5], "group": "ship", "offset": [70, 60], "leader": 2},
+  {"text": "Length  12.0 m\nBeam     3.2 m", "screen": [0.03, 0.05], "background": [1, 1, 1]}],
+"materials": {"seabed": {"contours": {"every": 0.5, "width": 1.2, "color": [0.95, 0.97, 1]}}}
+```
+
+Lines and labels are drawn over the finished picture: glow, tone mapping, blur and grain leave them as they are, and `color` is exactly the display sRGB given. Widths are in pixels of the frame, so a shot rendered at twice the size needs twice the width. In motion blur they stand where the frame's own time has them. `sculta shot --cook` leaves them out.
+
+| Field | Meaning |
+|---|---|
+| `lines[].edges` | Draw the edges of every part whose name starts with this (`""` for all): where faces meet at more than `angle` degrees (30), open borders and, unless `"outline": false`, where a rounded surface turns away from the camera. |
+| `lines[].section` | Draw where parts whose name starts with `of` cross planes across `axis`: `at` a list of places or `every` so many metres. With `"space": "object"` (the default) the planes move with the model, like the frames of a hull; with `"world"` they stand still, like a waterline. |
+| `lines[].points` | Draw a path through these points, in the space of `group` if there is one; `"closed": true` joins its ends. |
+| `width`, `color`, `alpha`, `draw` | Pixels wide (2), display sRGB (black), opacity (1) and how much of each line's length is drawn (1), each constant or keyed. Edges and sections also fade with their part's group. |
+| `dash` | `[drawn, left out]` in pixels. |
+| `hidden` | What is left of the opacity behind an opaque surface: 0 (the default) hides it, 1 draws it in front of everything. |
+| `labels[].at` / `screen` | Fix the text to a point (constant or keyed, in the space of `group`), or to a place in the picture from `[0, 0]` at the top left to `[1, 1]`. |
+| `labels[].offset`, `leader` | Pixels right and down from the point to the near side of the text, and the width of a line between them (0, none). |
+| `size`, `color`, `alpha`, `align`, `background`, `hidden` | Pixels per em (28); display sRGB; opacity; how lines of text line up (`left`, `center`, `right`); the colour of a box behind it; and the opacity left when a surface is in front of the point (1). The font, Hack, has even widths, so tables line up with spaces. |
+| `materials.NAME.contours` | Lines on the surface `every` so many metres along `axis` (`"z"`), counted `from` a height (0). They are worked out per pixel, so they stay sharp at any size. `width` is in pixels (1.5), every `bold_every`th line (5, 0 for none) is `bold_width` wide (twice `width`), and `color` is display sRGB. `strength` (1) may be keyed to fade them. `"space": "object"` counts from the model's own origin. Light falls on them as on paint. Where they would crowd closer than about twice their width they fade out. |
+
 ## Low-poly style
 
 `"style": "lowpoly"` or `--lowpoly` lights a shot for chunky flat-coloured models: warm sun, cool shade, contact

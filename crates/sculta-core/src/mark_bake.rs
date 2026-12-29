@@ -153,7 +153,7 @@ fn stamp(layer: &Layer, art: &Art, places: &[Place], texels: &Texels) -> Result<
             (Ready::Image(Pyramid::new(w, h, pixels.collect())), grow, None)
         }
         Art::Text { text, font } => {
-            let drawn = render_text(font.as_deref().unwrap_or(FONT), 0, text, TEXT_PX)?;
+            let drawn = render_text(font.as_deref().unwrap_or(FONT), 0, text, TEXT_PX, 0.5)?;
             let (w, h) = (drawn.width as usize, drawn.height as usize);
             let capital = f64::from(drawn.capital);
             let pixels = drawn.coverage.iter().map(|c| [f32::from(*c) / 255.0; 4]).collect();
