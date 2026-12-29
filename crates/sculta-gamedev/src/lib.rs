@@ -20,6 +20,7 @@ pub mod qem_policy;
 pub mod rigged;
 pub mod sdf_ao;
 pub mod sidecar;
+pub mod texture_layout;
 pub mod textures;
 pub mod trim;
 pub mod uv_policy;
@@ -57,6 +58,7 @@ pub use sidecar::{
     split_kit_scene, AssetManifest, BatchItemResult, BatchOptions, BatchReport, ManifestSocket,
     SplitKitOptions, SplitKitReport, SplitPartResult,
 };
+pub use texture_layout::unity_metallic_smoothness;
 pub use textures::TextureSet;
 pub use trim::{project_trim_sheet_uv0, TrimSheetLayout, TrimSheetReport, TrimStrip};
 pub use uvs::{

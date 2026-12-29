@@ -14,6 +14,7 @@ use sculta_gamedev::{
     split_kit_scene, AoMode, BakeOptions, BatchOptions, ColliderKind, CompileOptions, GameEngine,
     LoadedGameInput, LodOptions, MaterialVariant, PivotMode, QaOptions, QaStatus, SocketSpec,
     SplitKitOptions, TrimSheetLayout, Uv0Mode, DEFAULT_FWN_POWER, DEFAULT_MAX_HULL_VERTS,
+    unity_metallic_smoothness,
 };
 use serde_json::json;
 use std::path::{Path, PathBuf};
@@ -44,6 +45,7 @@ fn print_help() {
          \x20   --weighted-normal-power <p>                FWN area exponent (default: 2.0)\n\
          \x20   --texture <mat=folder>                     Embed basecolor/normal/orm PNGs on mat (repeatable)\n\
          \x20   --external-textures                        Save images beside the .glb, so models that share one share its file\n\
+         \x20   --texture-layout <unity>                   Also write <name>_metallic_smoothness.png (R metal, G occlusion, B 0, A smoothness) for Unity's Standard shader\n\
          \x20   --variant <Name=mat:r,g,b[:m[:r]];...>     Add KHR_materials_variants finish/theme (repeatable)\n\
          \x20   --box-uv <meters>                          Replace every UV0 with a world-scale box projection (default: keep the model's UVs; 1.0 for faces without)\n\
          \x20   --uv1 / --no-uv1                           Generate lightmap TEXCOORD_1\n\
@@ -323,6 +325,7 @@ fn run_compile(args: &[String]) -> ExitCode {
     let mut texture_sets: Vec<TextureSet> = Vec::new();
     let mut no_vcache = false;
     let mut external_textures = false;
+    let mut texture_layout_unity = false;
     let mut lods: Vec<f64> = Vec::new();
     let mut collider_override: Option<Option<ColliderKind>> = None;
     let mut max_hulls: usize = 8;
@@ -527,6 +530,17 @@ fn run_compile(args: &[String]) -> ExitCode {
             "--unlit" => unlit = true,
             "--no-vcache" => no_vcache = true,
             "--external-textures" => external_textures = true,
+            "--texture-layout" => match next_arg(args, &mut i, "--texture-layout") {
+                Ok("unity") => texture_layout_unity = true,
+                Ok(v) => {
+                    eprintln!("error: unknown --texture-layout '{v}' (expected unity)");
+                    return ExitCode::from(2);
+                }
+                Err(msg) => {
+                    eprintln!("error: {msg}");
+                    return ExitCode::from(2);
+                }
+            },
             "--lods" => match next_arg(args, &mut i, "--lods").and_then(parse_ratios_csv) {
                 Ok(v) => lods = v,
                 Err(msg) => {
@@ -735,6 +749,27 @@ fn run_compile(args: &[String]) -> ExitCode {
     if let Err(e) = std::fs::write(p, &compiled.glb) {
         eprintln!("error: failed to write '{out_path}': {e}");
         return ExitCode::from(1);
+    }
+    if texture_layout_unity {
+        match unity_metallic_smoothness(&compiled.glb) {
+            Ok(files) if files.is_empty() => {
+                eprintln!("warning: --texture-layout unity: the model has no metallic-roughness map to repack");
+            }
+            Ok(files) => {
+                for (name, png) in files {
+                    let file = p.with_file_name(&name);
+                    if let Err(e) = std::fs::write(&file, png) {
+                        eprintln!("error: failed to write '{}': {e}", file.display());
+                        return ExitCode::from(1);
+                    }
+                    eprintln!("NOTE: wrote {}", file.display());
+                }
+            }
+            Err(e) => {
+                eprintln!("error: --texture-layout unity: {e}");
+                return ExitCode::from(1);
+            }
+        }
     }
     if external_textures {
         match sculta_core::map_files::externalize_images(p) {
