@@ -11,6 +11,15 @@ pub(crate) const CALLS: [&str; 3] = ["snap_ball", "snap_socket", "snap_test"];
 /// Make one of [`CALLS`].
 #[inline(never)]
 pub(crate) fn make(name: &str, pos: &[Val], kw: &HashMap<String, Val>, ctx: &str, op_id: u32) -> Result<PolyMesh, String> {
+    // Clearance and lip are cut into the socket only, and slot into the ball only: elsewhere they would be ignored.
+    let (unused, home): (&[&str], &str) = match name {
+        "snap_ball" => (&["clearance", "lip"], "snap_socket"),
+        "snap_socket" => (&["slot"], "snap_ball"),
+        _ => (&[], ""),
+    };
+    if let Some(key) = unused.iter().find(|k| kw.contains_key(**k)) {
+        return Err(format!("{ctx}: {key}= does not change {name}; set it on {home}"));
+    }
     let a = Args { pos, kw, ctx };
     let r = a.need(0, "r")?.as_num(ctx)?;
     let usual = Snap::new(r);
