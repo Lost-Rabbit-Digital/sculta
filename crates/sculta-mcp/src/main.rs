@@ -909,6 +909,20 @@ fn main() {
             }
         };
 
+        // Valid JSON that is not an object (a number, string, null or batch array) is an
+        // Invalid Request; answer it, since a client waiting on it would otherwise hang.
+        if !req.is_object() {
+            let err = json!({
+                "jsonrpc": "2.0",
+                "id": null,
+                "error": { "code": -32600, "message": "invalid request: expected a JSON object" }
+            });
+            if !write_line(&stdout, &err) {
+                break;
+            }
+            continue;
+        }
+
         // Notifications have no id -> no response
         let Some(id) = req.get("id").cloned() else {
             continue;
