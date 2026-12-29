@@ -198,6 +198,7 @@ impl Label {
     }
 
     /// Where the lines of text line up: 0 left, 1 right.
+    #[cfg(feature = "labels")]
     fn side(&self) -> f32 {
         match self.align.as_str() {
             "center" => 0.5,
