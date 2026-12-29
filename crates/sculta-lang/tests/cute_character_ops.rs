@@ -51,6 +51,21 @@ fn blend_pipe_form_matches_the_list_form() {
 }
 
 #[test]
+fn blend_takes_one_width_per_mesh() {
+    let s = run(&format!(
+        "{BLOB}hard = blend([_a, _b], k=0.0, voxel_size=0.02)\n\
+         soft = blend([_a, _b], k=[0.0, 0.15], voxel_size=0.02)\n\
+         same = blend([_a, _b], k=[0.15, 0.15], voxel_size=0.02)\n\
+         one = blend([_a, _b], k=0.15, voxel_size=0.02)"
+    ));
+    let (hard, soft) = (closed(&s, "hard"), closed(&s, "soft"));
+    assert!(soft.volume > hard.volume + 0.002, "k=[0, 0.15] fills the join: {} vs {}", soft.volume, hard.volume);
+    assert_eq!(closed(&s, "same").volume.to_bits(), closed(&s, "one").volume.to_bits());
+    let mut bad = Scene::new();
+    assert!(eval_script(&mut bad, Dialect::Pipe, &format!("{BLOB}x = blend([_a, _b], k=[0.1])")).is_err());
+}
+
+#[test]
 fn blend_rejects_bad_arguments() {
     let mut s = Scene::new();
     assert!(eval_script(&mut s, Dialect::Pipe, &format!("{BLOB}x = blend([_a, _b], k=-1)")).is_err());
