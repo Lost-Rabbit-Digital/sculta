@@ -43,6 +43,7 @@ pub mod map_files;
 pub mod mesh;
 pub mod motion;
 pub mod ops;
+pub mod ornament;
 pub mod paint;
 pub mod primitives;
 pub mod remesh;
