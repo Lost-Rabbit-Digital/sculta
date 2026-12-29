@@ -82,6 +82,12 @@ The default `quad` shows front, right, top and isometric views. When a projected
 ### `draw`
 
 - Native: `sculta draw [--dialect pipe|compact] [--unit m|cm|mm|um|in|ft] [--scene] --out blueprint.svg [file|-]`
+- A path that ends in `.dxf` gives a 1:1 DXF (AutoCAD 2000 text) in the script's unit, which the header names:
+  - `--view front`, a list such as `front,top`, or `quad` (the default) for front, top, right and iso on one sheet, lined up
+  - layers `OUTLINE`, `EDGES` (visible sharp edges and contours) and `DIMENSIONS` (overall size); hidden lines are left out
+  - `--section 12.5` draws the cut at that height on the layer `CUT` instead, as closed loops for laser cutting; `--section x=0` and `y=0` cut the other ways
+  - above 50,000 triangles, inner lines come from a depth map of 1,600 cells, so they are good to about 1/1,600 of the size; outlines and cuts are taken from the mesh itself
+  - `sculta eval ... --draw part.dxf` writes one next to the 3D file
 - WASM: `sculta draw [--dialect pipe|compact] [--unit m|cm|mm|um|in|ft] [--scene] --out blueprint.svg [file|-]`
 
 ### `spec`

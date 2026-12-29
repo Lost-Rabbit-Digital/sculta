@@ -18,6 +18,7 @@ mod cdt;
 mod coplanar;
 pub mod curves;
 pub mod deform;
+pub mod drawing;
 pub mod export;
 pub mod export_opts;
 pub mod features;

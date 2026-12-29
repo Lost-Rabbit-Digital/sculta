@@ -966,6 +966,18 @@ impl Scene {
             .map_err(SceneError::OpFailed)
     }
 
+    /// Write a 1:1 DXF drawing of `part_opt`, or of every part. `cut` is an axis (0 to 2) and a place
+    /// on it, and gives that cross-section in place of the views.
+    pub fn export_dxf(&self, path: &Path, part_opt: Option<&str>, all: bool, views: &str, cut: Option<(usize, f64)>) -> Result<(), SceneError> {
+        let mesh = if all { self.merged_scene_mesh()? } else { self.merged_mesh(part_opt)? };
+        let drawing = match cut {
+            Some((axis, at)) => crate::drawing::cut_outline(&mesh, axis, at),
+            None => crate::drawing::draw_views(&mesh, views, self.unit),
+        }
+        .map_err(SceneError::OpFailed)?;
+        std::fs::write(path, crate::drawing::to_dxf(&drawing, self.unit)).map_err(|e| SceneError::OpFailed(format!("write {}: {e}", path.display())))
+    }
+
     /// Export a 1200x900 engineering SVG blueprint of ALL named parts in the scene combined.
     pub fn export_blueprint_svg_scene(&self, path: &Path) -> Result<(), SceneError> {
         let mesh = self.merged_scene_mesh()?;

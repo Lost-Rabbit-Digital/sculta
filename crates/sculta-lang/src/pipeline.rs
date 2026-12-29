@@ -966,6 +966,7 @@ const CALL_NAMES: &[&str] = &[
     "bspline",
     "clearance",
     "section",
+    "fits",
     "features",
     "facts",
     "checkpoint",
@@ -1207,6 +1208,7 @@ fn allowed_call_kwargs(name: &str) -> Option<&'static [&'static str]> {
             "points", "pts", "degree", "deg", "segs", "segments", "weights",
         ],
         "clearance" => &["a", "b"],
+        "fits" => &["min"],
         "section" => &["part", "p", "z"],
         "features" | "facts" => &["part", "p"],
         "checkpoint" | "rollback" | "del" | "remove" => &["name", "tag"],
@@ -3049,8 +3051,16 @@ impl<'a> Parser<'a> {
                     return Err(format!("{ctx}: missing part b"));
                 };
                 let rep = sculta_core::spatial::clearance(&ma, &mb);
-                self.scene.push_note(rep.summary(a_name, b_name));
+                let mut note = rep.summary(a_name, b_name);
+                if let Some(o) = rep.intersecting.then(|| sculta_core::spatial::overlap(&ma, &mb)).flatten() {
+                    note.push_str(&format!(" {o}"));
+                }
+                self.scene.push_note(note);
                 return Ok(Val::Num(rep.min_distance));
+            }
+            "fits" => {
+                crate::fit_ops::fits(self.scene, &pos, &kw, &ctx)?;
+                return Ok(Val::Bool(true));
             }
             "section" => {
                 let (m, part_name) = if let Some(v) = pos.first() {
