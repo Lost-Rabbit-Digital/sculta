@@ -143,6 +143,11 @@ fingertips, or automatic weights tie the fingers to the thigh.
 Figures that never move need no skin or skeleton: [`gnome.sculta`](../examples/lowpoly/gnome.sculta) is a plain `kit` of `limb`,
 `turned` and `slab` pieces sunk into each other.
 
+![A tabby cat sitting as a loaf](assets/lowpoly-cat.png)
+
+[`cat.sculta`](../examples/lowpoly/cat.sculta) is made the same way, with `head` and `tail` as moving parts. Stripes that follow the
+shape are a `mat=` list on one `limb`, not extra pieces.
+
 ## Rendering
 
 `"style": "lowpoly"` in a [shot](shot.md), or `--lowpoly`: warm sun, cool shade, contact shadows and a
