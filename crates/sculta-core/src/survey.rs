@@ -77,6 +77,9 @@ fn spacing(values: impl Iterator<Item = f64>, name: &str) -> Result<(f64, f64, u
     };
     gaps.sort_unstable_by(f64::total_cmp);
     let steps = ((hi - lo) / gaps[gaps.len() / 2]).round();
+    if !steps.is_finite() || steps >= MAX_POINTS as f64 {
+        return Err(format!("its points are too far apart along {name} to grid: that is more than {MAX_POINTS} points"));
+    }
     let step = (hi - lo) / steps;
     if v.iter().any(|x| { let s = (x - lo) / step; (s - s.round()).abs() > 0.1 }) {
         return Err(format!("its points are not on an even grid along {name}; grid the survey first (scattered soundings are not joined up here)"));

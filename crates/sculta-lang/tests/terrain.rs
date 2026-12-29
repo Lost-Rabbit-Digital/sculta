@@ -462,6 +462,23 @@ fn a_survey_of_points_keeps_its_size_and_heights() {
 }
 
 #[test]
+fn a_survey_with_absurd_spacing_is_refused_not_a_panic() {
+    let maps = Maps::new("spread");
+    let path = maps.save("spread.xyz", "0 0 1\n1e-320 1 1\n2e-320 0 1\n3e-320 1 1\n1e300 0 1\n".as_bytes());
+    let err = eval_err(&format!("g = terrain(heightmap=\"{path}\", skirt=0)"));
+    assert!(err.contains("too far apart"), "{err}");
+}
+
+#[test]
+fn a_wide_even_survey_still_reports_the_size_limit() {
+    let maps = Maps::new("wide");
+    let wide: String = (0..9000).flat_map(|i| [format!("{i} 0 1\n"), format!("{i} 1 1\n")]).collect();
+    let path = maps.save("wide.xyz", wide.as_bytes());
+    let err = eval_err(&format!("g = terrain(heightmap=\"{path}\", skirt=0)"));
+    assert!(err.contains("the limit is"), "{err}");
+}
+
+#[test]
 fn text_that_is_no_grid_is_explained() {
     let maps = Maps::new("text");
     let scattered: String = (0..200).map(|i| { let a = f64::from(i) * 2.4; format!("{:.3} {:.3} 1\n", a.cos() * f64::from(i), a.sin() * f64::from(i)) }).collect();
