@@ -5204,6 +5204,13 @@ impl<'a> Parser<'a> {
             Val::List(items) => mesh_list(items.clone(), &ctx)?,
             v => vec![v.as_mesh(&ctx)?],
         };
+        // A tool with only the default material is unpainted: its walls take the part's colour,
+        // as a tool with no palette does. A painted tool keeps its own (#229).
+        for tool in &mut others {
+            if tool.materials.len() == 1 && tool.materials[0] == sculta_core::Material::default() {
+                tool.materials.clear();
+            }
+        }
         if kind == BoolOp::Intersect && others.len() > 1 {
             let first = others.remove(0);
             let (u, _) = sculta_core::boolean::boolean_batch_owned_certified(

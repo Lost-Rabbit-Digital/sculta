@@ -160,6 +160,14 @@ pub(super) fn combine(
             face.surface = face.surface.map(SurfaceRef::flipped);
         }
     }
+    // An unpainted cutter has no palette, so `append_mesh` gave its faces a grey default. Its
+    // walls take A's first colour instead, as in the general kernel (#229).
+    if op == BoolOp::Difference && b.materials.is_empty() && out.materials.len() > a.materials.len() {
+        for face in &mut out.faces[a.faces.len()..] {
+            face.mat_id = 0;
+        }
+        out.materials.truncate(a.materials.len());
+    }
     if op == BoolOp::Union && !bounds[0].overlaps(&bounds[1], 0.0) {
         return Some(out);
     }
