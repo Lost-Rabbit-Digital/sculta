@@ -29,43 +29,43 @@ pub(crate) fn set_style(scene: &mut Scene, name: &str, ctx: &str) -> Result<(), 
     Ok(())
 }
 
-struct Args<'a> {
-    pos: &'a [Val],
-    kw: &'a HashMap<String, Val>,
-    ctx: &'a str,
+pub(crate) struct Args<'a> {
+    pub(crate) pos: &'a [Val],
+    pub(crate) kw: &'a HashMap<String, Val>,
+    pub(crate) ctx: &'a str,
 }
 
 impl Args<'_> {
-    fn get(&self, i: usize, key: &str) -> Option<&Val> {
+    pub(crate) fn get(&self, i: usize, key: &str) -> Option<&Val> {
         self.kw.get(key).or_else(|| self.pos.get(i))
     }
 
-    fn need(&self, i: usize, key: &str) -> Result<&Val, String> {
+    pub(crate) fn need(&self, i: usize, key: &str) -> Result<&Val, String> {
         self.get(i, key).ok_or_else(|| format!("{}: missing '{key}'", self.ctx))
     }
 
-    fn num(&self, i: usize, key: &str, usual: f64) -> Result<f64, String> {
+    pub(crate) fn num(&self, i: usize, key: &str, usual: f64) -> Result<f64, String> {
         self.get(i, key).map_or(Ok(usual), |v| v.as_num(self.ctx))
     }
 
-    fn opt(&self, key: &str) -> Result<Option<f64>, String> {
+    pub(crate) fn opt(&self, key: &str) -> Result<Option<f64>, String> {
         self.kw.get(key).map(|v| v.as_num(self.ctx)).transpose()
     }
 
-    fn count(&self, i: usize, key: &str, usual: f64) -> Result<usize, String> {
+    pub(crate) fn count(&self, i: usize, key: &str, usual: f64) -> Result<usize, String> {
         whole_count_named(self.num(i, key, usual)?, key, self.ctx)
     }
 
-    fn mat<'v>(&'v self, key: &str, usual: &'v str) -> Result<&'v str, String> {
+    pub(crate) fn mat<'v>(&'v self, key: &str, usual: &'v str) -> Result<&'v str, String> {
         self.kw.get(key).map_or(Ok(usual), |v| v.as_str(self.ctx))
     }
 
-    fn pair(&self, i: usize, key: &str) -> Result<[f64; 2], String> {
+    pub(crate) fn pair(&self, i: usize, key: &str) -> Result<[f64; 2], String> {
         crate::pipeline::point2(self.need(i, key)?, self.ctx).map(|(a, b)| [a, b])
     }
 
     /// `seed=`, mixed with `at=` so that equal pieces in two places differ.
-    fn seed(&self) -> Result<u64, String> {
+    pub(crate) fn seed(&self) -> Result<u64, String> {
         let mut seed = self.count(usize::MAX, "seed", 0.0)? as u64;
         if let Some(Ok(at)) = self.kw.get("at").map(|v| v.as_vec3(self.ctx)) {
             for v in at.to_array() {
