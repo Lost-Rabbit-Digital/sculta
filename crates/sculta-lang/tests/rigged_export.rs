@@ -599,3 +599,86 @@ key("draw", 1, "M", (0, 0, 0, 0, -0.3, 0))
         }
     }
 }
+
+/// Rotation by `deg` about `axis` (any length), written out here rather than taken from the rig.
+fn turn_about(axis: [f64; 3], deg: f64, p: [f64; 3]) -> [f64; 3] {
+    let len = axis.iter().map(|v| v * v).sum::<f64>().sqrt();
+    let u = axis.map(|v| v / len);
+    let (s, c) = deg.to_radians().sin_cos();
+    let dot = u[0] * p[0] + u[1] * p[1] + u[2] * p[2];
+    let cross = [u[1] * p[2] - u[2] * p[1], u[2] * p[0] - u[0] * p[2], u[0] * p[1] - u[1] * p[0]];
+    std::array::from_fn(|i| p[i] * c + cross[i] * s + u[i] * dot * (1.0 - c))
+}
+
+fn dist(a: [f64; 3], b: [f64; 3]) -> f64 {
+    (0..3).map(|i| (a[i] - b[i]).powi(2)).sum::<f64>().sqrt()
+}
+
+const SLANTED: &str = r#"
+rotor = box(0.5, 0.04, 0.04, at=(0.25, 0, 0))
+bone("R", "", (0, 0, 0), (0.5, 0.3, -0.7))
+bone("C", "R", (0.5, 0.3, -0.7), (0.9, 0.2, -0.5))
+bind("rotor", "R")
+"#;
+
+#[test]
+fn spin_about_a_slanted_axis_stays_on_the_turn() {
+    let axes = [
+        (0.0, 1.0, 0.0),
+        (1.0, 0.0, 0.0),
+        (0.0, 0.0, 1.0),
+        (1.0, 0.0, -1.0),
+        (1.0, 1.0, 1.0),
+        (0.05, 1.0, 0.0),
+        (0.3, 0.9, 0.3),
+        (0.2, -0.9, 0.1),
+    ];
+    // About a unit from the head, the scale of the 1.1-long bone that exposed the Euler flip in the rejected attempt.
+    let (tail, child_tail) = ([0.5, 0.3, -0.7], [0.9, 0.2, -0.5]);
+    for (x, y, z) in axes {
+        for turns in [1.0, -2.5, 3.0] {
+            let s = scene(&format!("{SLANTED}spin(\"run\", \"R\", axis=({x}, {y}, {z}), turns={turns}, duration=1)\n"));
+            // 1440 samples a turn, all between the keys (one key a degree).
+            let samples = (1440.0 * f64::abs(turns)).round() as usize;
+            let mut worst = 0.0f64;
+            for i in 0..=samples {
+                let t = i as f64 / samples as f64;
+                let bones = s.rig.posed_bones(&s.rig.pose_named("run", t).unwrap()).unwrap();
+                let angle = 360.0 * turns * t;
+                let axis = [x, y, z];
+                let (r, c) = (&bones[0], &bones[1]);
+                worst = worst
+                    .max(dist(r.1.to_array(), [0.0; 3]))
+                    .max(dist(r.2.to_array(), turn_about(axis, angle, tail)))
+                    .max(dist(c.1.to_array(), turn_about(axis, angle, tail)))
+                    .max(dist(c.2.to_array(), turn_about(axis, angle, child_tail)));
+            }
+            assert!(worst < 0.01, "axis ({x}, {y}, {z}) turns {turns}: worst miss {worst}");
+        }
+    }
+}
+
+#[test]
+fn spin_about_a_slanted_axis_exports_the_same_turn() {
+    let s = scene(&format!("{SLANTED}spin(\"run\", \"R\", axis=(1, 0, -1), turns=1, duration=1)\n"));
+    let out = s.export_rigged_glb(&s.rig).unwrap();
+    let (json, bin) = chunks(&out.bytes);
+    let (times, quats) = rotation_track(&json, bin, "run", "R");
+    // glTF is Y-up: a Z-up point (x, y, z) is (x, z, -y).
+    let up = |p: [f64; 3]| [p[0], p[2], -p[1]];
+    let mut worst = 0.0f64;
+    for (t, q) in times.iter().zip(&quats) {
+        let [x, y, z, w] = q.map(f64::from);
+        let m = [
+            [1.0 - 2.0 * (y * y + z * z), 2.0 * (x * y - z * w), 2.0 * (x * z + y * w)],
+            [2.0 * (x * y + z * w), 1.0 - 2.0 * (x * x + z * z), 2.0 * (y * z - x * w)],
+            [2.0 * (x * z - y * w), 2.0 * (y * z + x * w), 1.0 - 2.0 * (x * x + y * y)],
+        ];
+        let v = up([0.5, 0.3, -0.7]);
+        let got: [f64; 3] = std::array::from_fn(|i| (0..3).map(|j| m[i][j] * v[j]).sum());
+        let want = up(turn_about([1.0, 0.0, -1.0], 360.0 * f64::from(*t), [0.5, 0.3, -0.7]));
+        worst = worst.max(dist(got, want));
+    }
+    assert!(!times.is_empty());
+    assert!(worst < 0.01, "exported worst miss {worst}");
+}

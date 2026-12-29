@@ -310,6 +310,62 @@ pub(crate) fn euler_xyz_deg(m: &[[f64; 3]; 3]) -> [f64; 3] {
     [x.to_degrees(), sin_y.asin().to_degrees(), z.to_degrees()]
 }
 
+/// Most keys one `spin` may write (about 277 turns at one key a degree).
+const SPIN_MAX_KEYS: f64 = 100_000.0;
+
+/// Keys for a steady turn of `degrees` about `axis` (any direction) through the bone's head, from
+/// `from` at `start` to the end at `start + duration`. Euler keys are linear in each angle, so a
+/// slanted axis gets a key every degree, each the Euler triple nearest the key before: the two
+/// triples of one rotation flip near a pitch of 90, and a key across that flip would turn the bone
+/// the long way.
+pub fn spin_keys(axis: [f64; 3], start: f64, duration: f64, from: f64, degrees: f64) -> Result<Vec<Vec<f64>>, String> {
+    let len = axis.iter().map(|v| v * v).sum::<f64>().sqrt();
+    if !(len.is_finite() && len > 1e-9) {
+        return Err("spin axis must be a direction (x, y, z) that is not zero".into());
+    }
+    let steps = degrees.abs().ceil();
+    if steps.is_nan() || steps > SPIN_MAX_KEYS {
+        return Err(format!("a turn of {degrees} degrees is over {SPIN_MAX_KEYS} keys"));
+    }
+    let n = axis.map(|v| v / len);
+    let steps = (steps as usize).max(1);
+    let mut turn = euler_xyz_deg(&about_axis(n, from));
+    let mut keys = vec![vec![start, turn[0], turn[1], turn[2]]];
+    for j in 1..=steps {
+        let m = about_axis(n, from + degrees * j as f64 / steps as f64);
+        turn = nearest_euler(&m, turn);
+        keys.push(vec![start + duration * j as f64 / steps as f64, turn[0], turn[1], turn[2]]);
+    }
+    Ok(keys)
+}
+
+/// Rotation by `deg` about the unit vector `n` (Rodrigues), in the same frame as `euler_xyz_deg`.
+fn about_axis(n: [f64; 3], deg: f64) -> [[f64; 3]; 3] {
+    let (s, c) = deg.to_radians().sin_cos();
+    let [x, y, z] = n;
+    let k = 1.0 - c;
+    [
+        [c + x * x * k, x * y * k - z * s, x * z * k + y * s],
+        [y * x * k + z * s, c + y * y * k, y * z * k - x * s],
+        [z * x * k - y * s, z * y * k + x * s, c + z * z * k],
+    ]
+}
+
+/// The Euler XYZ triple of `m` nearest `prev`, whole turns added per channel.
+fn nearest_euler(m: &[[f64; 3]; 3], prev: [f64; 3]) -> [f64; 3] {
+    let d = euler_xyz_deg(m);
+    // The same rotation also has the triple (x + 180, 180 - y, z + 180).
+    let other = [d[0] + 180.0, 180.0 - d[1], d[2] + 180.0];
+    let near = |c: [f64; 3]| std::array::from_fn::<f64, 3, _>(|i| c[i] + 360.0 * ((prev[i] - c[i]) / 360.0).round());
+    let cost = |c: [f64; 3]| (0..3).map(|i| (c[i] - prev[i]).abs()).sum::<f64>();
+    let (a, b) = (near(d), near(other));
+    if cost(a) <= cost(b) {
+        a
+    } else {
+        b
+    }
+}
+
 fn pose_entry(values: &[f64], ctx: &str) -> Result<[f64; 6], String> {
     if (values.len() != 3 && values.len() != 6) || values.iter().any(|v| !v.is_finite()) {
         return Err(format!("{ctx}: expected [rx, ry, rz] or [rx, ry, rz, ox, oy, oz] degrees/units"));
