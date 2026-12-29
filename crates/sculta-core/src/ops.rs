@@ -1512,22 +1512,22 @@ fn collect_z_cylinder_surfaces(mesh: &PolyMesh) -> Vec<(AnalyticSurface, bool)> 
     out
 }
 
-fn try_bevel_vertical_prism(
-    mesh: &PolyMesh,
+/// A footprint loop after `round_footprint_corners`: the loop, whether a corner was rounded,
+/// and the smallest clamped radius.
+type RoundedLoop = (Vec<(f64, f64)>, bool, Option<f64>);
+
+/// Round the sharp corners of one closed footprint loop (the outer boundary or a hole) of a
+/// Z-prism. Smooth vertices (turning < 20 deg) are kept as they are. Returns the loop, whether any
+/// corner was rounded, and the smallest radius that had to be clamped to fit the edges.
+fn round_footprint_corners(
+    poly: &[(f64, f64)],
     radius: f64,
     segments: usize,
-    op_id: u32,
-) -> Option<(PolyMesh, Option<f64>)> {
-    let ZPrismFootprint {
-        z0,
-        z1,
-        outer: poly,
-        holes,
-    } = extract_z_prism_footprint(mesh)?;
+    z_mid: f64,
+    fillet_cyls: &mut Vec<(AnalyticSurface, bool)>,
+) -> Option<RoundedLoop> {
     let n = poly.len();
     let mut rounded: Vec<(f64, f64)> = Vec::with_capacity(n * (segments + 1));
-    let mut fillet_cyls: Vec<(AnalyticSurface, bool)> = Vec::new();
-    let z_mid = 0.5 * (z0 + z1);
     let cos_sharp_thresh = 20.0_f64.to_radians().cos();
     let mut beveled_any = false;
     let mut min_clamped_d: Option<f64> = None;
@@ -1611,21 +1611,57 @@ fn try_bevel_vertical_prism(
         }
     }
     if !beveled_any {
-        return None;
+        return Some((poly.to_vec(), false, None));
     }
     let rounded = simplify_collinear_2d(&rounded, 1e-8);
     if rounded.len() < 3 || poly_has_self_intersection_2d(&rounded) {
         return None;
     }
+    Some((rounded, true, min_clamped_d))
+}
+
+fn try_bevel_vertical_prism(
+    mesh: &PolyMesh,
+    radius: f64,
+    segments: usize,
+    op_id: u32,
+) -> Option<(PolyMesh, Option<f64>)> {
+    let ZPrismFootprint {
+        z0,
+        z1,
+        outer: poly,
+        holes,
+    } = extract_z_prism_footprint(mesh)?;
+    let z_mid = 0.5 * (z0 + z1);
+    let mut fillet_cyls: Vec<(AnalyticSurface, bool)> = Vec::new();
+
+    // Hole corners are rounded like the outer corners (#230): a square hole used to keep its
+    // sharp corners while the outer ones were bevelled.
+    let (rounded, outer_beveled, mut min_clamped_d) =
+        round_footprint_corners(&poly, radius, segments, z_mid, &mut fillet_cyls)?;
+    let mut beveled_any = outer_beveled;
+    let mut rounded_holes: Vec<Vec<(f64, f64)>> = Vec::with_capacity(holes.len());
     for hole in &holes {
+        let (rounded_hole, hole_beveled, hole_clamped) =
+            round_footprint_corners(hole, radius, segments, z_mid, &mut fillet_cyls)?;
+        beveled_any |= hole_beveled;
+        if let Some(d) = hole_clamped {
+            min_clamped_d = Some(min_clamped_d.map_or(d, |m| m.min(d)));
+        }
+        rounded_holes.push(rounded_hole);
+    }
+    if !beveled_any {
+        return None;
+    }
+    for hole in &rounded_holes {
         if !loops_disjoint_and_contained(&rounded, hole) {
             return None;
         }
     }
-    let mut res = if holes.is_empty() {
+    let mut res = if rounded_holes.is_empty() {
         make_extrude_2d(&rounded, z0, z1, op_id).ok()?
     } else {
-        make_extrude_2d_with_holes(&rounded, &holes, z0, z1, op_id).ok()?
+        make_extrude_2d_with_holes(&rounded, &rounded_holes, z0, z1, op_id).ok()?
     };
     // Preserve exact analytic cylinders on both newly filleted corners (segs >= 3) and inherited
     // vertical cylindrical walls/bores from the source mesh.
