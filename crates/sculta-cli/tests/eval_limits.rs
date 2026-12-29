@@ -62,11 +62,14 @@ fn face_limit_can_be_raised_or_lowered() {
 
 #[test]
 fn blend_joins_walls_thinner_than_a_voxel() {
-    for voxel in ["0.1", "0.08", "0.06"] {
+    for voxel in ["0.1", "0.06", "0.04"] {
         let script = format!("a = blend([box(2,2,0.05), box(2,0.05,2)], k=0.001, voxel_size={voxel})\n");
         let (code, text) = eval(&["--strict"], &script);
         assert_eq!(code, Some(0), "voxel {voxel}: {text}");
     }
+    // At this size the plates fall between two layers of the grid, and nothing is left to build.
+    let (_, text) = eval(&[], "a = blend([box(2,2,0.05), box(2,0.05,2)], k=0.001, voxel_size=0.08)\n");
+    assert!(text.contains("voxel_size too large"), "{text}");
     let (_, text) = eval(&[], "a = blend([box(1,1,1), box(3,3,0.01,at=(0,0,0.713))], k=0.001, voxel_size=0.1)\n");
     assert!(text.contains("thinner than the voxels"), "{text}");
 }
