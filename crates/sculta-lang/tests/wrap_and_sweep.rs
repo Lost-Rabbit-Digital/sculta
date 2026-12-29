@@ -111,3 +111,10 @@ fn sweep_explains_a_bad_scale_or_up() {
     assert!(error(&format!("a = sweep({BAR}, {path}, scale=[1,2], scale_end=2)")).contains("not both"));
     assert!(error(&format!("a = sweep({BAR}, {path}, up=(0,0,1))")).contains("runs along up"));
 }
+
+#[test]
+fn a_few_long_edges_do_not_recut_a_fine_part() {
+    let m = part("a = acanthus(60, 46) | wrap(r=22)");
+    let flat = part("a = acanthus(60, 46)");
+    assert!(m.faces.len() < 2 * flat.faces.len(), "{} from {}", m.faces.len(), flat.faces.len());
+}

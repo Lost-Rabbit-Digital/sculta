@@ -779,6 +779,9 @@ fn max_call_positional(name: &str) -> Option<usize> {
         "collider" => 2,
         "fracture" | "split" | "snap_ball" | "snap_socket" => 2,
         "snap_test" => 1,
+        "acanthus" | "volute" | "beading" => 2,
+        "rosette" => 3,
+        "egg_dart" => 4,
         "marker" => 4,
         "style" | "chunk" | "kit" => 1,
         "boards" | "cobbles" | "foliage" | "turned" | "slab" | "limb" | "patch" | "stairs" => 2,
@@ -1002,6 +1005,11 @@ const CALL_NAMES: &[&str] = &[
     "snap_ball",
     "snap_socket",
     "snap_test",
+    "acanthus",
+    "volute",
+    "rosette",
+    "egg_dart",
+    "beading",
     "marker",
     "style",
     "chunk",
@@ -1271,6 +1279,11 @@ fn allowed_call_kwargs(name: &str) -> Option<&'static [&'static str]> {
         ],
         "split" => &["part", "mesh", "axis", "at", "pins", "pin_r", "pin_h", "clearance", "wall", "name"],
         "snap_ball" | "snap_socket" => &["r", "neck", "neck_r", "slot", "clearance", "lip", "rot", "rotate", "at", "center", "z0"],
+        "acanthus" => &["length", "width", "lobes", "fingers", "curl", "thick", "rot", "rotate", "at", "center", "z0"],
+        "volute" => &["r", "turns", "width", "depth", "stem", "rot", "rotate", "at", "center", "z0"],
+        "rosette" => &["petals", "r", "depth", "rot", "rotate", "at", "center", "z0"],
+        "egg_dart" => &["n", "width", "height", "depth", "rot", "rotate", "at", "center", "z0"],
+        "beading" => &["n", "r", "reels", "rot", "rotate", "at", "center", "z0"],
         "snap_test" => &["r", "neck", "neck_r", "slot", "clearance", "lip", "step", "rot", "rotate", "at", "center", "z0"],
         "marker" => &["name", "at", "pos", "rot", "rotate", "bone"],
         "style" => &["name"],
@@ -4428,6 +4441,7 @@ impl<'a> Parser<'a> {
                 }
                 mesh
             }
+            name if crate::ornament_ops::CALLS.contains(&name) => crate::ornament_ops::make(name, &pos, &kw, &ctx, op_id)?,
             name if crate::joint_ops::CALLS.contains(&name) => crate::joint_ops::make(name, &pos, &kw, &ctx, op_id)?,
             name if crate::kit_ops::CALLS.contains(&name) => crate::kit_ops::make(self.scene, name, &pos, &kw, &ctx, op_id)?,
             "terrain" => {

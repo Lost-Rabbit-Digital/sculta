@@ -1211,6 +1211,64 @@ impl WrapProfile {
     }
 }
 
+/// Halve the edges of a triangle mesh that span more than `limit` along axis 0, 1 or 2, until none do.
+/// Both sides of an edge split it at the same point, so a closed mesh stays closed.
+fn split_long_edges(mut cur: PolyMesh, ax: usize, limit: f64, op_id: u32) -> PolyMesh {
+    for _ in 0..16 {
+        let mut half: HashMap<(usize, usize), usize> = HashMap::new();
+        for f in &cur.faces {
+            for k in 0..3 {
+                let (a, b) = (f.verts[k], f.verts[(k + 1) % 3]);
+                if (cur.verts[a].to_array()[ax] - cur.verts[b].to_array()[ax]).abs() > limit {
+                    let next = cur.verts.len();
+                    if let std::collections::hash_map::Entry::Vacant(e) = half.entry(edge_key(a, b)) {
+                        e.insert(next);
+                        let (lo, hi) = edge_key(a, b);
+                        let mid = (cur.verts[lo] + cur.verts[hi]) * 0.5;
+                        cur.verts.push(mid);
+                    }
+                }
+            }
+        }
+        if half.is_empty() {
+            break;
+        }
+        let mut out = PolyMesh::new();
+        out.verts = std::mem::take(&mut cur.verts);
+        out.materials = std::mem::take(&mut cur.materials);
+        out.smooth_angle_deg = cur.smooth_angle_deg;
+        out.weighted_normals = cur.weighted_normals;
+        out.pivot = cur.pivot;
+        for f in &cur.faces {
+            let v = [f.verts[0], f.verts[1], f.verts[2]];
+            let m = [0, 1, 2].map(|k| half.get(&edge_key(v[k], v[(k + 1) % 3])).copied());
+            // Turned so that the case only depends on how many edges are halved.
+            let k = match m {
+                [Some(_), Some(_), None] | [Some(_), None, None] => 0,
+                [None, Some(_), Some(_)] | [None, Some(_), None] => 1,
+                [Some(_), None, Some(_)] | [None, None, Some(_)] => 2,
+                _ => 0,
+            };
+            let (a, b, c) = (v[k], v[(k + 1) % 3], v[(k + 2) % 3]);
+            let tris = match (m[k], m[(k + 1) % 3], m[(k + 2) % 3]) {
+                (Some(p), Some(q), Some(r)) => vec![[a, p, r], [p, b, q], [r, q, c], [p, q, r]],
+                (Some(p), Some(q), None) => vec![[p, b, q], [a, p, q], [a, q, c]],
+                (Some(p), None, None) => vec![[a, p, c], [p, b, c]],
+                _ => vec![[a, b, c]],
+            };
+            for t in tris {
+                let id = out.add_face(SmallVec::from_slice(&t), op_id, None);
+                let g = &mut out.faces[id];
+                g.mat_id = f.mat_id;
+                g.tags = f.tags.clone();
+                g.lineage = f.lineage;
+            }
+        }
+        cur = out;
+    }
+    cur
+}
+
 /// Lay a flat part around the Z axis. The part is modelled facing the front: X runs around the
 /// surface, Z along the profile from its first point, and whatever stands towards the viewer (-Y)
 /// stands off the surface. `y = 0` lies on it. The middle (`x = 0`) stays at the front. Widths are
@@ -1236,15 +1294,20 @@ pub fn wrap_mesh(mesh: &PolyMesh, profile: &[(f64, f64)], segs: usize, op_id: u3
         ));
     }
     let step = turn / segs.clamp(8, 720) as f64;
-    // A mesh that is already finer than the cuts only gets worse from them.
-    let coarse = |axis: fn(Vec3) -> f64, limit: f64| {
-        mesh.faces.iter().any(|f| {
-            let (lo, hi) = f.verts.iter().map(|&v| axis(mesh.verts[v])).fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), c| (a.min(c), b.max(c)));
-            hi - lo > limit
-        })
-    };
     let mut cur = triangulate_for_deform(mesh, op_id);
-    if coarse(|v| v.x, step * 1.5) {
+    // A mesh that is mostly finer than the cuts only gets worse from them: there, just the long edges go.
+    let long = |m: &PolyMesh, axis: usize, limit: f64| {
+        let far = |f: &crate::mesh::Face| {
+            let c = |k: usize| m.verts[f.verts[k]].to_array()[axis];
+            c(0).max(c(1)).max(c(2)) - c(0).min(c(1)).min(c(2)) > limit
+        };
+        let n = m.faces.iter().filter(|f| far(f)).count();
+        (n > 0, n * 5 > m.faces.len())
+    };
+    let (any, most) = long(&cur, 0, step * 1.5);
+    if any && !most {
+        cur = split_long_edges(cur, 0, step * 1.5, op_id);
+    } else if any {
         let (from, to) = ((bb.min.x / step).floor() as i64, (bb.max.x / step).ceil() as i64);
         let planes: Vec<f64> = (from..=to).map(|k| k as f64 * step).collect();
         cur = cut_at_planes(cur, 0, &planes, op_id);
@@ -1253,8 +1316,13 @@ pub fn wrap_mesh(mesh: &PolyMesh, profile: &[(f64, f64)], segs: usize, op_id: u3
     let inner = &prof.points[1..prof.points.len() - 1];
     let planes: Vec<f64> = inner.iter().map(|p| p.2).filter(|&s| s > bb.min.z && s < bb.max.z).collect();
     let gap = planes.windows(2).map(|w| w[1] - w[0]).fold(f64::INFINITY, f64::min);
-    if !planes.is_empty() && (!gap.is_finite() || coarse(|v| v.z, gap * 1.5)) {
-        cur = cut_at_planes(cur, 2, &planes, op_id);
+    if !planes.is_empty() {
+        let (any, most) = if gap.is_finite() { long(&cur, 2, gap * 1.5) } else { (true, true) };
+        if any && !most {
+            cur = split_long_edges(cur, 2, gap * 1.5, op_id);
+        } else if any {
+            cur = cut_at_planes(cur, 2, &planes, op_id);
+        }
     }
     for v in &mut cur.verts {
         let (r, z, out) = prof.at(v.z);
