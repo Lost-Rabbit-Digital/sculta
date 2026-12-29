@@ -8,4 +8,5 @@ _box = [chunk((0.62,0.62,0.56), mat="wood_dark", at=(0.86,0.1,0.30), rot=(0,0,12
 _slats = [boards((0.60,0.07,0.52), n=3, mat="wood", at=(0.86+0.325*0.208,0.1-0.325*0.978,0), rot=(0,0,12)) | align_z0(0.04)]
 _edge = [chunk((0.72,0.72,0.09), mat="wood", at=(0.86,0.1,z), rot=(0,0,12)) for z in (0.05,0.58)]
 
-barrel = kit([_tub, _lid] + _hoops + _box + _slats + _edge)
+barrel = kit([_tub, _lid] + _hoops)
+crate = kit(_box + _slats + _edge)

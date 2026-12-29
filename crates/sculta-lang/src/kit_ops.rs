@@ -1,18 +1,25 @@
 //! `style(...)`, the low-poly building blocks and `settle(...)`; see [`sculta_core::stylized`].
 
 use crate::pipeline::{mesh_list, whole_count_named, Val};
-use sculta_core::stylized::{self, Block, GableRoof, Settle, Style};
+use sculta_core::stylized::{self, Block, Cloth, GableRoof, PatchShape, Settle, Style};
 use sculta_core::{math::Vec3, PolyMesh, Scene};
 use std::collections::HashMap;
 use std::sync::Arc;
 
-pub(crate) const CALLS: [&str; 8] = ["chunk", "turned", "timber", "boards", "cobbles", "gable_roof", "foliage", "kit"];
+pub(crate) const CALLS: [&str; 17] = [
+    "chunk", "slab", "turned", "timber", "boards", "cobbles", "patch", "arch", "window", "door", "stairs", "wheel", "fence", "cloth",
+    "gable_roof", "foliage", "kit",
+];
 const MAX_STYLE_BYTES: usize = 1 << 20;
 
 /// `style("village")` or `style("mine.json")`.
 pub(crate) fn set_style(scene: &mut Scene, name: &str, ctx: &str) -> Result<(), String> {
     let style = if name.to_ascii_lowercase().ends_with(".json") {
-        let bytes = scene.read_asset_bytes(name, MAX_STYLE_BYTES).map_err(|e| format!("{ctx}: {e}"))?;
+        let beside = scene.script_dir.as_ref().map(|d| d.join(name).to_string_lossy().into_owned());
+        let bytes = scene
+            .read_asset_bytes(name, MAX_STYLE_BYTES)
+            .or_else(|e| beside.as_deref().and_then(|p| scene.read_asset_bytes(p, MAX_STYLE_BYTES).ok()).ok_or(e))
+            .map_err(|e| format!("{ctx}: {e}"))?;
         let text = String::from_utf8(bytes.to_vec()).map_err(|_| format!("{ctx}: '{name}' is not text"))?;
         Style::from_json(&text)
     } else {
@@ -88,6 +95,41 @@ pub(crate) fn make(scene: &Scene, name: &str, pos: &[Val], kw: &HashMap<String, 
             };
             (b.wobble, b.chamfer, b.chips) = (a.opt("wobble")?, a.opt("chamfer")?, a.opt("chips")?);
             stylized::chunk(&style, &b, a.mat("mat", "stone")?, seed, op_id)
+        }
+        "slab" => {
+            let outline = a.need(0, "outline")?.as_vec2_list(ctx)?;
+            let holes = match kw.get("holes") {
+                Some(Val::List(items)) => items.iter().map(|h| h.as_vec2_list(ctx)).collect::<Result<Vec<_>, _>>()?,
+                Some(_) => return Err(format!("{ctx}: holes is a list of outlines [[(x,z),...], ...]")),
+                None => Vec::new(),
+            };
+            stylized::slab(&style, &outline, &holes, a.need(1, "thick")?.as_num(ctx)?, a.opt("chamfer")?, a.mat("mat", "wood")?, op_id)
+        }
+        "patch" => {
+            let shape = match a.mat("shape", "splash")? {
+                "splash" => PatchShape::Splash,
+                "skirt" => PatchShape::Skirt,
+                other => return Err(format!("{ctx}: shape '{other}' must be splash or skirt")),
+            };
+            stylized::patch(&style, a.pair(0, "size")?, shape, a.count(1, "points", 9.0)?, a.mat("mat", "mud")?, seed, op_id)
+        }
+        "arch" => stylized::arch(&style, a.pair(0, "size")?, a.num(1, "depth", 0.35)?, a.count(2, "n", 9.0)?, a.mat("mat", "stone")?, seed, op_id),
+        "window" => {
+            let shutters = kw.get("shutters").map(|v| v.as_bool(ctx)).transpose()?.unwrap_or(false);
+            stylized::window(&style, a.pair(0, "size")?, shutters, [a.mat("mat", "wood")?, a.mat("pane", "glass_dark")?, a.mat("shutter", "wood_dark")?], seed, op_id)
+        }
+        "door" => stylized::door(&style, a.pair(0, "size")?, [a.mat("mat", "wood_dark")?, a.mat("frame", "wood")?, a.mat("metal", "iron")?], seed, op_id),
+        "stairs" => stylized::stairs(&style, a.need(0, "size")?.as_vec3(ctx)?, a.count(1, "n", 5.0)?, a.mat("mat", "stone_warm")?, seed, op_id),
+        "wheel" => {
+            let r = a.need(0, "r")?.as_num(ctx)?;
+            let mats = [a.mat("mat", "wood_dark")?, a.mat("spoke", "wood")?, a.mat("hub", "iron")?];
+            stylized::wheel(&style, r, a.num(1, "width", r * 0.24)?, a.count(2, "spokes", 8.0)?, mats, seed, op_id)
+        }
+        "fence" => stylized::fence(&style, a.pair(0, "size")?, [a.mat("mat", "wood_dark")?, a.mat("rail", "wood")?], seed, op_id),
+        "cloth" => {
+            let size = a.pair(0, "size")?;
+            let c = Cloth { size, sag: a.num(1, "sag", 0.12 * size[0].min(size[1]))?, hem: a.num(2, "hem", 0.0)?, stripes: a.count(3, "stripes", 1.0)? };
+            stylized::cloth(&style, &c, [a.mat("mat", "cloth")?, a.mat("stripe", "plaster")?], seed, op_id)
         }
         "turned" => {
             let outline = a.need(0, "outline")?.as_vec2_list(ctx)?;

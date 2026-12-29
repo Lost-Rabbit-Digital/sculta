@@ -913,6 +913,7 @@ fn main() {
     };
 
     let mut scene = Scene::new();
+    scene.script_dir = in_file.as_deref().filter(|p| *p != "-").and_then(|p| Path::new(p).parent()).map(|d| Box::new(d.to_path_buf()));
     scene.strict_manifold = strict;
     scene.allow_fs_import = allow_fs_import;
     scene.fs_import_root = fs_import_root;

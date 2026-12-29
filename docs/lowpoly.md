@@ -12,7 +12,7 @@ sculta lint cottage.sculta                            # check it against its sty
 sculta eval --out ground.glb ground.sculta
 sculta shot shot.json -o cottage_%04d.png             # look at it
 sculta lineup cottage.glb barrel.glb -o set.png       # judge it beside the others
-sculta-gamedev compile cottage.sculta --out game/cottage.glb --engine godot --palette-uv
+sculta-gamedev compile cottage.sculta --out game/cottage.glb --engine godot --lowpoly
 ```
 
 `sculta spec --topic lowpoly` is the short version for agents.
@@ -55,6 +55,22 @@ two places differ.
 | `gable_roof((across,along), rise, over=0.35, rows=5, under=, trim=)` | Ridge along Y, eaves at z = 0: a sheet, loose tiles, ridge caps and thick edge boards. |
 | `turned([(radius,z), ...], sides=10)` | Pots, barrels, domes, columns. |
 | `foliage(r, squash=0.85)` | A faceted clump: leaves, straw, snow. |
+| `slab([(x,z), ...], thick, holes=[[...]], chamfer=)` | A flat shape cut out along its side outline: blades, guns, signs, brackets, chair sides. A short edge gets a smaller chamfer without thinning the rest. |
+| `patch((w,h), points=9, shape="splash")` | A thin hard-edged patch of another colour on a wall facing -Y: peeling plaster, moss, a stain. `shape="skirt"` stands on z = 0 with a jagged top: mud, snow. |
+
+Ready-made, all facing -Y:
+
+| Piece | |
+|---|---|
+| `door((w,h), frame=, metal=)` | Leaf, frame, lintel, straps and knob. Foot at z = 0, wall face at y = 0. |
+| `window((w,h), shutters=false, pane=, shutter=)` | Middle at z = 0, wall face at y = 0. `pane="glow"` lights it. |
+| `arch((w,h), depth=0.35, n=9)` | Stones around an opening of that size. |
+| `stairs((w,d,h), n=5)` | Rising towards +Y. |
+| `fence((length,h), rail=)` | Posts and two rails along X. |
+| `wheel(r, width=, spokes=8, spoke=, hub=)` | Around the origin, axle along Y. |
+| `cloth((w,d), sag=, hem=0, stripes=1, stripe=)` | Hung by its corners at z = 0: awnings, sheets. `hem` hangs down in front. |
+
+![The ready-made pieces](assets/lowpoly-pieces.png)
 
 `kit([a, b, ...])` joins pieces as they are and shades their feet (`shade=false` leaves that out). Pieces
 should pass into each other; overlaps are meant, so strict mode and `lint` accept them in a kit.
@@ -62,7 +78,8 @@ Do not `union` or `cut` a finished kit: cut a piece before it goes in.
 
 `| settle(sag=, flare=, spread=, lean=, eave=)` comes last and bends the whole building, so that tiles,
 beams and walls follow one shape: `sag` sinks the middle of the ridge, `flare` kicks the eaves up,
-`spread` widens the walls towards the eaves (0.05 = 5 %), `lean` tips the top towards +X.
+`spread` widens the walls towards the eaves (0.05 = 5 %), `lean` tips the top towards +X. Long beams and
+sheets get extra corners where the shape bends, so they follow it.
 
 ## Making it look handmade
 
@@ -86,7 +103,32 @@ little glow. `"lowpoly": {"mood": "day"|"dusk"|"clay"}` picks the light. It fill
 `sculta lineup A.glb B.glb ... -o SET.png [--size 1600x1000] [--mood clay]` stands models side by side
 at one scale and prints their sizes.
 
+## Moving parts
+
+Make each part that moves its own named `kit`, with `| pivot((x,y,z))` at its hinge:
+
+```text
+frame = kit([...])
+slide = kit([...]) | pivot((0, 8.5, 11.9))
+```
+
+`pistol.sculta` and `ak47.sculta` in the examples do so for the slide or bolt, trigger, hammer or selector, and magazine.
+`lint` accepts that kits stand in each other.
+
+![A rifle prop from both sides](assets/lowpoly-ak47.png)
+
 ## In a game
 
-`--palette-uv` packs all colours into one 64 x 64 image and one draw call. Glow goes into a second image, and
-the shading into vertex colours (`COLOR_0`), which the engine's material must multiply in.
+`sculta-gamedev compile x.sculta --out x.glb --lowpoly` does all of this:
+
+- **One palette** (`--palette-uv`): all colours in one 64 x 64 image and one material. Glow goes into a second image, and
+  the shading into vertex colours (`COLOR_0`), which the engine's material must multiply in.
+- **Parts kept apart** (`--parts`): one node per named part, placed at its pivot, so the game can turn or slide it. Each is
+  a draw call. Not together with `--lods` or `--quantize`.
+- **Hidden faces left out** (`--drop-hidden`): faces buried in other pieces. Each moving part is looked at on its own, so what
+  it uncovers is there. The model is no longer closed, so use it for the game file only; colliders are made before.
+- **No tangents or lightmap UVs**, which flat colours do not need.
+- **Metres**, whatever `units()` the script uses. Without `--lowpoly` or `--scale`, `compile` writes the script's own numbers
+  and warns.
+
+Triangle budgets in a style count the model as built, before hidden faces go.

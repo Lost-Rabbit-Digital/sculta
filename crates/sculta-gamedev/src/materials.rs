@@ -31,6 +31,8 @@ pub struct PaletteAtlas {
     /// Emissive colours, when any material glows, and the strength of the brightest.
     pub emissive_png: Option<Vec<u8>>,
     pub emissive_strength: f32,
+    /// Whether any swatch is metallic.
+    pub metallic: bool,
     pub face_uv0: Vec<Vec<[f32; 2]>>,
 }
 
@@ -142,6 +144,7 @@ pub fn build_palette_uv_atlas(mesh: &PolyMesh) -> PaletteAtlas {
         orm_png,
         emissive_png: (strongest > 0.0).then(|| encode_rgb_png(PALETTE_RES as u32, PALETTE_RES as u32, &emissive_rgb)),
         emissive_strength: strongest,
+        metallic: mesh.materials.iter().take(capacity).any(|m| m.metallic > 0.0),
         face_uv0,
     }
 }

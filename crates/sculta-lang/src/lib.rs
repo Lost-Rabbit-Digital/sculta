@@ -263,6 +263,15 @@ pub fn op_usage_hint(name: &str) -> Option<&'static str> {
         "line" => Some("line([(x,y,z),...], width=0.01, smooth=false, color=(r,g,b), atlas=)"),
         "style" => Some("style(\"village\") or style(\"mine.json\")"),
         "chunk" => Some("chunk((w,d,h), mat=\"stone\", at=, rot=, taper=, wobble=, chamfer=, chips=, seed=0)"),
+        "slab" => Some("slab([(x,z),...], thick, holes=[[(x,z),...]], chamfer=, mat=\"wood\", at=, rot=)"),
+        "patch" => Some("patch((width,height), points=9, shape=\"splash|skirt\", mat=\"mud\", at=, rot=, seed=0)"),
+        "arch" => Some("arch((width,height), depth=0.35, n=9, mat=\"stone\", at=, rot=, seed=0)"),
+        "window" => Some("window((width,height), shutters=false, mat=\"wood\", pane=\"glass_dark\", shutter=\"wood_dark\", at=, rot=, seed=0)"),
+        "door" => Some("door((width,height), mat=\"wood_dark\", frame=\"wood\", metal=\"iron\", at=, rot=, seed=0)"),
+        "stairs" => Some("stairs((width,depth,height), n=5, mat=\"stone_warm\", at=, rot=, seed=0)"),
+        "wheel" => Some("wheel(r, width=, spokes=8, mat=\"wood_dark\", spoke=\"wood\", hub=\"iron\", at=, rot=, seed=0)"),
+        "fence" => Some("fence((length,height), mat=\"wood_dark\", rail=\"wood\", at=, rot=, seed=0)"),
+        "cloth" => Some("cloth((across,deep), sag=, hem=0, stripes=1, mat=\"cloth\", stripe=\"plaster\", at=, rot=, seed=0)"),
         "turned" => Some("turned([(radius,z),...], sides=10, mat=\"stone_warm\", at=, rot=, seed=0)"),
         "timber" => Some("timber((x,y,z), (x,y,z), thick=0.15, mat=\"wood\", seed=0)"),
         "boards" => Some("boards((width,thickness,height), n=4, mat=\"wood_dark\", at=, rot=, seed=0)"),
@@ -283,10 +292,14 @@ pub fn spec_topic(topic: &str) -> Result<&'static str, String> {
             "Sculta-Pipe // Chunky Low-Poly Models (Z-up, metres, front faces -Y):\n\
              - `style(\"village\")` (crooked, storybook) or `style(\"modern\")` (straighter) first, or your own `style(\"mine.json\")`: chamfer sizes, palette, unevenness and triangle budgets for the whole set. With a style, `mat(\"wood\")` takes its colour and `lint` checks parts against it\n\
              - Pieces: `chunk((w,d,h), mat=, taper=, at=, rot=)` block; `timber(a, b, thick=0.15)` beam, thicker at `a`; `boards((w,t,h), n=4)` door or fence, foot at z=0; `cobbles((w,h), n=5)` stones in a wall facing -Y; `gable_roof((across,along), rise, over=0.35, rows=5, trim=)` ridge along Y, eaves at z=0; `foliage(r)`; `turned([(radius,z),...], sides=10)` pots, barrels, domes\n\
+             - `slab([(x,z),...], thick, holes=[...])` cuts a flat shape from its side outline, edges chamfered: blades, guns, signs, brackets, chair sides\n\
+             - Ready-made, facing -Y: `door((w,h))` foot at z=0, `window((w,h), shutters=true)` middle at z=0, wall face at y=0 for both; `arch((w,h), depth)`; `stairs((w,d,h), n=5)` rising to +Y; `fence((length,h))`; `wheel(r)` axle along Y; `cloth((w,d), sag=, hem=, stripes=)`\n\
+             - `patch((w,h), mat=\"mud\", shape=\"splash\"|\"skirt\")` hard-edged patch of another colour on a wall facing -Y: peeling plaster, moss, mud along the foot\n\
+             - Moving parts: one named `kit` each, with `| pivot((x,y,z))` at its hinge. `sculta-gamedev compile --lowpoly` keeps them apart\n\
              - `kit([a, b, ...])` joins pieces as they are and shades them; never `add` or `union` them. Pieces should pass into each other\n\
              - `| settle(sag=0.15, flare=0.12, spread=0.05, lean=0.04, eave=2.2)` last: bends the whole building, so the parts follow one shape\n\
              - Name pieces with `_`. Keep walls plain and put detail at doors, corners and roof edges. One big idea per model (a huge roof, a tiny door). Same `seed=` gives the same piece; a new one, another\n\
-             - Look: `sculta shot` with `\"style\": \"lowpoly\"`, and `sculta lineup a.glb b.glb -o set.png` to compare a set. Game file: `sculta-gamedev compile x.sculta --palette-uv`"
+             - Look: `sculta shot` with `\"style\": \"lowpoly\"`, and `sculta lineup a.glb b.glb -o set.png` to compare a set. Game file: `sculta-gamedev compile x.sculta --lowpoly`"
         ),
         "terrain" => Ok(
             "Sculta-Pipe // Terrain (height field ground, Z-up):\n\

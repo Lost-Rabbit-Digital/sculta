@@ -35,6 +35,9 @@ fn print_help() {
          \x20   --scale <factor> | --height <units>        Uniform scale, or fit the Z height (sockets scale too)\n\
          \x20   --uv0-mode box|atlas|palette|trim_sheet    UV0 strategy (world box, Hullyeah atlas, 1-draw palette, or trim sheet)\n\
          \x20   --palette-uv                               Shortcut for --uv0-mode palette (64x64 Albedo+ORM swatch -> 1 draw call)\n\
+         \x20   --lowpoly                                  For flat-coloured models: --palette-uv --parts --drop-hidden, no tangents or UV1, metres\n\
+         \x20   --parts                                    One node per named part, at its own pivot(...), so the game can move it\n\
+         \x20   --drop-hidden                              Leave out faces that nothing outside can see\n\
          \x20   --trim-sheet <ultimate|layout.json>        Snap faces by CAD tags (bevel/top/side) onto horizontal trim strips\n\
          \x20   --weighted-normals                         Exact pre-triangulation Face-Weighted Normals on CAD n-gons\n\
          \x20   --weighted-normal-power <p>                FWN area exponent (default: 2.0)\n\
@@ -304,6 +307,7 @@ fn run_compile(args: &[String]) -> ExitCode {
     let mut uv1_override: Option<bool> = None;
     let mut uv1_res: Option<u32> = None;
     let mut no_tangents = false;
+    let (mut lowpoly, mut parts, mut drop_hidden) = (false, false, false);
     let mut bake_ao = false;
     let mut ao_mode = AoMode::FastSdf;
     let mut ao_rays: usize = 16;
@@ -393,6 +397,9 @@ fn run_compile(args: &[String]) -> ExitCode {
                 }
             },
             "--palette-uv" => uv0_mode = Uv0Mode::Palette,
+            "--lowpoly" => lowpoly = true,
+            "--parts" => parts = true,
+            "--drop-hidden" => drop_hidden = true,
             "--trim-sheet" => match next_arg(args, &mut i, "--trim-sheet") {
                 Ok(spec) => match load_trim_sheet_arg(spec) {
                     Ok(layout) => {
@@ -621,6 +628,19 @@ fn run_compile(args: &[String]) -> ExitCode {
     }
     opts.target_height = height;
     opts.uv0_mode = uv0_mode;
+    opts.separate_parts = parts;
+    opts.drop_hidden = drop_hidden;
+    if lowpoly {
+        opts = opts.lowpoly();
+    }
+    if let (LoadedGameInput::Scene(scene), None, None) = (&loaded, scale, height) {
+        let metres = scene.unit.meters_per_unit();
+        if lowpoly {
+            opts.scale = metres;
+        } else if (metres - 1.0).abs() > 1e-9 {
+            eprintln!("warning: this script is not in metres, but games read glTF as metres; add --scale {metres} (--lowpoly does so itself)");
+        }
+    }
     if let Some(b) = box_uv {
         opts.box_uv_meters = Some(b);
     }
