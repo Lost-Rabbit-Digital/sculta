@@ -26,6 +26,7 @@ fn the_examples_build_strictly_and_keep_to_their_style() {
         ("man", include_str!("../../../examples/lowpoly/man.sculta")),
         ("woman", include_str!("../../../examples/lowpoly/woman.sculta")),
         ("gnome", include_str!("../../../examples/lowpoly/gnome.sculta")),
+        ("cat", include_str!("../../../examples/lowpoly/cat.sculta")),
         ("yard", include_str!("../../../examples/lowpoly/yard.sculta")),
         ("cottage", include_str!("../../../examples/lowpoly/cottage.sculta")),
         ("barrel", include_str!("../../../examples/lowpoly/barrel.sculta")),
