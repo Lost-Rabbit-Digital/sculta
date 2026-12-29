@@ -20,6 +20,8 @@ pub mod flesh;
 pub mod fuzz;
 pub mod human;
 pub mod light;
+pub mod lineup;
+pub mod lowpoly;
 pub mod keys;
 pub mod math;
 pub mod particles;
@@ -2892,7 +2894,7 @@ pub fn read_shot(path: &Path) -> Result<(Shot, PathBuf), String> {
     read_shot_styled(path, None)
 }
 
-/// Parse a shot file's text and set its style up; `style` (`ps1` or `photoreal`) turns
+/// Parse a shot file's text and set its style up; `style` (`ps1`, `photoreal` or `lowpoly`) turns
 /// that one on whether or not the file asks for it.
 pub fn parse_shot(text: &str, style: Option<&str>) -> Result<Shot, String> {
     if style == Some("ps1") {
@@ -2900,12 +2902,13 @@ pub fn parse_shot(text: &str, style: Option<&str>) -> Result<Shot, String> {
     }
     let mut shot: Shot = serde_json::from_str(text).map_err(|e| e.to_string())?;
     match (style, shot.style.as_deref()) {
+        (Some("lowpoly"), None | Some("lowpoly")) | (None, Some("lowpoly")) => return lowpoly::parse(text),
         (Some("photoreal"), None | Some("photoreal")) | (None, Some("photoreal")) => photoreal::set_up(&mut shot)?,
         (Some(a), Some(b)) => return Err(format!("the file asks for style `{b}`, not `{a}`")),
-        (Some(other), None) => return Err(format!("style `{other}`: expected ps1 or photoreal")),
+        (Some(other), None) => return Err(format!("style `{other}`: expected ps1, photoreal or lowpoly")),
         (None, None) => {}
         (None, Some("ps1")) => return ps1::parse(text, false),
-        (None, Some(other)) => return Err(format!("style `{other}`: expected ps1 or photoreal")),
+        (None, Some(other)) => return Err(format!("style `{other}`: expected ps1, photoreal or lowpoly")),
     }
     Ok(shot)
 }

@@ -1,0 +1,6 @@
+{
+  "width": 1400, "height": 1400, "frames": [1, 1], "samples": 16,
+  "models": [{"glb": "cottage.glb"}, {"glb": "ground.glb"}],
+  "cameras": [{"start": 1, "lens": 74, "eye": [7.6, -11.6, 4.3], "target": [0, 0, 2.35]}],
+  "style": "lowpoly"
+}

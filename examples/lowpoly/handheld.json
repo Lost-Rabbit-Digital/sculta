@@ -1,0 +1,33 @@
+{
+  "name": "handheld",
+  "chamfer": [0.07, 0.16],
+  "min_thickness": 0.12,
+  "trim_scale": 1.0,
+  "wobble": 0.008,
+  "chips": 0,
+  "tile_width": [0.24, 0.46],
+  "tile_gaps": 0.08,
+  "shade_low": [0.86, 0.85, 0.88],
+  "max_tris": 3000,
+  "max_prop_tris": 1500,
+  "palette": {
+    "steel": {
+      "color": [0.40, 0.42, 0.46],
+      "roughness": 0.55
+    },
+    "steel_dark": {
+      "color": [0.24, 0.25, 0.28],
+      "roughness": 0.6
+    },
+    "steel_light": {
+      "color": [0.68, 0.69, 0.74],
+      "roughness": 0.45
+    },
+    "grip_wood": [0.70, 0.41, 0.23],
+    "brass": {
+      "color": [0.86, 0.63, 0.27],
+      "roughness": 0.5
+    },
+    "bore": [0.09, 0.09, 0.12]
+  }
+}

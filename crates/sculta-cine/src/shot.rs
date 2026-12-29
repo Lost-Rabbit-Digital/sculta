@@ -93,7 +93,7 @@ pub struct Shot {
     /// Lines that characters say: each moves mouth and jaw parts over time.
     #[serde(default)]
     pub speech: Vec<Speech>,
-    /// `ps1` or `photoreal`; load such a shot with [`crate::parse_shot`] or [`crate::read_shot`].
+    /// `ps1`, `photoreal` or `lowpoly`; load such a shot with [`crate::parse_shot`] or [`crate::read_shot`].
     #[serde(default)]
     pub style: Option<String>,
     /// Settings of the PS1 look, used when `style` or `--ps1` turns it on.
@@ -105,6 +105,12 @@ pub struct Shot {
     /// Settings of the photoreal look, used when `style` or `--photoreal` turns it on.
     #[serde(default)]
     pub photoreal: Option<crate::photoreal::Photoreal>,
+    /// Settings of the low-poly look, used when `style` or `--lowpoly` turns it on.
+    #[serde(default)]
+    pub lowpoly: Option<crate::lowpoly::Lowpoly>,
+    /// Whether [`crate::lowpoly::parse`] has filled that look in.
+    #[serde(skip)]
+    pub stylized: bool,
     /// The look as set up by [`crate::parse_shot`].
     #[serde(skip)]
     pub real: Option<crate::photoreal::Photoreal>,
@@ -1427,7 +1433,7 @@ impl Shot {
         if !(1..=8192).contains(&self.width) || !(1..=8192).contains(&self.height) {
             return Err("width and height must each be in 1..=8192".into());
         }
-        if self.style.is_some() && self.retro.is_none() && self.real.is_none() {
+        if self.style.is_some() && self.retro.is_none() && self.real.is_none() && !self.stylized {
             return Err("a shot with a style must be loaded with parse_shot or read_shot".into());
         }
         if self.frames[1] < self.frames[0] {

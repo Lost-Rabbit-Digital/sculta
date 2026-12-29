@@ -91,7 +91,7 @@ impl CachedPart {
 
     fn overlap_check(&self) -> OverlapCheck {
         *self.overlap.get_or_init(|| {
-            if self.inv.components > 1 {
+            if self.inv.components > 1 && !crate::stylized::is_kit(&self.mesh) {
                 crate::boolean::check_overlapping_components(&self.mesh)
             } else {
                 OverlapCheck::Clear
@@ -105,6 +105,9 @@ impl CachedPart {
 
     fn self_ix_check(&self) -> OverlapCheck {
         *self.self_ix.get_or_init(|| {
+            if crate::stylized::is_kit(&self.mesh) {
+                return OverlapCheck::Clear;
+            }
             crate::boolean::check_self_intersections(
                 &self.mesh,
                 crate::boolean::SELF_INTERSECTION_BUDGET,
@@ -230,6 +233,8 @@ pub struct Scene {
     pub unit: Unit,
     /// glTF export defaults (pivot, auto-smooth), set by `pivot(...)` / `smooth(...)` statements or CLI flags.
     pub export_settings: ExportSettings,
+    /// The low-poly style set by `style(...)`; parts are linted against it.
+    pub style: Option<Arc<crate::stylized::Style>>,
     pub strict_manifold: bool,
     /// Shorten long lists of healthy items in `observe().text` for readers with a small context
     /// window (the MCP servers set it, #919). Structured fields stay complete.
@@ -291,6 +296,7 @@ impl Scene {
             last_rendered_rev: u64::MAX,
             last_exported_rev: u64::MAX,
             unit: Unit::default(),
+            style: None,
             export_settings: ExportSettings::default(),
             strict_manifold: false,
             bounded_text: false,
@@ -1584,6 +1590,10 @@ impl Scene {
                     crate::invariants::MIN_COMPACTNESS
                 ),
             });
+        }
+        if crate::stylized::is_kit(mesh) {
+            // Loose pieces that pass through each other on purpose.
+            return Ok((Some(OverlapCheck::Clear), Some(OverlapCheck::Clear)));
         }
         let overlap = if inv.components > 1 {
             crate::boolean::check_overlapping_components(mesh)
@@ -2983,6 +2993,18 @@ impl Scene {
                 opts,
                 &mut findings,
             );
+            if crate::stylized::is_kit(&entry.mesh) {
+                // A kit is loose shells by design.
+                findings.retain(|f| f.part != *name || f.code != "FLOATING_SHELL");
+            }
+            if let Some(style) = &self.style {
+                findings.extend(style.check(&entry.mesh).into_iter().map(|(code, message)| LintFinding {
+                    severity: LintSeverity::Warn,
+                    code: code.into(),
+                    part: name.clone(),
+                    message,
+                }));
+            }
             if entry.inv.is_valid_solid() {
                 if entry.overlap_check() == OverlapCheck::Overlap {
                     findings.push(LintFinding {

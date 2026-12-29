@@ -62,6 +62,7 @@ pub mod shape_mesh;
 pub(crate) mod simd;
 pub mod spatial;
 pub mod step_brep;
+pub mod stylized;
 pub mod terrain;
 pub mod units;
 pub mod uv;

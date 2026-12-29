@@ -7,6 +7,7 @@
 
 mod bare_expr;
 pub mod compact;
+mod kit_ops;
 mod pipe_expr;
 pub mod pipeline;
 mod repair;
@@ -260,6 +261,16 @@ pub fn op_usage_hint(name: &str) -> Option<&'static str> {
         "decal" => Some("decal(\"logo.png\", at=(x,y,z), dir=(0,1,0), up=(0,0,1), rot=0, size=d|(w,h), depth=, anchor=, atlas=)"),
         "lettering" => Some("lettering(\"TEXT\", at=(x,y,z), dir=(0,1,0), up=(0,0,1), rot=0, size=0.1, font=, color=(r,g,b), atlas=)"),
         "line" => Some("line([(x,y,z),...], width=0.01, smooth=false, color=(r,g,b), atlas=)"),
+        "style" => Some("style(\"village\") or style(\"mine.json\")"),
+        "chunk" => Some("chunk((w,d,h), mat=\"stone\", at=, rot=, taper=, wobble=, chamfer=, chips=, seed=0)"),
+        "turned" => Some("turned([(radius,z),...], sides=10, mat=\"stone_warm\", at=, rot=, seed=0)"),
+        "timber" => Some("timber((x,y,z), (x,y,z), thick=0.15, mat=\"wood\", seed=0)"),
+        "boards" => Some("boards((width,thickness,height), n=4, mat=\"wood_dark\", at=, rot=, seed=0)"),
+        "cobbles" => Some("cobbles((width,height), n=5, mat=\"stone_warm\", at=, rot=, seed=0)"),
+        "gable_roof" => Some("gable_roof((across,along), rise, over=0.35, rows=5, mat=\"roof\", under=\"roof_under\", trim=\"wood\", at=, rot=, seed=0)"),
+        "foliage" => Some("foliage(r, squash=0.85, mat=\"leaf\", at=, seed=0)"),
+        "kit" => Some("kit([piece, ...], shade=true)"),
+        "settle" => Some("settle(sag=0, flare=0, spread=0, lean=0, eave=)"),
         "inst" | "instance" => Some("inst(proto, at=[(x,y,z),...], rot=[(rx,ry,rz),...], scale=, group=, name=)"),
         _ => None,
     }
@@ -268,6 +279,15 @@ pub fn op_usage_hint(name: &str) -> Option<&'static str> {
 /// Progressive on-demand domain specs (loaded only when requested).
 pub fn spec_topic(topic: &str) -> Result<&'static str, String> {
     match topic.trim().to_lowercase().as_str() {
+        "lowpoly" | "style" | "stylized" => Ok(
+            "Sculta-Pipe // Chunky Low-Poly Models (Z-up, metres, front faces -Y):\n\
+             - `style(\"village\")` (crooked, storybook) or `style(\"modern\")` (straighter) first, or your own `style(\"mine.json\")`: chamfer sizes, palette, unevenness and triangle budgets for the whole set. With a style, `mat(\"wood\")` takes its colour and `lint` checks parts against it\n\
+             - Pieces: `chunk((w,d,h), mat=, taper=, at=, rot=)` block; `timber(a, b, thick=0.15)` beam, thicker at `a`; `boards((w,t,h), n=4)` door or fence, foot at z=0; `cobbles((w,h), n=5)` stones in a wall facing -Y; `gable_roof((across,along), rise, over=0.35, rows=5, trim=)` ridge along Y, eaves at z=0; `foliage(r)`; `turned([(radius,z),...], sides=10)` pots, barrels, domes\n\
+             - `kit([a, b, ...])` joins pieces as they are and shades them; never `add` or `union` them. Pieces should pass into each other\n\
+             - `| settle(sag=0.15, flare=0.12, spread=0.05, lean=0.04, eave=2.2)` last: bends the whole building, so the parts follow one shape\n\
+             - Name pieces with `_`. Keep walls plain and put detail at doors, corners and roof edges. One big idea per model (a huge roof, a tiny door). Same `seed=` gives the same piece; a new one, another\n\
+             - Look: `sculta shot` with `\"style\": \"lowpoly\"`, and `sculta lineup a.glb b.glb -o set.png` to compare a set. Game file: `sculta-gamedev compile x.sculta --palette-uv`"
+        ),
         "terrain" => Ok(
             "Sculta-Pipe // Terrain (height field ground, Z-up):\n\
              - `terrain(size=(x,y), cells=(64,64), noise=[(frequency,height),...], ridged=false, seed=0, skirt=1)` — centred grid; each layer adds up to +-height; UVs in metres; skirt>0 closes it (walls + base that deep below the lowest point), skirt=0 is an open sheet\n\
@@ -383,7 +403,7 @@ pub fn spec_topic(topic: &str) -> Result<&'static str, String> {
              - Rig a single soft mesh: `bind(\"body\", \"all\", smooth=12)` — every vertex starts on its nearest bone (distance scaled by how thick the body is around each bone, so a big head keeps its surface) and weights are then averaged over the surface 12 times, up to 4 influences. `weight(...)` brushes still apply. Export with `sculta eval --rigged`.\n\
              - Recipe: `blend` the body from soft primitives with k 0.05-0.1, `paint` the face, `offset` + `clip` clothes, `smooth(80)`, then bones + `bind(..., smooth=)`. See examples/cute_camper.sculta."
         ),
-        other => Err(format!("unknown spec topic '{other}' (valid: deform, curves, uv, textures, remesh, scene, rig, motion, character)")),
+        other => Err(format!("unknown spec topic '{other}' (valid: deform, curves, uv, textures, remesh, scene, rig, motion, character, lowpoly)")),
     }
 }
 

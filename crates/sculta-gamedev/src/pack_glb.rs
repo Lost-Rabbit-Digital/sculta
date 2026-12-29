@@ -991,9 +991,23 @@ impl GlbBuilder {
                 "roughnessFactor": 1.0
             }),
         );
+        let mut extensions = Map::new();
+        if let Some(png) = &palette.emissive_png {
+            let tex = self.push_png_texture_with_sampler(&format!("{name}_palette_emissive"), png, true);
+            obj.insert("emissiveTexture".into(), json!({ "index": tex }));
+            let strength = palette.emissive_strength;
+            obj.insert("emissiveFactor".into(), { let f = strength.min(1.0); json!([f, f, f]) });
+            if strength > 1.0 {
+                extensions.insert("KHR_materials_emissive_strength".into(), json!({ "emissiveStrength": strength }));
+                self.mark_extension("KHR_materials_emissive_strength", false);
+            }
+        }
         if unlit {
-            obj.insert("extensions".into(), json!({ "KHR_materials_unlit": {} }));
+            extensions.insert("KHR_materials_unlit".into(), json!({}));
             self.mark_extension("KHR_materials_unlit", false);
+        }
+        if !extensions.is_empty() {
+            obj.insert("extensions".into(), Value::Object(extensions));
         }
         self.materials.push(Value::Object(obj));
         idx
@@ -1451,6 +1465,24 @@ fn push_visual_node(
     idx
 }
 
+/// The mesh's own vertex colours (from `vcolor()` or `kit()`), times the baked ones if asked for.
+fn vertex_colors(mesh: &PolyMesh, bake: Option<&BakeOptions>) -> Option<Vec<Vec<[f32; 4]>>> {
+    let has_own = mesh.faces.iter().any(|f| f.colors.len() == f.verts.len());
+    let mut out = match bake {
+        Some(bake) => bake_vertex_colors(mesh, bake),
+        None if has_own => mesh.faces.iter().map(|f| vec![[1.0; 4]; f.verts.len()]).collect(),
+        None => return None,
+    };
+    for (corners, f) in out.iter_mut().zip(&mesh.faces) {
+        if f.colors.len() == corners.len() {
+            for (c, own) in corners.iter_mut().zip(&f.colors) {
+                *c = std::array::from_fn(|k| c[k] * own[k]);
+            }
+        }
+    }
+    Some(out)
+}
+
 /// Compile a single `PolyMesh` into a game-ready `.glb` + structured report + colliders + optional baked maps.
 pub fn compile_game_mesh(mesh: &PolyMesh, opts: &CompileOptions) -> Result<CompiledGameAsset> {
     if mesh.faces.is_empty() || mesh.verts.is_empty() {
@@ -1663,10 +1695,7 @@ pub fn compile_game_mesh(mesh: &PolyMesh, opts: &CompileOptions) -> Result<Compi
         (None, None)
     };
 
-    let lod0_vcol = opts
-        .bake_vcolor
-        .as_ref()
-        .map(|bake| bake_vertex_colors(&working, bake));
+    let lod0_vcol = vertex_colors(&working, opts.bake_vcolor.as_ref());
 
     let lod0_name = if opts.lod_ratios.is_empty() {
         opts.asset_name.clone()
@@ -1718,10 +1747,7 @@ pub fn compile_game_mesh(mesh: &PolyMesh, opts: &CompileOptions) -> Result<Compi
                 .unwrap_or_else(|| opts.engine.preset().default_box_uv_meters);
             v_down(project_box_uv0(&lvl.mesh, scale))
         };
-        let lod_vcol = opts
-            .bake_vcolor
-            .as_ref()
-            .map(|bake| bake_vertex_colors(&lvl.mesh, bake));
+        let lod_vcol = vertex_colors(&lvl.mesh, opts.bake_vcolor.as_ref());
         let (lod_mesh_idx, lod_stats) = pack_visual_mesh(
             &mut builder,
             &lvl.summary.name,
@@ -1833,7 +1859,7 @@ pub fn compile_game_mesh(mesh: &PolyMesh, opts: &CompileOptions) -> Result<Compi
         trim_sheet: trim_sheet_report,
         variant_names: variant_names_out,
         has_tangents: opts.generate_tangents,
-        has_vertex_colors: opts.bake_vcolor.is_some(),
+        has_vertex_colors: lod0_vcol.is_some(),
         unlit: opts.unlit,
         lods: lod_summaries,
         collider_report,

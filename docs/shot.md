@@ -310,6 +310,12 @@ Lens and film effects, all off by default and each constant or keyed:
 
 `ao` and focus are screen-space: translucent materials cast no occlusion and are blurred with what is behind them.
 
+## Low-poly style
+
+`"style": "lowpoly"` or `--lowpoly` lights a shot for chunky flat-coloured models: warm sun, cool shade, contact
+shadows and a little glow. `"lowpoly": {"mood": "dusk"}` picks `day` (default), `dusk` or `clay`. Whatever the file
+sets itself wins. See [the low-poly style](lowpoly.md).
+
 ## PS1 style
 
 ![The same frame of a textured crate without the style (left) and with it (right)](assets/shot-ps1.png)
