@@ -57,6 +57,12 @@ fn joints_can_be_turned_and_moved() {
 }
 
 #[test]
+fn a_joint_refuses_the_sizes_it_does_not_use() {
+    assert!(run("a = snap_ball(5, clearance=0.5)").expect_err("refused").contains("does not change snap_ball; set it on snap_socket"));
+    assert!(run("a = snap_socket(5, slot=2)").expect_err("refused").contains("set it on snap_ball"));
+}
+
+#[test]
 fn the_test_plate_builds() {
     let (s, _) = run("units(\"mm\")\nplate = snap_test(5)").expect("plate");
     assert!(s.get_part("plate").is_ok());
