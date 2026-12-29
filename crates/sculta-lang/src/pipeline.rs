@@ -3468,9 +3468,10 @@ impl<'a> Parser<'a> {
             // motion_pose("aim", "kaykit/Ranged_Bow_Aiming_Idle", 0.5) stores one moment of it.
             "motion" | "motion_pose" => return self.eval_motion(name, &pos, &kw, &ctx),
             // spin("clip", "Prop", axis=y, rpm=600, duration=2.4) turns a bone steadily: two keys
-            // whose angle runs on past 180 degrees (keys interpolate the angle as written).
+            // whose angle runs on past 180 degrees (keys interpolate the angle as written). A
+            // direction axis=(1, 0, -1) takes a key a degree instead (see `spin_keys`).
             "spin" => {
-                let usage = "spin(clip, bone, axis=x|y|z, rpm=, duration=) or turns= instead of rpm";
+                let usage = "spin(clip, bone, axis=x|y|z|(x,y,z), rpm=, duration=) or turns= instead of rpm";
                 let arg = |i: usize, key: &str| {
                     pos.get(i).or_else(|| kw.get(key)).ok_or(format!("{ctx}: {usage} is missing '{key}'"))
                 };
@@ -3479,11 +3480,18 @@ impl<'a> Parser<'a> {
                 if self.scene.rig.bone(&bone).is_none() {
                     return Err(format!("{ctx}: unknown bone '{bone}' (define it with bone(...) first)"));
                 }
-                let axis = match arg(2, "axis")?.as_str(&ctx)? {
-                    "x" | "X" => 0,
-                    "y" | "Y" => 1,
-                    "z" | "Z" => 2,
-                    other => return Err(format!("{ctx}: spin axis must be x, y or z, not '{other}'")),
+                let axis_arg = arg(2, "axis")?;
+                let slanted = matches!(axis_arg, Val::List(_)).then(|| axis_arg.as_vec3(&ctx)).transpose()?;
+                let axis = match slanted {
+                    Some(_) => 0,
+                    None => match axis_arg.as_str(&ctx)? {
+                        "x" | "X" => 0,
+                        "y" | "Y" => 1,
+                        "z" | "Z" => 2,
+                        other => {
+                            return Err(format!("{ctx}: spin axis must be x, y, z or a direction (x, y, z), not '{other}'"))
+                        }
+                    },
                 };
                 let num = |v: Option<&Val>| v.map(|v| v.as_num(&ctx)).transpose();
                 let duration = arg(4, "duration")?.as_num(&ctx)?;
@@ -3498,12 +3506,20 @@ impl<'a> Parser<'a> {
                 if numbers.iter().any(|v| !v.is_finite()) || duration <= 0.0 || start < 0.0 {
                     return Err(format!("{ctx}: spin needs finite numbers, duration > 0 and start >= 0"));
                 }
+                let keys = match slanted {
+                    Some(n) => sculta_core::rig::spin_keys(n.to_array(), start, duration, from, 360.0 * turns)
+                        .map_err(|e| format!("{ctx}: {e}"))?,
+                    None => [(start, from), (start + duration, from + 360.0 * turns)]
+                        .into_iter()
+                        .map(|(t, deg)| {
+                            let mut k = vec![t, 0.0, 0.0, 0.0];
+                            k[1 + axis] = deg;
+                            k
+                        })
+                        .collect(),
+                };
                 let track = self.scene.rig.anims.entry(clip).or_default().tracks.entry(bone).or_default();
-                for (t, deg) in [(start, from), (start + duration, from + 360.0 * turns)] {
-                    let mut k = vec![t, 0.0, 0.0, 0.0];
-                    k[1 + axis] = deg;
-                    track.push(k);
-                }
+                track.extend(keys);
                 return Ok(Val::Bool(true));
             }
             // pose("name", "Bone", (rx,ry,rz), ...) stores a named pose.
