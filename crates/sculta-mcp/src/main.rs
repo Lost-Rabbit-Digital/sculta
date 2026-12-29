@@ -277,6 +277,11 @@ fn export_options<'a>(args: &'a Value, paths: &[String]) -> Result<ExportOptions
     if pose.is_none() && frames.is_some() {
         return Err("ERR: 'frames' needs 'pose' (a clip name)".into());
     }
+    // 'pose' renders a PNG preview; with no .png output it would be ignored and the rest pose reported OK.
+    let png_only = |p: &String| Path::new(p).extension().is_some_and(|e| e.eq_ignore_ascii_case("png"));
+    if pose.is_some() && !paths.iter().any(png_only) {
+        return Err("ERR: 'pose' renders a PNG preview: add a .png output path, or remove 'pose'".into());
+    }
     let rigged = opt_bool(args, "rigged")?.unwrap_or(false);
     if rigged {
         let has_ext = |p: &String, want: &str| Path::new(p).extension().is_some_and(|e| e.eq_ignore_ascii_case(want));
@@ -1023,6 +1028,51 @@ mod tests {
             "{}",
             exact.text
         );
+    }
+
+    #[test]
+    fn pose_on_a_non_png_output_is_refused() {
+        let mut scene = Scene::new();
+        let eval = handle_tool_call(&mut scene, "eval", &json!({"code":"k=box(1,1,1)"}));
+        assert!(!eval.is_error, "{}", eval.text);
+        let out = std::env::temp_dir().join("sculta_mcp_pose_guard.stl");
+        let _ = std::fs::remove_file(&out);
+        let res = handle_tool_call(
+            &mut scene,
+            "export",
+            &json!({"path": out.to_str().unwrap(), "pose": "walk"}),
+        );
+        assert!(res.is_error && res.text.contains("pose"), "{}", res.text);
+        assert!(!out.exists(), "a .stl was written with an ignored pose");
+    }
+
+    #[test]
+    fn pose_with_a_png_output_still_renders_beside_a_glb() {
+        let mut scene = Scene::new();
+        let code = "base = box(1, 1, 0.2, at=(0, 0, 0.1))\n\
+            arm = box(0.2, 0.2, 1.0, at=(0, 0, 0.7))\n\
+            bone(\"Base\", \"\", (0, 0, 0), (0, 0, 0.2))\n\
+            bone(\"Arm\", \"Base\", (0, 0, 0.2), (0, 0, 1.2))\n\
+            bind(\"base\", \"Base\")\n\
+            bind(\"arm\", \"Arm\")\n\
+            pose(\"lean\", \"Arm\", (0, 90, 0))";
+        let dir = std::env::temp_dir().join("sculta_mcp_pose_mixed");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let png = dir.join("preview.png");
+        let glb = dir.join("part.glb");
+        let res = handle_tool_call(
+            &mut scene,
+            "eval",
+            &json!({
+                "code": code,
+                "out": [png.to_str().unwrap(), glb.to_str().unwrap()],
+                "pose": "lean"
+            }),
+        );
+        assert!(!res.is_error, "{}", res.text);
+        assert!(png.exists() && glb.exists(), "{}", res.text);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     use std::io::{BufReader, Cursor};
