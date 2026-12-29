@@ -331,7 +331,7 @@ Lines and labels are drawn over the finished picture: glow, tone mapping, blur a
 | Field | Meaning |
 |---|---|
 | `lines[].edges` | Draw the edges of every part whose name starts with this (`""` for all): where faces meet at more than `angle` degrees (30), open borders and, unless `"outline": false`, where a rounded surface turns away from the camera. |
-| `lines[].section` | Draw where parts whose name starts with `of` cross planes across `axis`: `at` a list of places or `every` so many metres. With `"space": "object"` (the default) the planes move with the model, like the frames of a hull; with `"world"` they stand still, like a waterline. |
+| `lines[].section` | Draw where parts whose name starts with `of` cross planes across `axis`: `at` a list of places (up to 1000) or `every` so many metres. A part that would take more than 1000 planes is an error, so use a larger `every`. With `"space": "object"` (the default) the planes move with the model, like the frames of a hull; with `"world"` they stand still, like a waterline. |
 | `lines[].points` | Draw a path through these points, in the space of `group` if there is one; `"closed": true` joins its ends. |
 | `width`, `color`, `alpha`, `draw` | Pixels wide (2), display sRGB (black), opacity (1) and how much of each line's length is drawn (1), each constant or keyed. Edges and sections also fade with their part's group. |
 | `dash` | `[drawn, left out]` in pixels. |
