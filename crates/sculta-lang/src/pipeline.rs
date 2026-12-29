@@ -5701,6 +5701,23 @@ impl<'a> Parser<'a> {
                             other_owner: None,
                         });
                 }
+                // A selector that picks no face paints nothing: say so (#228).
+                if let Some(sel) = tag_filter {
+                    let picked = match FaceSelector::parse_simple(sel) {
+                        Ok(f) => !f.select(&mesh).is_empty(),
+                        Err(_) => mesh.faces.iter().any(|f| f.has_tag(sel)),
+                    };
+                    if !picked {
+                        let part = match self.current_target.as_deref() {
+                            Some(part) => format!(" on part '{part}'"),
+                            None => String::new(),
+                        };
+                        self.scene.push_warning(format!(
+                            "{ctx}{part}: mat(\"{}\") with faces=\"{sel}\" matches no face, so nothing is painted",
+                            mat.name
+                        ));
+                    }
+                }
                 // `tile=` asks for this size, whatever UVs the faces had.
                 let retiled = kw.contains_key("tile").then(|| mat.clone());
                 mesh.assign_material(mat, tag_filter);
