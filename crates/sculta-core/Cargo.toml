@@ -23,6 +23,8 @@ epaint_default_fonts = { version = "0.38", optional = true }
 rayon = { version = "1", optional = true }
 
 [features]
+# Draw text from a font.
+lettering = ["dep:harfrust", "dep:skrifa", "dep:epaint_default_fonts"]
 # Read the images of textured parts for a game-ready atlas. Off for the WebAssembly build.
 textures = ["dep:image"]
 # Cook texture recipes named in `mat(texture=)`. Needs the Rust version of sculta-texture.
@@ -35,9 +37,7 @@ layers = [
     "dep:texturecraft-core",
     "dep:texturecraft-geom",
     "dep:texturecraft-texel",
-    "dep:harfrust",
-    "dep:skrifa",
-    "dep:epaint_default_fonts",
+    "lettering",
     "dep:rayon",
 ]
 

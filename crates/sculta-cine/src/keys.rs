@@ -178,6 +178,9 @@ impl Renderer<'_> {
                 h.u64(self.mat_hash[m as usize]).floats(&look.base[m as usize]);
             }
         }
+        if !shot.lines.is_empty() || !shot.labels.is_empty() {
+            self.overlay_key(&mut h, &subs[0], &look);
+        }
         h.finish()
     }
 }
@@ -200,6 +203,9 @@ pub(crate) fn mat_hash(m: &crate::Mat) -> u64 {
     h.text(&format!("{} {:?} {} {} {} {:?} {} {:?} {:?}", m.name, m.base, m.alpha, m.metallic, m.roughness, m.emissive, m.double_sided, m.procedural, m.fade));
     if let Some(w) = &m.wear {
         h.text(&format!("{w:?}"));
+    }
+    if let Some(c) = &m.contours {
+        h.text(&format!("{c:?}"));
     }
     if let Some(z) = &m.fuzz {
         h.text(&format!("{z:?}"));

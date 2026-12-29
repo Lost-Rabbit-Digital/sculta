@@ -27,6 +27,7 @@ pub mod math;
 pub mod particles;
 mod path;
 mod pit;
+pub mod overlay;
 pub mod photoreal;
 pub mod post;
 pub mod ps1;
@@ -74,6 +75,7 @@ pub struct Mat {
     pub tiles: Vec<(shot::Tile, std::sync::Arc<tex::PbrMaps>)>,
     pub fade: Option<shot::Fade>,
     pub wear: Option<shot::Wear>,
+    pub contours: Option<shot::Contours>,
     pub alpha_mode: AlphaMode,
     /// Share of light that goes through rather than being scattered back: glass (photoreal style).
     pub transmission: f32,
@@ -262,6 +264,7 @@ impl Scene {
                 relief: None,
                 fade: None,
                 wear: None,
+                contours: None,
                 alpha_mode: AlphaMode::Opaque,
                 transmission: m.transmission.clamp(0.0, 1.0),
                 ior: m.ior.max(1.0),
@@ -286,6 +289,7 @@ impl Scene {
                 relief: None,
                 fade: None,
                 wear: None,
+                contours: None,
                 alpha_mode: AlphaMode::Opaque,
                 transmission: 0.0,
                 ior: 1.5,
@@ -632,6 +636,8 @@ fn load_scene_as(shot: &Shot, root: &Path, at_rest: bool) -> Result<Scene, Strin
             mat.tiles = o.tiles.iter().filter_map(laid).collect();
             mat.fade = o.fade.clone();
             mat.wear = o.wear.clone();
+            // They are drawn for a picture, not part of the model.
+            mat.contours = o.contours.clone().filter(|_| !at_rest);
             mat.fuzz = o.fuzz.clone();
             if let Some(a) = o.alpha {
                 mat.alpha = a;
@@ -707,6 +713,7 @@ fn load_scene_as(shot: &Shot, root: &Path, at_rest: bool) -> Result<Scene, Strin
         eye::attach(&mut scene, &real.eyes)?;
         strands::grow_all(&mut scene, &real.hair)?;
     }
+    overlay::check_parts(shot, &scene)?;
     Ok(scene)
 }
 
@@ -1103,6 +1110,7 @@ pub struct Renderer<'a> {
     decals: decal::Layers,
     /// Per part: whether any of its triangles is translucent.
     see_through: Vec<bool>,
+    wires: overlay::Wires,
 }
 
 impl<'a> Renderer<'a> {
@@ -1111,6 +1119,7 @@ impl<'a> Renderer<'a> {
         let mut r = Renderer::bare(shot, scene);
         r.welded = Welded::all(&scene.parts).into_iter().map(std::sync::Arc::new).collect();
         r.face_n = scene.parts.iter().flat_map(|p| p.pos.chunks_exact(3).map(face)).collect();
+        r.wires = overlay::wires(shot, scene);
         r
     }
 
@@ -1141,6 +1150,7 @@ impl<'a> Renderer<'a> {
             mat_hash: self.mat_hash.clone(),
             decals: self.decals.clone(),
             see_through: self.see_through.clone(),
+            wires: overlay::rewire(&self.wires, self.shot, scene),
         }
     }
 
@@ -1156,7 +1166,7 @@ impl<'a> Renderer<'a> {
         let mat_hash = scene.mats.iter().map(keys::mat_hash).collect();
         let decals = decal::Layers::new(&shot.decals);
         let see_through = scene.parts.iter().map(|p| p.tri_mat.iter().any(|&m| scene.mats[m as usize].is_translucent())).collect();
-        Renderer { shot, scene, tri_base, welded: Vec::new(), face_n: Vec::new(), part_hash, mat_hash, decals, see_through }
+        Renderer { shot, scene, tri_base, welded: Vec::new(), face_n: Vec::new(), part_hash, mat_hash, decals, see_through, wires: Vec::new() }
     }
 
     /// Keyed group opacity, material colours, sky tint, ambient and exposure at frame `f`.
@@ -1312,7 +1322,8 @@ impl<'a> Renderer<'a> {
     fn render_into(&self, f: i32, threads: usize, t: &mut Canvas) -> Result<(), String> {
         if let Some(real) = &self.shot.real {
             self.trace_into(real, f, threads, t);
-            return Ok(());
+            let look = self.look_at(f as f32);
+            return self.overlay(t, &self.sub_frame(f, look.now, look.now, [0.0; 2], &look), &look);
         }
         let frame = self.prepare(f, threads, t)?;
         let (w, h) = (t.w, t.h);
@@ -1386,6 +1397,7 @@ impl<'a> Renderer<'a> {
         }
         t.rgb.resize(3 * w * h, 0);
         self.resolve(t, f, now, frame.look.exposure, threads);
+        self.overlay(t, &frame.mid, &frame.look)?;
         if let Some(retro) = &self.shot.retro {
             retro.finish(&mut t.rgb, w, h);
         }
@@ -1974,6 +1986,12 @@ impl<'a> Renderer<'a> {
                 surf.roughness += (w.roughness.unwrap_or(surf.roughness) - surf.roughness) * c;
                 surf.metallic *= 1.0 - c;
             }
+        }
+        if let Some(c) = &m.contours {
+            let face = norm(xp.dir(cross(sub(part.pos[k + 1], part.pos[k]), sub(part.pos[k + 2], part.pos[k]))));
+            let c = (contour_cover(c, xp, lp, face, ray, math::len(sub(p, view.eye)) * inv_f) * c.strength.at(look.now).clamp(0.0, 1.0), c.color.map(srgb_to_linear));
+            surf.base = math::lerp(surf.base, c.1, c.0);
+            surf.metallic *= 1.0 - c.0;
         }
         if !self.decals.is_empty() {
             n = self.decals.apply(&self.shot.decals, look.now, p, n, &mut surf);
@@ -2577,6 +2595,34 @@ fn sides(n: V3) -> V3 {
     let face = norm(n).map(|c| c.powi(8));
     let face = face.map(|c| if c < 0.02 * (face[0] + face[1] + face[2]) { 0.0 } else { c });
     scale(face, 1.0 / (face[0] + face[1] + face[2]))
+}
+
+/// How much the lines of `c` cover a pixel `spread` metres wide at `lp` on a face with normal `face`.
+fn contour_cover(c: &shot::Contours, xp: &Xform, lp: V3, face: V3, ray: V3, spread: f32) -> f32 {
+    let axis = overlay::axis(&c.axis).unwrap_or(2);
+    let mut up = [0.0; 3];
+    up[axis] = 1.0;
+    let (height, up) = match c.space.as_str() {
+        "object" => (lp[axis], scale(xp.dir(up), 1.0 / xp.scale.max(1e-9))),
+        _ => (xp.point(lp)[axis], up),
+    };
+    // Height gained along the face for a step across the ray.
+    let slant = dot(face, ray);
+    let climb = math::len(sub(up, scale(face, dot(up, ray) / if slant.abs() < 1e-3 { 1e-3f32.copysign(slant) } else { slant })));
+    // Level ground has no line to cross it, only one that would fill it.
+    if math::len(cross(up, face)) < 1e-3 * math::len(up) {
+        return 0.0;
+    }
+    let pixel = (climb * spread).max(1e-12);
+    let cover = |every: f32, width: f32| {
+        let off = (height - c.from) / every;
+        let away = (off - off.round()).abs() * every / pixel;
+        // Lines closer together than they are wide would only turn the surface dark.
+        let room = math::smoothstep(1.5, 3.0, every / pixel / width);
+        (0.5 * width.max(1.0) + 0.5 - away).clamp(0.0, 1.0) * width.min(1.0) * room
+    };
+    let bold = if c.bold_every > 0 { cover(c.every * c.bold_every as f32, c.bold_width.unwrap_or(2.0 * c.width)) } else { 0.0 };
+    cover(c.every, c.width).max(bold)
 }
 
 /// How much wear covers a point, 0..=1: streaks hanging from the top of the

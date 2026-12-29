@@ -33,8 +33,8 @@ pub mod joints;
 mod layer_bake;
 mod layer_presets;
 pub mod layers;
-#[cfg(feature = "layers")]
-mod lettering;
+#[cfg(feature = "lettering")]
+pub mod lettering;
 #[cfg(feature = "layers")]
 mod mark_bake;
 pub mod marks;

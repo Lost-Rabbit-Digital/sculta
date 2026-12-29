@@ -87,6 +87,12 @@ pub struct Shot {
     /// Soft patches projected onto the opaque surfaces (oil stains, scorch marks).
     #[serde(default)]
     pub decals: Vec<Decal>,
+    /// Edges, cuts and paths of a set width in pixels, drawn over the picture.
+    #[serde(default)]
+    pub lines: Vec<crate::overlay::Line>,
+    /// Text on points of the scene or of the picture.
+    #[serde(default)]
+    pub labels: Vec<crate::overlay::Label>,
     /// Material overrides by name (applied to every model).
     #[serde(default)]
     pub materials: BTreeMap<String, MatOverride>,
@@ -679,6 +685,9 @@ pub struct MatOverride {
     /// Weathering laid over the colour: streaks and grime.
     #[serde(default)]
     pub wear: Option<Wear>,
+    /// Lines at even heights, as on a map.
+    #[serde(default)]
+    pub contours: Option<Contours>,
     /// Short fibres standing on it, as on a soft toy (default style).
     #[serde(default)]
     pub fuzz: Option<crate::fuzz::Fuzz>,
@@ -768,6 +777,52 @@ pub struct Wear {
     /// How far the worn colour replaces the surface's, 0..=1.
     #[serde(default = "one")]
     pub strength: f32,
+}
+
+/// Lines on a surface at even steps of height, a set number of pixels wide.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Contours {
+    /// Metres from one line to the next.
+    pub every: f32,
+    /// A height that has a bolder line; the others count from it.
+    #[serde(default)]
+    pub from: f32,
+    #[serde(default = "contour_axis")]
+    pub axis: String,
+    /// Pixels wide.
+    #[serde(default = "contour_width")]
+    pub width: f32,
+    /// Every how many lines one is bolder (0 = none), and how wide that is (default: twice `width`).
+    #[serde(default = "contour_bold")]
+    pub bold_every: u32,
+    #[serde(default)]
+    pub bold_width: Option<f32>,
+    /// Display sRGB.
+    #[serde(default)]
+    pub color: V3,
+    /// How far the lines replace the surface's colour, constant or keyed.
+    #[serde(default = "contour_strength")]
+    pub strength: Scalar,
+    /// `world` heights, or heights of the model itself (`object`), which move with it.
+    #[serde(default = "contour_space")]
+    pub space: String,
+}
+
+fn contour_axis() -> String {
+    "z".into()
+}
+fn contour_width() -> f32 {
+    1.5
+}
+fn contour_bold() -> u32 {
+    5
+}
+fn contour_strength() -> Scalar {
+    Scalar::Const(1.0)
+}
+fn contour_space() -> String {
+    "world".into()
 }
 
 fn wear_streak_scale() -> f32 {
@@ -1486,6 +1541,14 @@ impl Shot {
             if let Some(f) = &m.fuzz {
                 f.check().map_err(|e| format!("material {name}: {e}"))?;
             }
+            if let Some(c) = &m.contours {
+                if !(c.every > 0.0 && c.every.is_finite()) || !c.from.is_finite() || crate::overlay::axis(&c.axis).is_none() || !matches!(c.space.as_str(), "world" | "object") {
+                    return Err(format!("material {name}: contours need `every` above 0, an axis x|y|z and a space world|object"));
+                }
+                if [c.width, c.bold_width.unwrap_or(1.0)].iter().any(|w| !(*w > 0.0 && *w <= 100.0)) {
+                    return Err(format!("material {name}: contours must be above 0 and at most 100 pixels wide"));
+                }
+            }
             if let Some(w) = &m.wear {
                 if !(0.0..=1.0).contains(&w.streaks) || !(0.0..=1.0).contains(&w.strength) || w.streak_scale <= 0.0 || w.corners < 0.0 {
                     return Err(format!("material {name}: wear streaks and strength must be in 0..=1, streak_scale above 0 and corners 0 or more"));
@@ -1494,6 +1557,16 @@ impl Shot {
                     return Err(format!("material {name}: wear grime is [full, none], two different heights"));
                 }
             }
+        }
+        for (i, l) in self.lines.iter().enumerate() {
+            l.check().map_err(|e| format!("lines[{i}]: {e}"))?;
+        }
+        for (i, l) in self.labels.iter().enumerate() {
+            l.check().map_err(|e| format!("labels[{i}]: {e}"))?;
+        }
+        let on = self.lines.iter().map(|l| &l.group).chain(self.labels.iter().map(|l| &l.group));
+        if let Some(g) = on.flatten().find(|g| !self.groups.contains_key(*g)) {
+            return Err(format!("lines and labels: unknown group `{g}`"));
         }
         for (i, d) in self.decals.iter().enumerate() {
             let unit = |v: f32| (0.0..=1.0).contains(&v);
