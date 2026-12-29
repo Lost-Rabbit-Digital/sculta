@@ -131,9 +131,26 @@ fn subdivide_across_axis(mesh: &PolyMesh, axis: char, steps: usize, op_id: u32) 
             break;
         }
     }
+    cut_at_planes(cur, ax, &planes, op_id)
+}
+
+/// Cut the triangles of `cur` at rising coordinates `planes` across axis 0, 1 or 2. An edge gets the
+/// same cut points from both of its sides, so a closed mesh stays closed.
+fn cut_at_planes(cur: PolyMesh, ax: usize, planes: &[f64], op_id: u32) -> PolyMesh {
     if planes.is_empty() {
         return cur;
     }
+    let coord = |v: Vec3| [v.x, v.y, v.z][ax];
+    let eps = 1e-9 * coord(cur.aabb().size()).abs().max(1e-9);
+    let between = |ta: f64, tb: f64| {
+        let start = planes.partition_point(|&q| q <= ta.min(tb) + eps);
+        let end = planes.partition_point(|&q| q < ta.max(tb) - eps);
+        start..end.max(start)
+    };
+    let span = |m: &PolyMesh, f: &[usize]| {
+        let t = [coord(m.verts[f[0]]), coord(m.verts[f[1]]), coord(m.verts[f[2]])];
+        (t[0].min(t[1]).min(t[2]), t[0].max(t[1]).max(t[2]))
+    };
 
     let mut out = PolyMesh::new();
     out.verts = cur.verts.clone();
@@ -150,7 +167,7 @@ fn subdivide_across_axis(mesh: &PolyMesh, axis: char, steps: usize, op_id: u32) 
     for f in &cur.faces {
         let v = [f.verts[0], f.verts[1], f.verts[2]];
         let (t0, t1) = span(&cur, &f.verts);
-        let crossed = between(&planes, t0, t1);
+        let crossed = between(t0, t1);
         tris.clear();
         if crossed.is_empty() {
             tris.push(v);
@@ -161,7 +178,7 @@ fn subdivide_across_axis(mesh: &PolyMesh, axis: char, steps: usize, op_id: u32) 
                 let (a, b) = (v[k], v[(k + 1) % 3]);
                 let (ta, tb) = (coord(cur.verts[a]), coord(cur.verts[b]));
                 ring.push((a, ta));
-                let cut = between(&planes, ta, tb);
+                let cut = between(ta, tb);
                 if cut.is_empty() {
                     continue;
                 }
@@ -1140,6 +1157,115 @@ fn check_axis(axis: char) -> Result<(), String> {
         'x'..='z' => Ok(()),
         _ => Err(format!("invalid deform axis '{axis}' (use x, y, z)")),
     }
+}
+
+/// A flat part laid onto a turned surface: the wall of a cylinder, or of any profile of `(radius, z)`
+/// points around the Z axis. See [`wrap_mesh`].
+struct WrapProfile {
+    /// Radius and height of each point, the length along the profile up to it, and the direction out.
+    points: Vec<(f64, f64, f64, (f64, f64))>,
+}
+
+impl WrapProfile {
+    fn new(profile: &[(f64, f64)]) -> Result<Self, String> {
+        if profile.len() < 2 {
+            return Err("wrap: profile needs at least 2 (r, z) points".into());
+        }
+        if profile.iter().any(|&(r, z)| !r.is_finite() || !z.is_finite() || r <= 0.0) {
+            return Err("wrap: every profile radius must be above 0".into());
+        }
+        let mut dirs = Vec::with_capacity(profile.len() - 1);
+        for w in profile.windows(2) {
+            let (dr, dz) = (w[1].0 - w[0].0, w[1].1 - w[0].1);
+            let len = dr.hypot(dz);
+            if len < 1e-9 {
+                return Err("wrap: profile has the same point twice in a row".into());
+            }
+            dirs.push((dr / len, dz / len, len));
+        }
+        let mut along = 0.0;
+        let mut points = Vec::with_capacity(profile.len());
+        for (i, &(r, z)) in profile.iter().enumerate() {
+            let (a, b) = (dirs[i.saturating_sub(1)], dirs[i.min(dirs.len() - 1)]);
+            let (tr, tz) = (a.0 + b.0, a.1 + b.1);
+            let len = tr.hypot(tz);
+            if len < 0.2 {
+                return Err(format!("wrap: the profile turns back on itself at ({r}, {z})"));
+            }
+            points.push((r, z, along, (tz / len, -tr / len)));
+            along += dirs.get(i).map_or(0.0, |d| d.2);
+        }
+        Ok(Self { points })
+    }
+
+    /// Radius, height and outward direction `s` along the profile, straight on past its ends.
+    fn at(&self, s: f64) -> (f64, f64, (f64, f64)) {
+        let p = &self.points;
+        let i = p.partition_point(|q| q.2 <= s).clamp(1, p.len() - 1);
+        let (a, b) = (&p[i - 1], &p[i]);
+        let t = (s - a.2) / (b.2 - a.2);
+        let u = t.clamp(0.0, 1.0);
+        let out = (a.3.0 + (b.3.0 - a.3.0) * u, a.3.1 + (b.3.1 - a.3.1) * u);
+        let len = out.0.hypot(out.1).max(1e-12);
+        (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t, (out.0 / len, out.1 / len))
+    }
+}
+
+/// Lay a flat part around the Z axis. The part is modelled facing the front: X runs around the
+/// surface, Z along the profile from its first point, and whatever stands towards the viewer (-Y)
+/// stands off the surface. `y = 0` lies on it. The middle (`x = 0`) stays at the front. Widths are
+/// true on the surface. Long edges are cut first, `segs` pieces to a full turn.
+pub fn wrap_mesh(mesh: &PolyMesh, profile: &[(f64, f64)], segs: usize, op_id: u32) -> Result<PolyMesh, String> {
+    if mesh.faces.is_empty() {
+        return Err("wrap: empty mesh".into());
+    }
+    let prof = WrapProfile::new(profile)?;
+    let bb = mesh.aabb();
+    let radius = |z: f64| prof.at(z).0;
+    // The narrowest place the part covers decides how finely it is cut and whether it still fits.
+    let knots = || prof.points.iter().map(|p| p.2).filter(|&s| s > bb.min.z && s < bb.max.z);
+    let r_min = knots().chain([bb.min.z, bb.max.z]).map(radius).fold(f64::INFINITY, f64::min);
+    if r_min <= 1e-9 {
+        return Err("wrap: past its end the profile runs into the axis; add a point to it".into());
+    }
+    let turn = std::f64::consts::TAU * r_min;
+    if bb.max.x - bb.min.x > turn * (1.0 + 1e-6) {
+        return Err(format!(
+            "wrap: the part is {:.4} wide, more than once around ({turn:.4}); scale it down or use a larger radius",
+            bb.max.x - bb.min.x
+        ));
+    }
+    let step = turn / segs.clamp(8, 720) as f64;
+    // A mesh that is already finer than the cuts only gets worse from them.
+    let coarse = |axis: fn(Vec3) -> f64, limit: f64| {
+        mesh.faces.iter().any(|f| {
+            let (lo, hi) = f.verts.iter().map(|&v| axis(mesh.verts[v])).fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), c| (a.min(c), b.max(c)));
+            hi - lo > limit
+        })
+    };
+    let mut cur = triangulate_for_deform(mesh, op_id);
+    if coarse(|v| v.x, step * 1.5) {
+        let (from, to) = ((bb.min.x / step).floor() as i64, (bb.max.x / step).ceil() as i64);
+        let planes: Vec<f64> = (from..=to).map(|k| k as f64 * step).collect();
+        cur = cut_at_planes(cur, 0, &planes, op_id);
+    }
+    // Past its first and last point the profile runs straight on, so only the points between them bend.
+    let inner = &prof.points[1..prof.points.len() - 1];
+    let planes: Vec<f64> = inner.iter().map(|p| p.2).filter(|&s| s > bb.min.z && s < bb.max.z).collect();
+    let gap = planes.windows(2).map(|w| w[1] - w[0]).fold(f64::INFINITY, f64::min);
+    if !planes.is_empty() && (!gap.is_finite() || coarse(|v| v.z, gap * 1.5)) {
+        cur = cut_at_planes(cur, 2, &planes, op_id);
+    }
+    for v in &mut cur.verts {
+        let (r, z, out) = prof.at(v.z);
+        let rho = r - v.y * out.0;
+        if rho <= 0.0 {
+            return Err(format!("wrap: the part reaches the axis {:.4} behind the surface; make it thinner", v.y));
+        }
+        let (s, c) = (v.x / r).sin_cos();
+        *v = Vec3::new(rho * s, -rho * c, z - v.y * out.1);
+    }
+    Ok(cur)
 }
 
 /// Non-linear Simple Deform modifiers (`bend`, `twist`, `taper`) matching Blender's SimpleDeform math.

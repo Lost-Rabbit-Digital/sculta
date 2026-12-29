@@ -806,7 +806,7 @@ fn max_pipe_positional(op_name: &str) -> Option<usize> {
         "decimate" | "lod" | "remesh" | "group" => 1,
         "hull" => 0,
         "flat" => 0,
-        "pivot" => 1,
+        "pivot" | "wrap" => 1,
         "smooth" | "unwrap" | "uv" => 2,
         "retopo" => 1,
         "uv_project" => 2,
@@ -1067,6 +1067,7 @@ const PIPE_OP_NAMES: &[&str] = &[
     "flat",
     "solidify",
     "deform",
+    "wrap",
     "unwrap",
     "uv",
     "uv_project",
@@ -1229,7 +1230,7 @@ fn allowed_call_kwargs(name: &str) -> Option<&'static [&'static str]> {
         "sheet" => &["rows", "grid", "points", "pts", "thickness", "t", "wall", "wrap_u", "closed", "rot", "rotate", "at", "center", "z0"],
         "mesh" => &["points", "pts", "faces", "rot", "rotate", "at", "center", "z0"],
         "thread" | "helix" => &["r_minor", "r_min", "r_in", "r0", "r", "r_major", "r_maj", "r_out", "r1", "pitch", "p", "turns", "n", "segs", "segments", "rot", "rotate", "at", "center", "z0"],
-        "sweep" => &["profile", "path", "closed", "scale_end", "taper", "twist", "twist_deg", "rot", "rotate", "at", "center", "z0"],
+        "sweep" => &["profile", "path", "closed", "scale", "up", "scale_end", "taper", "twist", "twist_deg", "rot", "rotate", "at", "center", "z0"],
         "text3d" | "text" => &["text", "size", "h", "height", "depth", "d", "t", "rot", "rotate", "at", "center", "z0"],
         "terrain" => &["size", "cells", "noise", "ridged", "seed", "skirt", "heightmap", "heights", "anchor", "reach", "rot", "rotate", "at", "center", "z0"],
         "ground_z" => &["ground", "x", "y"],
@@ -1318,6 +1319,7 @@ fn allowed_pipe_kwargs(op_name: &str) -> Option<&'static [&'static str]> {
         "smooth" => &["angle", "weighted"],
         "pivot" => &["mode", "at"],
         "solidify" => &["t", "thickness", "offset", "open_top"],
+        "wrap" => &["r", "profile", "segs"],
         "deform" => &[
             "mode", "axis", "path", "corners", "angle", "factor", "subdivs", "amount", "scale", "octaves", "seed",
         ],
@@ -1438,6 +1440,7 @@ fn is_inplace_refinement_op(name: &str) -> bool {
             | "flat"
             | "solidify"
             | "deform"
+            | "wrap"
             | "unwrap"
             | "uv"
             | "remesh"
@@ -4340,7 +4343,34 @@ impl<'a> Parser<'a> {
                     .map(|v| v.as_num(&ctx))
                     .transpose()?
                     .unwrap_or(0.0);
-                if (scale_end - 1.0).abs() > 1e-6 || twist_deg.abs() > 1e-6 {
+                let up = kw.get("up").map(|v| v.as_vec3(&ctx)).transpose()?;
+                if let Some(v) = kw.get("scale") {
+                    if kw.contains_key("scale_end") || kw.contains_key("taper") {
+                        return Err(format!("{ctx}: use scale= or scale_end=, not both"));
+                    }
+                    let shape = || format!("{ctx}: scale is a list with a number or a (width, thickness) pair for each path point, or fewer spread evenly along the path");
+                    let Val::List(items) = v else { return Err(shape()) };
+                    let keys: Vec<(f64, f64)> = items
+                        .iter()
+                        .map(|item| match item {
+                            Val::List(p) if p.len() == 2 => Ok((p[0].as_num(&ctx)?, p[1].as_num(&ctx)?)),
+                            Val::Num(n) => Ok((*n, *n)),
+                            _ => Err(shape()),
+                        })
+                        .collect::<Result<_, _>>()?;
+                    if keys.len() < 2 {
+                        return Err(shape());
+                    }
+                    let scales = sculta_core::curves::spread_along(&keys, &path);
+                    sculta_core::curves::make_sweep_scaled(&prof, &path, &scales, twist_deg, closed, up, op_id)
+                        .map_err(|e| format!("{ctx}: {e}"))?
+                } else if up.is_some() {
+                    let last = path.len().saturating_sub(1).max(1) as f64;
+                    let scales: Vec<(f64, f64)> =
+                        (0..path.len()).map(|i| 1.0 + (scale_end - 1.0) * i as f64 / last).map(|s| (s, s)).collect();
+                    sculta_core::curves::make_sweep_scaled(&prof, &path, &scales, twist_deg, closed, up, op_id)
+                        .map_err(|e| format!("{ctx}: {e}"))?
+                } else if (scale_end - 1.0).abs() > 1e-6 || twist_deg.abs() > 1e-6 {
                     sculta_core::curves::make_sweep_advanced(
                         &prof, &path, scale_end, twist_deg, closed, op_id,
                     )
@@ -5849,6 +5879,19 @@ impl<'a> Parser<'a> {
                     .unwrap_or(false);
                 sculta_core::deform::solidify_mesh(&mesh, t, offset, open_top, op_id)
                     .map_err(|e| format!("{ctx}: {e}"))
+            }
+            "wrap" => {
+                let segs = whole_count(kw.get("segs").map_or(Ok(96.0), |v| v.as_num(&ctx))?, &ctx)?;
+                warn_if_clamped(self.scene, "wrap", "segs", segs, 8, 720);
+                let profile = match (kw.get("profile"), kw.get("r").or_else(|| pos.first())) {
+                    (Some(p), None) => p.as_vec2_list(&ctx)?,
+                    (None, Some(r)) => {
+                        let r = r.as_num(&ctx)?;
+                        vec![(r, 0.0), (r, 1.0)]
+                    }
+                    _ => return Err(format!("{ctx}: wrap needs r= for a cylinder or profile=[(r, z), ...] for a turned shape")),
+                };
+                sculta_core::deform::wrap_mesh(&mesh, &profile, segs, op_id).map_err(|e| format!("{ctx}: {e}"))
             }
             "deform" => {
                 let mode = kw

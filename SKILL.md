@@ -143,8 +143,8 @@ Minimize round-trips and output tokens by treating `Sculta-Pipe` as a parametric
   - `section(part, z)` — returns 2D cross-section loop count & area at plane `Z`.
   - `clearance(a, b)` — exact minimum 3D distance between parts `a` and `b` (`min_dist`; reports `INTERSECTING` with `min_dist=0` when they overlap, plus `aabb_gap`).
 - **Advanced Topics (load via `sculta spec --topic <name>` or MCP `inspect({ topic })`):**
-  - `deform`: `solidify(t, offset=-1.0, open_top=false)`, `deform("bend"|"twist"|"taper"|"curve"|"lattice"|"noise", ...)`
-  - `curves`: `bezier([...])`, `nurbs([...])`, `sweep(profile2d, path3d, scale_end=, twist=)`
+  - `deform`: `solidify(t, offset=-1.0, open_top=false)`, `deform("bend"|"twist"|"taper"|"curve"|"lattice"|"noise", ...)`, `wrap(r)` / `wrap(profile=[(r,z),...])`
+  - `curves`: `bezier([...])`, `nurbs([...])`, `sweep(profile2d, path3d, scale_end= or scale=[...], up=, twist=)`
   - `uv` covers `smooth(angle=35)`, `flat()`, `unwrap()`, `tangents()`, `vcolor(color=(0.2,0.5,0.8))` (GLB `COLOR_0`) and `decimate(ratio=)`.
   - `remesh`: `remesh(voxel_size=)`, `bisect(normal=, offset=)`, `retopo(faces=, iterations=, crease=, quads=, loops=, denoise=, fill_holes=, min_shell=)`
   - `fracture("part", n=8, seed=, inner=(r,g,b), at=, grain=, stretch=, pattern="voronoi"|"radial")`: watertight Voronoi chunks `part_frag{i}` (group `part_frags`) for game destruction; cut faces tagged `inner`; `pattern="radial"` breaks a pane like glass around `at`

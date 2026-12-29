@@ -2026,6 +2026,30 @@ pub(crate) fn add_sweep_rings(
     what: &str,
     section: &dyn Fn(usize) -> Vec<(f64, f64)>,
 ) -> Result<Vec<Vec<usize>>, String> {
+    sweep_rings(m, path, closed, up, false, what, section)
+}
+
+/// [`add_sweep_rings`] with the profile's +y side facing `up` at every point.
+pub(crate) fn add_upright_rings(
+    m: &mut PolyMesh,
+    path: &[Vec3],
+    closed: bool,
+    up: Vec3,
+    what: &str,
+    section: &dyn Fn(usize) -> Vec<(f64, f64)>,
+) -> Result<Vec<Vec<usize>>, String> {
+    sweep_rings(m, path, closed, up, true, what, section)
+}
+
+fn sweep_rings(
+    m: &mut PolyMesh,
+    path: &[Vec3],
+    closed: bool,
+    up: Vec3,
+    upright: bool,
+    what: &str,
+    section: &dyn Fn(usize) -> Vec<(f64, f64)>,
+) -> Result<Vec<Vec<usize>>, String> {
     let n = path.len();
     let seg_count = if closed { n } else { n - 1 };
     let mut dirs = Vec::with_capacity(seg_count);
@@ -2062,6 +2086,18 @@ pub(crate) fn add_sweep_rings(
             binormal = dirs[k].cross(normal).normalized();
         }
         frames.push((normal, binormal));
+    }
+
+    if upright {
+        let up = up.normalized();
+        for (frame, &d) in frames.iter_mut().zip(&dirs) {
+            let side = up.cross(d);
+            if side.len() < 0.02 {
+                return Err(format!("{what}: the path runs along up=, so the profile has no direction there"));
+            }
+            let side = side.normalized();
+            *frame = (side, d.cross(side));
+        }
     }
 
     let mut rings: Vec<Vec<Vec3>> = Vec::with_capacity(n);
