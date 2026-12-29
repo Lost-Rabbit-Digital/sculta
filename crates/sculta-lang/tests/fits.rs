@@ -53,3 +53,11 @@ fn clearance_says_how_deep_an_overlap_is() {
     let t = run(&format!("{KIT}clearance(body_1, head_deep)"), true).expect("report");
     assert!(t.contains("INTERSECTING") && t.contains("depth=0.5000") && t.contains("volume=8.0000"), "{t}");
 }
+
+#[test]
+fn a_part_inside_another_is_as_deep_as_its_middle() {
+    // The middle of the small box is 5 from the big box's faces; its corners are only 4 away.
+    let e = run("big = box(10,10,10)\nsmall = box(2,2,2)\nfits([\"big\"], [\"small\"])", true).expect_err("inside");
+    let depth: f64 = e.split("depth=").nth(1).and_then(|s| s.split(|c: char| !(c.is_ascii_digit() || c == '.')).next()).and_then(|s| s.parse().ok()).expect(&e);
+    assert!(depth > 4.8, "{e}");
+}
