@@ -4976,6 +4976,7 @@ impl<'a> Parser<'a> {
         clip: Option<&PolyMesh>,
         round: f64,
         voxel: f64,
+        ks: &[f64],
         op_id: u32,
     ) -> Result<PolyMesh, String> {
         let mut bb = Aabb::empty();
@@ -5003,7 +5004,7 @@ impl<'a> Parser<'a> {
         // A raised face limit is a request for more detail, so the grid may grow too.
         let lifted = self.scene.max_faces_per_part == 0 || self.scene.max_faces_per_part > 200_000;
         let max_nodes = if lifted { sculta_core::sdf::MAX_NODES_LARGE } else { sculta_core::sdf::MAX_NODES };
-        let spec = sculta_core::sdf::SdfSpec { inputs, k, offset, clip, round, voxel, max_nodes };
+        let spec = sculta_core::sdf::SdfSpec { inputs, k, offset, clip, round, voxel, max_nodes, ks };
         let (mesh, report) = sculta_core::sdf::build(&spec, op_id).map_err(|e| format!("{ctx}: {e}"))?;
         if report.coarsened {
             self.scene.push_warning(format!(
@@ -6437,9 +6438,20 @@ impl<'a> Parser<'a> {
                     Some(v) => inputs.push(v.as_mesh(&ctx)?),
                     None => {}
                 }
-                let k = num_kw(&kw, &["k", "radius", "smooth"], &ctx)?.unwrap_or(0.05);
+                // `k=[k0, k1, ...]`: one width per mesh, in order; each mesh joins the ones before it with its own width.
+                let (k, ks) = match ["k", "radius", "smooth"].iter().find_map(|key| kw.get(*key)) {
+                    Some(Val::List(items)) => {
+                        let ks = items.iter().map(|v| v.as_num(&ctx)).collect::<Result<Vec<f64>, _>>()?;
+                        if ks.len() != inputs.len() {
+                            return Err(format!("{ctx}: k= needs one width per mesh ({} given for {})", ks.len(), inputs.len()));
+                        }
+                        (ks.iter().fold(0.0_f64, |m, &v| m.max(v)), ks)
+                    }
+                    Some(v) => (v.as_num(&ctx)?, Vec::new()),
+                    None => (0.05, Vec::new()),
+                };
                 let voxel = num_kw(&kw, &["voxel_size", "voxel"], &ctx)?.unwrap_or(0.0);
-                self.sdf_build(&ctx, &inputs, k, 0.0, None, 0.0, voxel, op_id)
+                self.sdf_build(&ctx, &inputs, k, 0.0, None, 0.0, voxel, &ks, op_id)
             }
             "offset" => {
                 let d = kw
@@ -6467,7 +6479,7 @@ impl<'a> Parser<'a> {
                 };
                 let round = num_kw(&kw, &["round"], &ctx)?.unwrap_or(0.0);
                 let voxel = num_kw(&kw, &["voxel_size", "voxel"], &ctx)?.unwrap_or(0.0);
-                self.sdf_build(&ctx, std::slice::from_ref(&mesh), 0.0, d, clip.as_ref(), round, voxel, op_id)
+                self.sdf_build(&ctx, std::slice::from_ref(&mesh), 0.0, d, clip.as_ref(), round, voxel, &[], op_id)
             }
             "paint" => self.paint_op(&ctx, mesh, &pos, &kw, op_id),
             "remesh" => {

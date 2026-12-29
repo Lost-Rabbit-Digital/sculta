@@ -318,11 +318,14 @@ pub struct SdfSpec<'a> {
     pub voxel: f64,
     /// Most grid nodes, usually [`MAX_NODES`]. A bigger model gets larger voxels.
     pub max_nodes: usize,
+    /// One join width per input, in input order (`k` is then ignored, pass the largest of them as `k`).
+    /// Empty = `k` for every input. Input `i` is smooth-joined to the inputs before it with `ks[i]`.
+    pub ks: &'a [f64],
 }
 
 /// Build the zero level set of `smax(smin_k(inputs) - offset, clip, round)`.
 pub fn build(spec: &SdfSpec<'_>, op_id: u32) -> Result<(PolyMesh, SdfReport), String> {
-    let SdfSpec { inputs, k, offset, clip, round, voxel, max_nodes } = *spec;
+    let SdfSpec { inputs, k, offset, clip, round, voxel, max_nodes, ks } = *spec;
     for (name, v) in [("k", k), ("round", round), ("voxel_size", voxel)] {
         if !v.is_finite() || v < 0.0 {
             return Err(format!("{name} must be finite and >= 0 (got {v})"));
@@ -337,13 +340,20 @@ pub fn build(spec: &SdfSpec<'_>, op_id: u32) -> Result<(PolyMesh, SdfReport), St
     if inputs.is_empty() || inputs.iter().all(|m| m.faces.is_empty()) {
         return Err("no input meshes".into());
     }
+    if !ks.is_empty() && ks.len() != inputs.len() {
+        return Err(format!("k needs one width per mesh ({} given for {})", ks.len(), inputs.len()));
+    }
+    if let Some(bad) = ks.iter().find(|v| !v.is_finite() || **v < 0.0) {
+        return Err(format!("k must be finite and >= 0 (got {bad})"));
+    }
+    let kmax = ks.iter().fold(k, |m, &v| m.max(v));
     let mut bb = Aabb::empty();
     for m in inputs {
         for &v in &m.verts {
             bb.include(v);
         }
     }
-    let grow = offset.max(0.0) + k * 0.25;
+    let grow = offset.max(0.0) + kmax * 0.25;
     if let Some(c) = clip {
         let cb = c.aabb();
         let r = round;
@@ -355,7 +365,7 @@ pub fn build(spec: &SdfSpec<'_>, op_id: u32) -> Result<(PolyMesh, SdfReport), St
     }
     let grid0 = Grid::around_within(&bb, voxel, grow + 2.0 * voxel, max_nodes);
     let h = grid0.h;
-    let band = k + offset.abs() + round + 3.0 * h;
+    let band = kmax + offset.abs() + round + 3.0 * h;
     let grid = Grid::around_within(&bb, h, grow + 2.0 * h, max_nodes);
     // Each input only fills the part of the grid around it: many small pieces of a big model
     // would otherwise each need a field the size of the whole.
@@ -367,14 +377,15 @@ pub fn build(spec: &SdfSpec<'_>, op_id: u32) -> Result<(PolyMesh, SdfReport), St
 
     let n = grid.len();
     let mut field = vec![band as f32; n];
-    for f in &fields {
+    for (i, f) in fields.iter().enumerate() {
+        let k_in = if ks.is_empty() { k } else { ks[i] };
         let (w, [x0, y0, z0]) = (&f.window, f.first);
         for z in 0..w.nz {
             for y in 0..w.ny {
                 let (from, to) = (w.idx(0, y, z), grid.idx(x0, y0 + y, z0 + z));
                 for x in 0..w.nx {
                     let v = &mut field[to + x];
-                    *v = smin(f64::from(*v), f64::from(f.field.d[from + x]), k) as f32;
+                    *v = smin(f64::from(*v), f64::from(f.field.d[from + x]), k_in) as f32;
                 }
             }
         }
@@ -871,7 +882,7 @@ mod tests {
     fn blend_is_watertight_and_fills_the_join() {
         let a = sphere_at(0.3, Vec3::new(-0.25, 0.0, 0.0));
         let b = sphere_at(0.3, Vec3::new(0.25, 0.0, 0.0));
-        let spec = |k| SdfSpec { inputs: &[], k, offset: 0.0, clip: None, round: 0.0, voxel: 0.02, max_nodes: MAX_NODES };
+        let spec = |k| SdfSpec { inputs: &[], k, offset: 0.0, clip: None, round: 0.0, voxel: 0.02, max_nodes: MAX_NODES, ks: &[] };
         let inputs = [a, b];
         let hard = build(&SdfSpec { inputs: &inputs, ..spec(0.0) }, 7).expect("hard union");
         let soft = build(&SdfSpec { inputs: &inputs, ..spec(0.15) }, 7).expect("smooth union");
@@ -893,7 +904,7 @@ mod tests {
         let mut b = sphere_at(0.3, Vec3::new(0.0, 0.0, 0.3));
         b.assign_material(Material { name: "skin".into(), ..Material::default() }, None);
         let inputs = [a, b];
-        let (m, _) = build(&SdfSpec { inputs: &inputs, k: 0.1, offset: 0.0, clip: None, round: 0.0, voxel: 0.02, max_nodes: MAX_NODES }, 1)
+        let (m, _) = build(&SdfSpec { inputs: &inputs, k: 0.1, offset: 0.0, clip: None, round: 0.0, voxel: 0.02, max_nodes: MAX_NODES, ks: &[] }, 1)
             .expect("blend");
         let names: Vec<&str> = m.materials.iter().map(|x| x.name.as_str()).collect();
         assert_eq!(names, ["shirt", "skin"]);
@@ -910,7 +921,7 @@ mod tests {
         let body = make_box(0.4, 0.4, 0.4, 1);
         let inputs = [body];
         let (grown, _) =
-            build(&SdfSpec { inputs: &inputs, k: 0.0, offset: 0.05, clip: None, round: 0.0, voxel: 0.01, max_nodes: MAX_NODES }, 1)
+            build(&SdfSpec { inputs: &inputs, k: 0.0, offset: 0.05, clip: None, round: 0.0, voxel: 0.01, max_nodes: MAX_NODES, ks: &[] }, 1)
                 .expect("offset");
         closed(&grown);
         let bb = grown.aabb();
@@ -918,7 +929,7 @@ mod tests {
         let mut region = make_box(1.0, 1.0, 0.3, 1);
         region.translate(Vec3::new(0.0, 0.0, 0.2));
         let (shirt, _) = build(
-            &SdfSpec { inputs: &inputs, k: 0.0, offset: 0.03, clip: Some(&region), round: 0.02, voxel: 0.01, max_nodes: MAX_NODES },
+            &SdfSpec { inputs: &inputs, k: 0.0, offset: 0.03, clip: Some(&region), round: 0.02, voxel: 0.01, max_nodes: MAX_NODES, ks: &[] },
             1,
         )
         .expect("clipped");
@@ -946,7 +957,7 @@ mod tests {
                 inputs.push(fin);
             }
             let spec =
-                SdfSpec { inputs: &inputs, k: 0.001, offset: 0.0, clip: None, round: 0.0, voxel, max_nodes: MAX_NODES };
+                SdfSpec { inputs: &inputs, k: 0.001, offset: 0.0, clip: None, round: 0.0, voxel, max_nodes: MAX_NODES, ks: &[] };
             let (m, _) = build(&spec, 1).expect("fins");
             closed(&m);
             assert!(!crate::boolean::has_self_intersections(&m), "faces cross at voxel {voxel}");
@@ -960,7 +971,7 @@ mod tests {
         let inputs = [make_box(1.0, 1.0, 1.0, 1), plate];
         let lost = |voxel| {
             let spec =
-                SdfSpec { inputs: &inputs, k: 0.0, offset: 0.0, clip: None, round: 0.0, voxel, max_nodes: MAX_NODES };
+                SdfSpec { inputs: &inputs, k: 0.0, offset: 0.0, clip: None, round: 0.0, voxel, max_nodes: MAX_NODES, ks: &[] };
             build(&spec, 1).expect("builds").1.lost
         };
         assert!(lost(0.1) > 0.3, "{}", lost(0.1));
@@ -972,6 +983,7 @@ mod tests {
             round: 0.0,
             voxel: 0.1,
             max_nodes: MAX_NODES,
+            ks: &[],
         };
         assert!(build(&spec, 1).expect("box").1.lost < 0.02);
     }
@@ -984,7 +996,7 @@ mod tests {
         let inputs = [make_box(1.0, 1.0, 1.0, 1), sheet];
         let shells = |inputs: &[PolyMesh]| {
             let spec =
-                SdfSpec { inputs, k: 0.0, offset: 0.0, clip: None, round: 0.0, voxel: 0.05, max_nodes: MAX_NODES };
+                SdfSpec { inputs, k: 0.0, offset: 0.0, clip: None, round: 0.0, voxel: 0.05, max_nodes: MAX_NODES, ks: &[] };
             let (m, _) = build(&spec, 1).expect("builds");
             closed(&m);
             MeshInvariants::compute(&m).components
@@ -995,12 +1007,36 @@ mod tests {
     }
 
     #[test]
+    fn per_input_k_widens_only_its_own_join() {
+        let inputs = [sphere_at(0.3, Vec3::ZERO), sphere_at(0.2, Vec3::new(0.5, 0.0, 0.0))];
+        let vol = |ks: &[f64]| {
+            let k = ks.iter().fold(0.0_f64, |m, &v| m.max(v));
+            let spec = SdfSpec { inputs: &inputs, k, offset: 0.0, clip: None, round: 0.0, voxel: 0.01, max_nodes: MAX_NODES, ks };
+            let (m, _) = build(&spec, 1).expect("spheres");
+            closed(&m);
+            m.signed_volume()
+        };
+        let hard = vol(&[0.0, 0.0]);
+        let soft = vol(&[0.0, 0.15]);
+        assert!(soft > hard + 0.001, "soft {soft} hard {hard}");
+        // A plain k and the same k for every input give the same mesh.
+        let plain = {
+            let spec = SdfSpec { inputs: &inputs, k: 0.15, offset: 0.0, clip: None, round: 0.0, voxel: 0.01, max_nodes: MAX_NODES, ks: &[] };
+            let (m, _) = build(&spec, 1).expect("spheres");
+            m.signed_volume()
+        };
+        assert_eq!(vol(&[0.15, 0.15]), plain);
+        let bad = SdfSpec { inputs: &inputs, k: 0.1, offset: 0.0, clip: None, round: 0.0, voxel: 0.01, max_nodes: MAX_NODES, ks: &[0.1] };
+        assert!(matches!(build(&bad, 1), Err(e) if e.contains("one width per mesh")));
+    }
+
+    #[test]
     fn small_pieces_far_apart_match_a_single_build() {
         let near = [sphere_at(0.2, Vec3::ZERO)];
         let far = [sphere_at(0.2, Vec3::ZERO), sphere_at(0.2, Vec3::new(3.0, 1.0, 0.5))];
         let vol = |inputs: &[PolyMesh]| {
             let spec =
-                SdfSpec { inputs, k: 0.05, offset: 0.0, clip: None, round: 0.0, voxel: 0.02, max_nodes: MAX_NODES };
+                SdfSpec { inputs, k: 0.05, offset: 0.0, clip: None, round: 0.0, voxel: 0.02, max_nodes: MAX_NODES, ks: &[] };
             let (m, _) = build(&spec, 1).expect("spheres");
             closed(&m);
             m.signed_volume()
