@@ -4886,12 +4886,22 @@ impl<'a> Parser<'a> {
             }
             v.max(diag / 400.0)
         };
-        let spec = sculta_core::sdf::SdfSpec { inputs, k, offset, clip, round, voxel };
+        // A raised face limit is a request for more detail, so the grid may grow too.
+        let lifted = self.scene.max_faces_per_part == 0 || self.scene.max_faces_per_part > 200_000;
+        let max_nodes = if lifted { sculta_core::sdf::MAX_NODES_LARGE } else { sculta_core::sdf::MAX_NODES };
+        let spec = sculta_core::sdf::SdfSpec { inputs, k, offset, clip, round, voxel, max_nodes };
         let (mesh, report) = sculta_core::sdf::build(&spec, op_id).map_err(|e| format!("{ctx}: {e}"))?;
         if report.coarsened {
             self.scene.push_warning(format!(
                 "{ctx}: voxel_size {voxel:.4} needed too many cells; used {:.4} ({} nodes)",
                 report.voxel, report.nodes
+            ));
+        }
+        if report.lost > 0.02 {
+            self.scene.push_warning(format!(
+                "{ctx}: {:.0}% of the surface is thinner than the voxels ({:.4}) and is missing or has holes; use a smaller voxel_size or thicker pieces",
+                (report.lost * 100.0).max(1.0),
+                report.voxel
             ));
         }
         Ok(mesh)

@@ -28,7 +28,7 @@ fn write_stdout_line(line: &str) -> bool {
     }
 }
 
-const SCRIPT_OPTIONS: &str = "[--dialect|-d pipe|compact] [--unit|-u UNIT] [--strict|--no-strict] [--no-fs] [--allow-import-dir|--fs-root DIR] [--json] [--critique] [--profile general|mechanical|print] [--raw-box] [--contact-tolerance LEN] [--report-disjoint] [--scene] [--pivot origin|center|base] [--smooth DEG] [--external-textures] [--max-statements N] [--max-macro-calls N]";
+const SCRIPT_OPTIONS: &str = "[--dialect|-d pipe|compact] [--unit|-u UNIT] [--strict|--no-strict] [--no-fs] [--allow-import-dir|--fs-root DIR] [--json] [--critique] [--profile general|mechanical|print] [--raw-box] [--contact-tolerance LEN] [--report-disjoint] [--scene] [--pivot origin|center|base] [--smooth DEG] [--external-textures] [--max-statements N] [--max-macro-calls N] [--max-faces N]";
 const SHOT_HELP: &str = r#"OPTIONS:
   --out, -o PATTERN    Frame paths; %04d or #### is the frame number (optional with --sheet)
   --frames A..B|N,..   Frames to render (default: the shot's "frames" range; with --sheet,
@@ -165,6 +165,7 @@ fn print_help() {
            --smooth DEG          Default auto-smooth angle for parts that never call smooth()/flat() (0 = flat)\n\
            --max-statements N    Script statement limit (default: 4096, 0 = none), for generated scripts\n\
            --max-macro-calls N   Total macro-call limit (default: 2048, 0 = none)\n\
+           --max-faces N         Face limit for each part (default: 200000, 0 = none). Above it, blend() may also use a finer grid\n\
          \n\
          EXAMPLES:\n\
            sculta eval --scene --out scene.glb --render preview.png scene.sculta\n\
@@ -501,6 +502,7 @@ fn main() {
     let mut bone_names = None;
     let mut max_statements: Option<usize> = None;
     let mut max_macro_calls: Option<usize> = None;
+    let mut max_faces: Option<usize> = None;
     let mut in_file: Option<String> = None;
     let mut options_ended = false;
 
@@ -782,12 +784,16 @@ fn main() {
                 atlas_size = Some(n);
                 i += 2;
             }
-            flag @ ("--max-statements" | "--max-macro-calls") => {
+            flag @ ("--max-statements" | "--max-macro-calls" | "--max-faces") => {
                 let Some(n) = args.get(i + 1).and_then(|v| v.parse::<usize>().ok()) else {
                     eprintln!("ERR: {flag} requires a whole number (0 = no limit)");
                     process::exit(2);
                 };
-                let limit = if flag == "--max-statements" { &mut max_statements } else { &mut max_macro_calls };
+                let limit = match flag {
+                    "--max-statements" => &mut max_statements,
+                    "--max-faces" => &mut max_faces,
+                    _ => &mut max_macro_calls,
+                };
                 *limit = Some(n);
                 i += 2;
             }
@@ -924,6 +930,9 @@ fn main() {
     }
     if let Some(n) = max_macro_calls {
         scene.max_macro_calls = n;
+    }
+    if let Some(n) = max_faces {
+        scene.max_faces_per_part = n;
     }
     if let Some(u) = unit {
         scene.unit = u;

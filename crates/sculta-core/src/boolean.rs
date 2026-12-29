@@ -7090,19 +7090,25 @@ pub fn check_overlapping_components(mesh: &PolyMesh) -> OverlapCheck {
     //    O(T log T + candidate pairs). A first pass runs in world axes; if thin diagonal shells
     //    make the axis-aligned boxes useless, retry in the dominant edge frame, then deterministic
     //    45-degree / golden-angle orthonormal fallback frames (handling isotropic +/-45 deg fins).
-    if let Some(r) = overlap_pass(mesh, &comp_faces, &comp_vols, &global_bb, None, OVERLAP_WORLD_BUDGET) {
+    let (world, framed) = if n_faces > 200_000 {
+        let need = n_faces as u64 * 100;
+        (OVERLAP_WORLD_BUDGET.max(need), OVERLAP_FRAME_BUDGET.max(need.saturating_mul(2)))
+    } else {
+        (OVERLAP_WORLD_BUDGET, OVERLAP_FRAME_BUDGET)
+    };
+    if let Some(r) = overlap_pass(mesh, &comp_faces, &comp_vols, &global_bb, None, world) {
         return r;
     }
     let frame = dominant_edge_frame(mesh);
-    if let Some(r) = overlap_pass(mesh, &comp_faces, &comp_vols, &global_bb, Some(frame), OVERLAP_WORLD_BUDGET) {
+    if let Some(r) = overlap_pass(mesh, &comp_faces, &comp_vols, &global_bb, Some(frame), world) {
         return r;
     }
     for fb in fallback_overlap_frames() {
-        if let Some(r) = overlap_pass(mesh, &comp_faces, &comp_vols, &global_bb, Some(fb), OVERLAP_WORLD_BUDGET) {
+        if let Some(r) = overlap_pass(mesh, &comp_faces, &comp_vols, &global_bb, Some(fb), world) {
             return r;
         }
     }
-    match overlap_pass(mesh, &comp_faces, &comp_vols, &global_bb, Some(frame), OVERLAP_FRAME_BUDGET) {
+    match overlap_pass(mesh, &comp_faces, &comp_vols, &global_bb, Some(frame), framed) {
         Some(r) => r,
         None => OverlapCheck::Unverified,
     }
@@ -7387,9 +7393,17 @@ pub fn check_self_intersections_with_witness(mesh: &PolyMesh, budget: u64) -> (O
     // World axes first; thin diagonal geometry that defeats axis-aligned boxes gets fast
     // probes in the dominant edge frame and deterministic fallback frames before spending the
     // full budget.
-    let probe = budget.min(OVERLAP_WORLD_BUDGET);
+    // Beyond the usual 200,000 faces the work grows with the mesh: an even surface needs about 25
+    // visits for each triangle.
+    let (budget, world) = if mesh.faces.len() > 200_000 {
+        let need = mesh.faces.len() as u64 * 100;
+        (budget.max(need.saturating_mul(2)), OVERLAP_WORLD_BUDGET.max(need))
+    } else {
+        (budget, OVERLAP_WORLD_BUDGET)
+    };
+    let probe = budget.min(world);
     let first = self_intersection_pass(mesh, None, probe);
-    if first.0 != OverlapCheck::Unverified || budget <= OVERLAP_WORLD_BUDGET {
+    if first.0 != OverlapCheck::Unverified || budget <= world {
         return first;
     }
     let dom = dominant_edge_frame(mesh);
@@ -7992,6 +8006,49 @@ pub(crate) fn certify_from_operand(prev: &PolyMesh, prev_certified: bool, res: &
         }
     }
     SiVerdict::Clear
+}
+
+/// Every face that passes through another one, by the rule of the strict check. `among` limits the
+/// search to pairs with at least one of the marked faces.
+pub fn self_intersecting_faces(mesh: &PolyMesh, among: Option<&[bool]>) -> Vec<usize> {
+    let Some(unit) = SiFrame::new(mesh.aabb()) else {
+        return Vec::new();
+    };
+    let mut tris: Vec<Tri> = Vec::with_capacity(mesh.faces.len() * 2);
+    let mut ids: Vec<(usize, [usize; 3])> = Vec::with_capacity(mesh.faces.len() * 2);
+    for fi in 0..mesh.faces.len() {
+        for verts in mesh.triangulate_face(fi) {
+            if let Some(t) = unit.triangle(verts.map(|v| mesh.verts[v])) {
+                tris.push(t);
+                ids.push((fi, verts));
+            }
+        }
+    }
+    let bvh = TriBvh::build(&tris);
+    let marked = |i: usize| among.is_none_or(|m| m[ids[i].0]);
+    let chunks: Vec<usize> = (0..tris.len()).step_by(4096).collect();
+    let found = crate::sdf::par_map(&chunks, |&from| {
+        let mut hits: Vec<u32> = Vec::with_capacity(32);
+        let mut faces = Vec::new();
+        for i in (from..(from + 4096).min(tris.len())).filter(|&i| marked(i)) {
+            bvh.query_aabb(&tris[i].aabb, SI_AABB_EPS, &mut hits);
+            for j in hits.iter().map(|&j| j as usize) {
+                // A pair of two marked faces turns up twice: test it once.
+                if j == i || (j < i && marked(j)) {
+                    continue;
+                }
+                let (a, b) = (i.min(j), i.max(j));
+                if si_pair_overlaps(ids[a].1, &tris[a], ids[b].1, &tris[b]) {
+                    faces.extend([ids[a].0, ids[b].0]);
+                }
+            }
+        }
+        faces
+    });
+    let mut faces: Vec<usize> = found.into_iter().flatten().collect();
+    faces.sort_unstable();
+    faces.dedup();
+    faces
 }
 
 fn self_intersection_pass(mesh: &PolyMesh, frame: Option<[Vec3; 3]>, budget: u64) -> (OverlapCheck, Option<Vec3>) {
