@@ -9,6 +9,7 @@ mod bare_expr;
 pub mod compact;
 mod joint_ops;
 mod kit_ops;
+mod ornament_ops;
 mod pipe_expr;
 pub mod pipeline;
 mod repair;
@@ -250,6 +251,11 @@ pub fn op_usage_hint(name: &str) -> Option<&'static str> {
         "snap_ball" => Some("snap_ball(r, neck=1.6*r, neck_r=0.7*r, slot=0.4*r): the ball stands on z=0, pointing +z"),
         "snap_socket" => Some("snap_socket(r, neck=1.6*r, clearance=0.04*r, lip=0.09*r): cut it from the other part, at the same place and turn as the ball"),
         "snap_test" => Some("snap_test(r, step=0.02*r, ...): one ball and three sockets to print first"),
+        "acanthus" => Some("acanthus(length, width=0.6*length, lobes=4, fingers=5, curl=150, thick=)"),
+        "volute" => Some("volute(r, turns=2.5, width=, depth=0.3*r, stem=r)"),
+        "rosette" => Some("rosette(petals=6, r=1, depth=0.4*r)"),
+        "egg_dart" => Some("egg_dart(n, width, height=1.2*width, depth=0.4*width)"),
+        "beading" => Some("beading(n, r, reels=2)"),
         "fracture" => Some("fracture(part_or_mesh, n=8, seed=0, name=, inner=(r,g,b), inner_roughness=0.95, at=(x,y,z), grain=(0,0,1), stretch=1, pattern=\"voronoi\"|\"radial\")"),
         "remesh" => Some("remesh(voxel_size=0.0)"),
         "bisect" => Some("bisect(normal=(0,0,1), offset=0.0, clear_inner=false)"),
