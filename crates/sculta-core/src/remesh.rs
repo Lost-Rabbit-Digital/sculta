@@ -514,6 +514,20 @@ pub(crate) fn repair_pinches(inside: &mut [bool], nx: usize, ny: usize, nz: usiz
     }
 }
 
+/// A round pin or hole in the face a cut leaves.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Stud {
+    /// On the plane of the cut.
+    pub center: Vec3,
+    pub r: f64,
+    /// How far a pin stands out, or below 0 how deep a hole goes.
+    pub reach: f64,
+    /// Width of the chamfer at the end of the stud.
+    pub chamfer: f64,
+}
+
+const STUD_SIDES: usize = 32;
+
 /// Clip `mesh` to the half-space `dir · x <= d_plane` without a boolean. A closed solid gets a flat
 /// `bisect_cap`; a surface that is still open on the kept side is clipped and left uncapped.
 /// `None` means the cut could not be sealed and the caller should use a slower method.
@@ -521,6 +535,18 @@ pub(crate) fn bisect_plane_direct(
     mesh: &PolyMesh,
     dir: Vec3,
     d_plane: f64,
+    op_id: u32,
+) -> Option<PolyMesh> {
+    bisect_with_studs(mesh, dir, d_plane, &[], op_id)
+}
+
+/// [`bisect_plane_direct`] with pins and holes built into the cap, so they need no boolean. Every
+/// stud must lie inside the cut face, clear of its edges and of the other studs.
+pub(crate) fn bisect_with_studs(
+    mesh: &PolyMesh,
+    dir: Vec3,
+    d_plane: f64,
+    studs: &[Stud],
     op_id: u32,
 ) -> Option<PolyMesh> {
     if mesh.verts.is_empty() || mesh.faces.is_empty() {
@@ -789,6 +815,42 @@ pub(crate) fn bisect_plane_direct(
     }
     if outers.is_empty() {
         return None;
+    }
+
+    // The rim of a stud is one more hole in the cap; its wall and end close it again. The same
+    // winding serves a pin and a hole, because the wall turns over with the direction.
+    let mut stud_faces: Vec<smallvec::SmallVec<[usize; 4]>> = Vec::new();
+    for s in studs {
+        let mut ring = |r: f64, up: f64| -> Vec<usize> {
+            (0..STUD_SIDES)
+                .map(|i| {
+                    let (sin, cos) = (std::f64::consts::TAU * i as f64 / STUD_SIDES as f64).sin_cos();
+                    out.verts.push(s.center + bu * (r * cos) + bv * (r * sin) + dir * up);
+                    out.verts.len() - 1
+                })
+                .collect()
+        };
+        let mut rings = vec![ring(s.r, 0.0)];
+        if s.chamfer > 0.0 {
+            rings.push(ring(s.r, s.reach - s.chamfer * s.reach.signum()));
+        }
+        rings.push(ring(s.r - s.chamfer, s.reach));
+        for pair in rings.windows(2) {
+            for i in 0..STUD_SIDES {
+                let j = (i + 1) % STUD_SIDES;
+                stud_faces.push(smallvec![pair[0][i], pair[0][j], pair[1][j], pair[1][i]]);
+            }
+        }
+        stud_faces.push(rings[rings.len() - 1].iter().copied().collect());
+        let rim: Vec<usize> = rings[0].iter().rev().copied().collect();
+        let flat = |vi: usize| {
+            let d = out.verts[vi] - origin;
+            (d.dot(bu), d.dot(bv))
+        };
+        holes.push((rim.iter().map(|&vi| flat(vi)).collect(), rim));
+    }
+    for f in stud_faces {
+        out.add_face(f, op_id, Some("split_pin"));
     }
 
     // Assign each hole to its smallest enclosing outer loop.

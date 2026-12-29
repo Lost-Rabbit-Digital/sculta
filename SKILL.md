@@ -147,6 +147,7 @@ Minimize round-trips and output tokens by treating `Sculta-Pipe` as a parametric
   - `curves`: `bezier([...])`, `nurbs([...])`, `sweep(profile2d, path3d, scale_end= or scale=[...], up=, twist=)`
   - `uv` covers `smooth(angle=35)`, `flat()`, `unwrap()`, `tangents()`, `vcolor(color=(0.2,0.5,0.8))` (GLB `COLOR_0`) and `decimate(ratio=)`.
   - `remesh`: `remesh(voxel_size=)`, `bisect(normal=, offset=)`, `retopo(faces=, iterations=, crease=, quads=, loops=, denoise=, fill_holes=, min_shell=)`
+  - `split("part", axis=x, at=, pins=2, pin_r=, pin_h=, clearance=)`: halves `part_a` (pins) and `part_b` (holes) for printing; `snap_ball(r)` + `cut(snap_socket(r))` at the same place: a push-fit joint; `snap_test(r)`: a plate to print first
   - `fracture("part", n=8, seed=, inner=(r,g,b), at=, grain=, stretch=, pattern="voronoi"|"radial")`: watertight Voronoi chunks `part_frag{i}` (group `part_frags`) for game destruction; cut faces tagged `inner`; `pattern="radial"` breaks a pane like glass around `at`
   - `character`: `blend([...], k=)`, `offset(d, clip=, round=)`, `paint(shape, at=, size=, mat=)`, `bind(part, "all", smooth=)` — see `examples/cute_camper.sculta`
   - `scene` covers parent nodes (`part | group("roof/panels")`), `pivot("base")` and copies sharing one mesh (`inst(_tile, at=[(0,0,0),(2,0,0)], group="roof/panels")`). Export all copies with `--scene` / `scene: true` across `.glb`, `.blend`, `.obj`, `.3mf`, `.stl`, `.step`, `.png`, `.svg`

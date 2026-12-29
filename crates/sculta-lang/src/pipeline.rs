@@ -593,7 +593,7 @@ fn ground_op(
 /// The axis of radial and deform, given by keyword or position: z when absent, else the first
 /// letter of a string, as mirror and align read it; the kernel refuses a letter other than x, y or
 /// z. Any other value used to mean z.
-fn axis_letter(v: Option<&Val>, ctx: &str) -> Result<char, String> {
+pub(crate) fn axis_letter(v: Option<&Val>, ctx: &str) -> Result<char, String> {
     let got = match v {
         None => return Ok('z'),
         Some(Val::Str(s) | Val::BareAxis(s)) => {
@@ -777,7 +777,8 @@ fn max_call_positional(name: &str) -> Option<usize> {
         "tangents" => 4,
         "decal_anchor" | "anchor" => 6,
         "collider" => 2,
-        "fracture" => 2,
+        "fracture" | "split" | "snap_ball" | "snap_socket" => 2,
+        "snap_test" => 1,
         "marker" => 4,
         "style" | "chunk" | "kit" => 1,
         "boards" | "cobbles" | "foliage" | "turned" | "slab" | "limb" | "patch" | "stairs" => 2,
@@ -786,6 +787,15 @@ fn max_call_positional(name: &str) -> Option<usize> {
         "gable_roof" | "cloth" => 4,
         _ => return None,
     })
+}
+
+/// Whether a boolean's tool, or one of a list of tools, is a `snap_socket()`.
+fn has_socket(v: &Val) -> bool {
+    match v {
+        Val::Mesh(m) => m.faces.iter().any(|f| f.has_tag(sculta_core::joints::SOCKET_TAG)),
+        Val::List(items) => items.iter().any(has_socket),
+        _ => false,
+    }
 }
 
 /// Most positional arguments each pipeline op reads (not counting the piped mesh).
@@ -987,6 +997,10 @@ const CALL_NAMES: &[&str] = &[
     "anchor",
     "collider",
     "fracture",
+    "split",
+    "snap_ball",
+    "snap_socket",
+    "snap_test",
     "marker",
     "style",
     "chunk",
@@ -1253,6 +1267,9 @@ fn allowed_call_kwargs(name: &str) -> Option<&'static [&'static str]> {
             "part", "mesh", "n", "pieces", "seed", "name", "inner", "inner_roughness", "at", "focus", "grain",
             "stretch", "pattern",
         ],
+        "split" => &["part", "mesh", "axis", "at", "pins", "pin_r", "pin_h", "clearance", "wall", "name"],
+        "snap_ball" | "snap_socket" => &["r", "neck", "neck_r", "slot", "clearance", "lip", "rot", "rotate", "at", "center", "z0"],
+        "snap_test" => &["r", "neck", "neck_r", "slot", "clearance", "lip", "step", "rot", "rotate", "at", "center", "z0"],
         "marker" => &["name", "at", "pos", "rot", "rotate", "bone"],
         "style" => &["name"],
         "chunk" => &["size", "mat", "taper", "wobble", "chamfer", "chips", "seed", "rot", "rotate", "at", "center", "z0"],
@@ -3933,6 +3950,10 @@ impl<'a> Parser<'a> {
                 }
                 return Ok(Val::Bool(true));
             }
+            "split" => {
+                crate::joint_ops::split(self.scene, &pos, &kw, &ctx)?;
+                return Ok(Val::Bool(true));
+            }
             "marker" => {
                 let mname = kw
                     .get("name")
@@ -4397,6 +4418,7 @@ impl<'a> Parser<'a> {
                 }
                 mesh
             }
+            name if crate::joint_ops::CALLS.contains(&name) => crate::joint_ops::make(name, &pos, &kw, &ctx, op_id)?,
             name if crate::kit_ops::CALLS.contains(&name) => crate::kit_ops::make(self.scene, name, &pos, &kw, &ctx, op_id)?,
             "terrain" => {
                 let size = kw.get("size").or_else(|| pos.first())
@@ -5085,8 +5107,14 @@ impl<'a> Parser<'a> {
         self.warn_shadowed_op_selector(&mesh, op_name, &pos, &kw, line);
         let (res, events) = sculta_core::boolean::with_tool_nudge_report(|| {
             if is_boolean_op(op_name) {
-                self.apply_boolean_op_certified(mesh, known_certs, op_name, pos, kw, line)
-                    .map(|(m, certs)| (m, Some(certs)))
+                let cuts_socket = matches!(op_name, "cut" | "sub" | "diff")
+                    && pos.first().or_else(|| kw.get("other")).is_some_and(has_socket);
+                self.apply_boolean_op_certified(mesh, known_certs, op_name, pos, kw, line).map(|(m, certs)| {
+                    if cuts_socket {
+                        crate::joint_ops::check_socket_wall(self.scene, &m, &format!("line {line}: | {op_name}()"));
+                    }
+                    (m, Some(certs))
+                })
             } else {
                 self.apply_pipe_op_inner(Arc::unwrap_or_clone(mesh), op_name, pos, kw, line)
                     .map(|m| (m, None))

@@ -27,6 +27,7 @@ pub mod hull;
 pub mod import;
 pub mod instancing;
 pub mod invariants;
+pub mod joints;
 #[cfg(feature = "layers")]
 mod layer_bake;
 mod layer_presets;
