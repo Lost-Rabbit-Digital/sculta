@@ -7,7 +7,7 @@ fn part(code: &str) -> std::sync::Arc<PolyMesh> {
     let mut s = Scene::new();
     s.strict_manifold = true;
     eval_script(&mut s, Dialect::Pipe, code).unwrap_or_else(|e| panic!("{code}\n{e}"));
-    let m = s.get_part("a").expect("part a").clone();
+    let m = std::sync::Arc::clone(s.get_part("a").expect("part a"));
     let inv = MeshInvariants::compute(&m);
     assert!(inv.watertight && inv.signed_volume > 0.0, "{code}: {inv:?}");
     m
