@@ -549,14 +549,62 @@ pub fn make_sweep_advanced(
     closed: bool,
     op_id: u32,
 ) -> Result<PolyMesh, String> {
+    let last = path.len().saturating_sub(1).max(1) as f64;
+    let end = scale_end.clamp(0.05, 10.0);
+    let scales: Vec<(f64, f64)> = (0..path.len()).map(|i| 1.0 + (end - 1.0) * i as f64 / last).map(|s| (s, s)).collect();
+    make_sweep_scaled(profile_2d, path, &scales, twist_deg, closed, None, op_id)
+}
+
+/// Spread `keys` evenly over the length of `path` and read one value at every path point. As many
+/// keys as points are used as they are.
+pub fn spread_along(keys: &[(f64, f64)], path: &[Vec3]) -> Vec<(f64, f64)> {
+    if keys.len() == path.len() || keys.is_empty() {
+        return keys.to_vec();
+    }
+    let mut at = Vec::with_capacity(path.len());
+    let mut len = 0.0;
+    for (i, &p) in path.iter().enumerate() {
+        if i > 0 {
+            len += (p - path[i - 1]).len();
+        }
+        at.push(len);
+    }
+    at.into_iter()
+        .map(|s| {
+            let t = s / len.max(1e-12) * (keys.len() - 1) as f64;
+            let i = (t as usize).min(keys.len().saturating_sub(2));
+            let (a, b) = (keys[i], keys[(i + 1).min(keys.len() - 1)]);
+            let u = t - i as f64;
+            (a.0 + (b.0 - a.0) * u, a.1 + (b.1 - a.1) * u)
+        })
+        .collect()
+}
+
+/// Sweep with a width and thickness of its own at every path point. `up` keeps the profile's +y side
+/// facing that way all along; without it the profile follows the path with the least turning.
+pub fn make_sweep_scaled(
+    profile_2d: &[(f64, f64)],
+    path: &[Vec3],
+    scales: &[(f64, f64)],
+    twist_deg: f64,
+    closed: bool,
+    up: Option<Vec3>,
+    op_id: u32,
+) -> Result<PolyMesh, String> {
     if profile_2d.len() < 3 {
         return Err("sweep requires >= 3 profile points".into());
     }
     if path.len() < 2 {
         return Err("sweep requires >= 2 path points".into());
     }
-    if path.len() > 256 {
-        return Err("sweep path exceeds 256 points".into());
+    if path.len() > 1024 {
+        return Err("sweep path exceeds 1024 points".into());
+    }
+    if scales.len() != path.len() {
+        return Err(format!("sweep needs one scale for each of the {} path points, got {}", path.len(), scales.len()));
+    }
+    if scales.iter().any(|s| !(1e-4..=1e4).contains(&s.0) || !(1e-4..=1e4).contains(&s.1)) {
+        return Err("sweep: every scale must be above 0 (use a small number such as 0.02 for a point)".into());
     }
     let mut prof = profile_2d.to_vec();
     if poly_area_2d(&prof) < 0.0 {
@@ -565,13 +613,21 @@ pub fn make_sweep_advanced(
     let n = path.len();
     let mut m = PolyMesh::new();
     let twist_rad = twist_deg.to_radians();
-    let sc_end = scale_end.clamp(0.05, 10.0);
-    let rings = crate::primitives::add_sweep_rings(&mut m, path, closed, Vec3::Z, "sweep", &|i| {
+    let section = |i: usize| -> Vec<(f64, f64)> {
         let u = (i as f64) / ((n - 1).max(1) as f64);
-        let sc = 1.0 + (sc_end - 1.0) * u;
+        let (sx, sy) = scales[i];
         let (st, ct) = (twist_rad * u).sin_cos();
-        prof.iter().map(|&(px, py)| ((px * ct - py * st) * sc, (px * st + py * ct) * sc)).collect()
-    })?;
+        prof.iter()
+            .map(|&(px, py)| {
+                let (px, py) = (px * sx, py * sy);
+                (px * ct - py * st, px * st + py * ct)
+            })
+            .collect()
+    };
+    let rings = match up {
+        None => crate::primitives::add_sweep_rings(&mut m, path, closed, Vec3::Z, "sweep", &section)?,
+        Some(up) => crate::primitives::add_upright_rings(&mut m, path, closed, up, "sweep", &section)?,
+    };
 
     let seg_count = if closed { n } else { n - 1 };
     let np = prof.len();
