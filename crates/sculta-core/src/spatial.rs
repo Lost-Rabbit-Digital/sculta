@@ -624,7 +624,22 @@ pub fn overlap(a: &PolyMesh, b: &PolyMesh) -> Option<Overlap> {
     let mut deepest = (0.0f64, both.verts[0]);
     // Every point of the shared solid lies on one part, so the other part's surface is the way out.
     let centres = (0..both.faces.len()).map(|f| both.face_centroid(f));
-    for p in both.verts.iter().copied().chain(centres) {
+    // The deepest point can lie inside the shared solid, away from its surface: a part wholly inside the
+    // other is deepest at its middle. So sample the inside of the shared solid on a coarse grid too.
+    let bb = both.aabb();
+    let grid = crate::sdf::Grid::around(&bb, bb.size().len() / 24.0, 0.0);
+    let field = crate::sdf::mesh_field(&both, &grid, 2.0 * grid.h).d;
+    let mut inside = Vec::new();
+    for z in 0..grid.nz {
+        for y in 0..grid.ny {
+            for x in 0..grid.nx {
+                if field[grid.idx(x, y, z)] < 0.0 {
+                    inside.push(grid.pos(x, y, z));
+                }
+            }
+        }
+    }
+    for p in both.verts.iter().copied().chain(centres).chain(inside) {
         let out = sides
             .iter()
             .filter_map(|(bvh, tris)| bvh.nearest_tri(tris, p).map(|i| (closest_pt_on_tri(p, tris[i].v[0], tris[i].v[1], tris[i].v[2]) - p).len()))
