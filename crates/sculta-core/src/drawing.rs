@@ -268,7 +268,7 @@ impl Model {
                 let (a, b) = (at(t[(k + 1) % 3]) - p, at(t[(k + 2) % 3]) - p);
                 let angle = a.cross(b).len().atan2(a.dot(b));
                 let r = root(&mut group, (i * 3 + k) as u32);
-                sum[r as usize] = sum[r as usize] + normals[i] * angle;
+                sum[r as usize] += normals[i] * angle;
             }
         }
         let corners = (0..tris.len()).map(|i| [0, 1, 2].map(|k| sum[root(&mut group, (i * 3 + k) as u32) as usize].normalized())).collect();
@@ -494,8 +494,8 @@ fn runs(steps: f64, on: impl Fn(f64) -> bool) -> Vec<(f64, f64)> {
     };
     let mut out = Vec::new();
     let mut start = hit[0].then_some(0.0);
-    for i in 1..n {
-        match (start, hit[i]) {
+    for (i, &now) in hit.iter().enumerate().skip(1) {
+        match (start, now) {
             (None, true) => start = Some(turn(i)),
             (Some(s), false) => {
                 out.push((s, turn(i)));
