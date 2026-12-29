@@ -7,6 +7,7 @@
 
 mod bare_expr;
 pub mod compact;
+mod fit_ops;
 mod kit_ops;
 mod pipe_expr;
 pub mod pipeline;
@@ -245,6 +246,7 @@ pub fn op_usage_hint(name: &str) -> Option<&'static str> {
         "decimate" | "lod" => Some("decimate(ratio=0.5, faces=, borders=false)"),
         "hull" => Some("hull()"),
         "collider" => Some("collider(part_or_mesh, n=4, name=)"),
+        "fits" => Some("fits([\"head_1\", \"head_2\"], [\"body_*\"], min=0): every part of one list against every part of the others; fails when a pair overlaps or is closer than min"),
         "fracture" => Some("fracture(part_or_mesh, n=8, seed=0, name=, inner=(r,g,b), inner_roughness=0.95, at=(x,y,z), grain=(0,0,1), stretch=1, pattern=\"voronoi\"|\"radial\")"),
         "remesh" => Some("remesh(voxel_size=0.0)"),
         "bisect" => Some("bisect(normal=(0,0,1), offset=0.0, clear_inner=false)"),

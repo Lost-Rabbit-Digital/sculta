@@ -2953,6 +2953,9 @@ pub(crate) fn unsupported_export_extension(kind: &str, ext: &str, supported: &[&
             msg.push_str(" For FBX, export .glb and convert it in Blender or another DCC tool.");
         }
     }
+    if ext == "dxf" || ext == "dwg" {
+        msg.push_str(". For a 2D drawing use `sculta draw script.sculta -o drawing.dxf`, or `--draw drawing.dxf` next to the 3D file.");
+    }
     msg
 }
 
