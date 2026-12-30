@@ -1310,7 +1310,8 @@ fn allowed_call_kwargs(name: &str) -> Option<&'static [&'static str]> {
 
 fn allowed_pipe_kwargs(op_name: &str) -> Option<&'static [&'static str]> {
     Some(match op_name {
-        "add" | "union" | "cut" | "sub" | "diff" | "intersect" => &["other", "at"],
+        "cut" | "sub" | "diff" => &["other", "at", "k", "voxel_size", "voxel"],
+        "add" | "union" | "intersect" => &["other", "at"],
         "bevel" => &["edges", "w", "width", "r", "radius", "segs", "segments"],
         "shell" => &["t", "thickness", "wall", "open_top"],
         "extrude" => &["faces", "dist", "d", "along"],
@@ -5260,6 +5261,50 @@ impl<'a> Parser<'a> {
         } else {
             vec![Vec3::ZERO]
         };
+        if kind == BoolOp::Difference && !kw.contains_key("k") && (kw.contains_key("voxel_size") || kw.contains_key("voxel")) {
+            return Err(format!("{ctx}: voxel_size= sets the grid of a soft cut, so it needs k= (a hard cut has no grid)"));
+        }
+        if kind == BoolOp::Difference && kw.contains_key("k") {
+            // `cut(b, k=)`: a smooth subtraction. Every placed tool is one cutter (their union), so
+            // one field pass covers all of them. Unpainted tools take the part's first colour.
+            let k = kw["k"].as_num(&ctx)?;
+            if !k.is_finite() || k <= 0.0 {
+                return Err(format!("{ctx}: k must be > 0 (got {k}); leave k out for a hard cut"));
+            }
+            let wall = mesh.materials.first().cloned();
+            let mut inputs = vec![Arc::unwrap_or_clone(mesh)];
+            for &p in &placements {
+                for o in &others {
+                    let mut tool = o.clone();
+                    if p.len_sq() > 1e-12 {
+                        tool.translate(p);
+                    }
+                    if tool.materials.is_empty() {
+                        tool.materials = wall.iter().cloned().collect();
+                    }
+                    inputs.push(tool);
+                }
+            }
+            let voxel = num_kw(&kw, &["voxel_size", "voxel"], &ctx)?.unwrap_or(0.0);
+            let lifted = self.scene.max_faces_per_part == 0 || self.scene.max_faces_per_part > 200_000;
+            let max_nodes = if lifted { sculta_core::sdf::MAX_NODES_LARGE } else { sculta_core::sdf::MAX_NODES };
+            let (out, report) =
+                sculta_core::sdf::soft_cut(&inputs, k, voxel, max_nodes, op_id).map_err(|e| format!("{ctx}: {e}"))?;
+            if report.coarsened {
+                self.scene.push_warning(format!(
+                    "{ctx}: the grid needed too many cells; used voxel {:.4} ({} nodes)",
+                    report.voxel, report.nodes
+                ));
+            }
+            if report.lost > 0.02 {
+                self.scene.push_warning(format!(
+                    "{ctx}: {:.0}% of the surface is thinner than the voxels ({:.4}) and is missing or has holes; use a smaller voxel_size or thicker pieces",
+                    (report.lost * 100.0).max(1.0),
+                    report.voxel
+                ));
+            }
+            return Ok((out, (false, false)));
+        }
         if placements.len() * others.len() > 1 {
             let tools: Vec<PolyMesh> = placements
                 .iter()
