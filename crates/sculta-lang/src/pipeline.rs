@@ -1247,7 +1247,7 @@ fn allowed_call_kwargs(name: &str) -> Option<&'static [&'static str]> {
         "torus" => &["R", "major", "r", "minor", "segs", "segments", "rings", "rot", "rotate", "at", "center", "z0"],
         "revolve" => &["profile", "points", "pts", "segs", "segments", "rot", "rotate", "at", "center", "z0"],
         "arc_tube" => &["center", "at", "rx", "r_x", "rz", "r_z", "start", "start_deg", "a0", "end", "end_deg", "a1", "r", "tube_r", "radius", "segs", "segments", "arc_segs", "rot", "rotate", "z0"],
-        "tube" => &["points", "pts", "r", "radius", "segs", "segments", "closed", "overlap", "rot", "rotate", "at", "center", "z0"],
+        "tube" => &["points", "pts", "r", "radius", "segs", "segments", "closed", "overlap", "up", "rot", "rotate", "at", "center", "z0"],
         "extrude2d" => &["points", "pts", "z0", "z1", "holes", "rot", "rotate", "at", "center"],
         "pipe" | "hollow_cyl" => &["r_out", "ro", "outer", "r", "r_in", "ri", "inner", "h", "height", "len", "length", "segs", "segments", "axis", "rot", "rotate", "at", "center", "z0"],
         "loft" => &["sections", "profiles", "segs", "segments", "thickness", "t", "wall", "align", "exact", "rot", "rotate", "at", "center", "z0"],
@@ -4197,11 +4197,25 @@ impl<'a> Parser<'a> {
                     .or_else(|| pos.first())
                     .ok_or(format!("{ctx}: missing points"))?
                     .as_vec3_list(&ctx)?;
-                let radii = match kw.get("r").or_else(|| kw.get("radius")).or_else(|| pos.get(1)) {
-                    Some(Val::List(items)) => Some(items.iter().map(|v| v.as_num(&ctx)).collect::<Result<Vec<f64>, _>>()?),
-                    _ => None,
+                // `r=[r0, r1, ...]` is one radius per point; `r=[(a0, b0), ...]` is one oval per point.
+                let r_arg = kw.get("r").or_else(|| kw.get("radius")).or_else(|| pos.get(1));
+                let (radii, ovals) = match r_arg {
+                    Some(Val::List(items)) if items.iter().any(|v| matches!(v, Val::List(_))) => {
+                        let pair = |v: &Val| -> Result<(f64, f64), String> {
+                            match v {
+                                Val::List(p) if p.len() == 2 => Ok((p[0].as_num(&ctx)?, p[1].as_num(&ctx)?)),
+                                _ => Err(format!("{ctx}: r= takes one number per point or one (a, b) oval per point, not a mix")),
+                            }
+                        };
+                        (None, Some(items.iter().map(pair).collect::<Result<Vec<(f64, f64)>, String>>()?))
+                    }
+                    Some(Val::List(items)) => {
+                        (Some(items.iter().map(|v| v.as_num(&ctx)).collect::<Result<Vec<f64>, _>>()?), None)
+                    }
+                    _ => (None, None),
                 };
-                let r = if radii.is_some() { 0.0 } else { get_num_any(1, &["r", "radius"], Some(0.08))? };
+                let up = kw.get("up").map(|v| v.as_vec3(&ctx)).transpose()?;
+                let r = if radii.is_some() || ovals.is_some() { 0.0 } else { get_num_any(1, &["r", "radius"], Some(0.08))? };
                 let segs = whole_count(get_num_any(2, &["segs", "segments"], Some(12.0))?, &ctx)?;
                 warn_if_clamped(self.scene, "tube", "segs", segs, 6, 64);
                 let closed = kw
@@ -4210,10 +4224,18 @@ impl<'a> Parser<'a> {
                     .transpose()?
                     .unwrap_or(false);
                 let overlap = kw.get("overlap").map(|v| v.as_bool(&ctx)).transpose()?.unwrap_or(false);
-                match radii {
-                    Some(_) if closed => return Err(format!("{ctx}: a closed tube has one radius, not a list")),
-                    Some(radii) => sculta_core::primitives::make_tapered_tube(&pts, &radii, segs, overlap, op_id),
-                    None => sculta_core::primitives::make_tube_overlapping(&pts, r, segs, closed, overlap, op_id),
+                if up.is_some() && ovals.is_none() {
+                    return Err(format!("{ctx}: up= applies only to oval sections, r=[(a, b), ...]"));
+                }
+                match (radii, ovals) {
+                    (_, Some(_)) if closed => return Err(format!("{ctx}: a closed tube has one radius, not oval sections")),
+                    (_, Some(ovals)) => {
+                        let up = up.unwrap_or(Vec3::Z);
+                        sculta_core::primitives::make_oval_tube(&pts, &ovals, up, segs, overlap, op_id)
+                    }
+                    (Some(_), None) if closed => return Err(format!("{ctx}: a closed tube has one radius, not a list")),
+                    (Some(radii), None) => sculta_core::primitives::make_tapered_tube(&pts, &radii, segs, overlap, op_id),
+                    (None, None) => sculta_core::primitives::make_tube_overlapping(&pts, r, segs, closed, overlap, op_id),
                 }
                 .map_err(|e| format!("{ctx}: {e}"))?
             }
