@@ -35,7 +35,7 @@ Exposed tools (4 tools, 900 `o200k` tokens total, Native = WASM parity; optional
 Use either the compiled native binary (`sculta`) or the cross-platform npm CLI (`npx -y sculta-3d`):
 ```bash
 sculta spec                                       # Print ~485-token core language reference
-sculta spec --topic deform                        # Load advanced topic: deform | curves | uv | remesh | scene | rig | motion | character
+sculta spec --topic deform                        # Load advanced topic: deform | curves | uv | remesh | scene | rig | motion | animal | character
 sculta spec --gbnf                                # Print GBNF grammar for constrained decoding
 sculta lint --json script.sculta                   # Deterministic Layer A lint + contact graph
 sculta render --scene --pose run --frames 4 --cols 4 --view front -o sheet.png rig.sculta   # clip frames; --time T,.. instead of --frames; --frame-to rest|union|x0,y0,z0,x1,y1,z1 fixes the camera; --camera cam.json renders one frame
@@ -173,6 +173,29 @@ pose("aim", "Head", (0, 0, 20))                                # then change a b
 4. `sculta eval --rigged --out hero.glb hero.sculta` exports skeleton and clips.
 
 `sculta spec --topic motion` has every option and clip name. Clips from disk work too: `motion("run", "hero.glb", from="Run")`.
+
+### Reference photos
+
+Before modelling a real animal, person or object, look at photos of it: proportions from memory come out wrong.
+
+```bash
+python tools/lrd/references.py find "Odobenus rosmarus" --also walrus     # CC0 only, into references/<subject>/ with SOURCES.md
+python tools/lrd/references.py drop references/odobenus-rosmarus 1,9      # after looking at sheet.png: what shows something else
+python tools/lrd/references.py compare walrus.sculta --refs references/odobenus-rosmarus -o compare.png
+```
+
+### Animals
+
+`sculta motion mannequin land|air|sea` prints a rigged dog, eagle or shark to start from; `examples/lowpoly/` also has an orangutan (walks on its arms) and a walrus (on fore flippers). `animal_rig(...)` makes the skeleton from the joints of the left side; clips fit any size and build.
+
+```python
+animal_rig(spine=[...], head=[...], tail=[...], front=[...], back=[...])   # also neck, jaw, ear, wing, fin, dorsal
+bind("body", "all", smooth=6)
+motion("walk", "land/Walk")                                    # land/, air/, sea/: `sculta motion list land`
+weight("body", "LeftFin1", (0.23,-0.2,-0.13), 0.13, mirror=true)   # paint what `--pose weights` reports
+```
+
+Paint weights on every skinned model: `sculta render --scene --pose weights` prints a brush for each fault, `--pose weights:LeftHand` is a heat map of one bone. Options are in `sculta spec --topic animal` and `--topic rig`.
 
 ### Rig conventions
 

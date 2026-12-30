@@ -736,6 +736,7 @@ fn max_call_positional(name: &str) -> Option<usize> {
         "features" | "facts" => 1,
         "checkpoint" | "rollback" | "del" | "remove" | "units" | "unit" => 1,
         "bone" => 4,
+        "animal_rig" => 0,
         "bind" => 2,
         "weight" => 6,
         "spring" => 6,
@@ -981,6 +982,7 @@ const CALL_NAMES: &[&str] = &[
     "remove",
     "group",
     "bone",
+    "animal_rig",
     "bind",
     "weight",
     "spring",
@@ -1228,7 +1230,8 @@ fn allowed_call_kwargs(name: &str) -> Option<&'static [&'static str]> {
         "units" | "unit" => &["name", "unit"],
         "bone" => &["name", "parent", "head", "tail", "orient"],
         "bind" => &["part", "bones", "bone", "falloff", "influences", "smooth", "from"],
-        "weight" => &["part", "bone", "center", "radius", "strength", "hardness"],
+        "weight" => &["part", "bone", "center", "radius", "strength", "hardness", "mode", "mirror"],
+        "animal_rig" => &["spine", "neck", "head", "jaw", "ear", "tail", "front", "back", "wing", "fin", "dorsal"],
         "spring" => &["root", "end", "stiffness", "drag", "gravity", "end_length"],
         "pose" | "key" => &[],
         "reach" => &["pose", "bone", "target", "bend", "chain", "twist", "aim", "up"],
@@ -1321,6 +1324,9 @@ fn allowed_pipe_kwargs(op_name: &str) -> Option<&'static [&'static str]> {
         "align" => &["axis", "mode", "val", "to"],
         "on" | "place_on" => &["base", "gap"],
         "mat" | "material" => &[
+            "at",
+            "radius",
+            "mirror",
             "name",
             "color",
             "metallic",
@@ -1361,7 +1367,7 @@ fn allowed_pipe_kwargs(op_name: &str) -> Option<&'static [&'static str]> {
         "decal_anchor" | "anchor" => &["name", "size", "at", "origin", "normal", "up", "mode"],
         "vcolor" | "bake_color" => &[
             "color", "low", "high", "axis", "sun", "shadow", "ambient", "steps", "ao", "faces",
-            "multiply",
+            "multiply", "at", "radius", "strength", "hardness", "flat", "mirror",
         ],
         "remesh" => &["voxel_size", "size"],
         "flatten" => &["path", "width", "z", "falloff"],
@@ -3309,26 +3315,50 @@ impl<'a> Parser<'a> {
                 let optional = |i: usize, key: &str, default: f64| -> Result<f64, String> {
                     pos.get(i).or_else(|| kw.get(key)).map_or(Ok(default), |v| v.as_num(&ctx))
                 };
-                let brush = sculta_core::rig::Brush {
-                    part: arg(0, "part")?.as_str(&ctx)?.to_string(),
-                    bone: arg(1, "bone")?.as_str(&ctx)?.to_string(),
-                    center: arg(2, "center")?.as_vec3(&ctx)?.to_array(),
-                    radius: arg(3, "radius")?.as_num(&ctx)?,
-                    strength: optional(4, "strength", 1.0)?,
-                    hardness: optional(5, "hardness", 0.0)?,
+                use sculta_core::rig::{paint::other_side, Brush, BrushMode};
+                let mode = match kw.get("mode").map(|v| v.as_str(&ctx)).transpose()? {
+                    None | Some("add") => BrushMode::Add,
+                    Some("erase") => BrushMode::Erase,
+                    Some("smooth") => BrushMode::Smooth,
+                    Some(other) => return Err(format!("{ctx}: mode '{other}' must be add, erase or smooth")),
                 };
-                if self.scene.rig.bone(&brush.bone).is_none() {
-                    return Err(format!("{ctx}: unknown bone '{}' (define it with bone(...) first)", brush.bone));
+                let part = arg(0, "part")?.as_str(&ctx)?.to_string();
+                let bone = arg(1, "bone")?.as_str(&ctx)?.to_string();
+                let radius = arg(3, "radius")?.as_num(&ctx)?;
+                let (strength, hardness) = (optional(4, "strength", 1.0)?, optional(5, "hardness", 0.0)?);
+                let centres = arg(2, "center")?.as_vec3_list(&ctx)?;
+                let mirror = kw.get("mirror").map_or(Ok(false), |v| v.as_bool(&ctx))?;
+                let mut names = vec![(bone.clone(), 1.0)];
+                if mirror {
+                    names.push((other_side(&bone), -1.0));
                 }
-                if !self.scene.rig.bind.contains_key(&brush.part) {
-                    return Err(format!("{ctx}: bind('{}', ...) before painting it", brush.part));
+                for (name, _) in &names {
+                    // A smooth brush evens out all bones at once and needs none.
+                    if self.scene.rig.bone(name).is_none() && !(mode == BrushMode::Smooth && name.is_empty()) {
+                        return Err(format!("{ctx}: unknown bone '{name}' (define it with bone(...) first)"));
+                    }
                 }
-                if brush.radius.is_nan() || brush.radius <= 0.0 {
+                if !self.scene.rig.bind.contains_key(&part) {
+                    return Err(format!("{ctx}: bind('{part}', ...) before painting it"));
+                }
+                if radius.is_nan() || radius <= 0.0 {
                     return Err(format!("{ctx}: radius must be above 0"));
                 }
-                self.scene.rig.weights.push(brush);
+                for (bone, side) in names {
+                    self.scene.rig.weights.extend(centres.iter().map(|c| Brush {
+                        part: part.clone(),
+                        bone: bone.clone(),
+                        center: [c.x * side, c.y, c.z],
+                        radius,
+                        strength,
+                        hardness,
+                        mode,
+                    }));
+                }
                 return Ok(Val::Bool(true));
             }
+            // animal_rig(spine=[...], front=[...], back=[...], ...): a skeleton from landmarks.
+            "animal_rig" => return self.eval_animal_rig(&kw, &ctx),
             // spring("root", "end", stiffness, drag, gravity, end_length) marks a spring-bone chain.
             "spring" => {
                 let mut ends = [""; 2];
@@ -3386,12 +3416,7 @@ impl<'a> Parser<'a> {
                     let Val::Mesh(variant) = v else { return Err(format!("{ctx}: {usage}")) };
                     sculta_core::rig_morph::Shape::between(&label, &part, &base, variant).map_err(|e| format!("{ctx}: {e}"))?
                 } else {
-                    let at = arg(usize::MAX, "at")?;
-                    let centres = match (at.as_vec3(&ctx), at) {
-                        (Ok(one), _) => vec![one],
-                        (Err(_), Val::List(items)) => items.iter().map(|v| v.as_vec3(&ctx)).collect::<Result<_, _>>()?,
-                        (Err(e), _) => return Err(e),
-                    };
+                    let centres = arg(usize::MAX, "at")?.as_vec3_list(&ctx)?;
                     let radius = arg(usize::MAX, "radius")?.as_num(&ctx)?;
                     let by = arg(usize::MAX, "move")?.as_vec3(&ctx)?;
                     let hardness = kw.get("hardness").map_or(Ok(0.0), |v| v.as_num(&ctx))?.clamp(0.0, 0.999);
@@ -4752,6 +4777,51 @@ impl<'a> Parser<'a> {
         Ok(Val::Mesh(Arc::new(mesh)))
     }
 
+    /// `animal_rig(spine=[(x,y,z), ...], head=, tail=, front=, back=, wing=, fin=, ...)`.
+    #[inline(never)]
+    fn eval_animal_rig(&mut self, kw: &HashMap<String, Val>, ctx: &str) -> Result<Val, String> {
+        let list = |key: &str| kw.get(key).map_or(Ok(Vec::new()), |v| v.as_vec3_list(&format!("{ctx}: {key}=")));
+        let marks = sculta_core::rig::animal::Landmarks {
+            spine: list("spine")?,
+            neck: list("neck")?,
+            head: list("head")?,
+            jaw: list("jaw")?,
+            ear: list("ear")?,
+            tail: list("tail")?,
+            front: list("front")?,
+            back: list("back")?,
+            wing: list("wing")?,
+            fin: list("fin")?,
+            dorsal: list("dorsal")?,
+        };
+        self.scene.rig.add_animal(&marks).map_err(|e| format!("{ctx}: {e}"))?;
+        Ok(Val::Bool(true))
+    }
+
+    /// `at=`, `radius=`, `strength=`, `hardness=`, `flat=` and `mirror=` of `vcolor` and `mat`.
+    #[inline(never)]
+    fn color_brush(kw: &HashMap<String, Val>, ctx: &str) -> Result<Option<sculta_core::ops::ColorBrush>, String> {
+        let Some(at) = kw.get("at") else {
+            return match ["radius", "strength", "hardness", "flat", "mirror"].iter().find(|k| kw.contains_key(**k)) {
+                Some(k) => Err(format!("{ctx}: {k}= belongs to a brush, which also needs at=")),
+                None => Ok(None),
+            };
+        };
+        let mut at = at.as_vec3_list(ctx)?;
+        let radius = kw.get("radius").ok_or(format!("{ctx}: a brush needs radius="))?.as_num(ctx)?;
+        let num = |key: &str, default: f64| kw.get(key).map_or(Ok(default), |v| v.as_num(ctx));
+        if kw.get("mirror").map_or(Ok(false), |v| v.as_bool(ctx))? {
+            at.extend(at.clone().into_iter().map(|p| Vec3::new(-p.x, p.y, p.z)));
+        }
+        Ok(Some(sculta_core::ops::ColorBrush {
+            at,
+            radius,
+            strength: num("strength", 1.0)?,
+            hardness: num("hardness", 0.0)?,
+            flat: kw.get("flat").map_or(Ok(false), |v| v.as_bool(ctx))?,
+        }))
+    }
+
     /// `motion(...)` and `motion_pose(...)`. Kept out of `eval_call_inner`, whose stack frame is
     /// repeated at every level of a nested expression.
     #[inline(never)]
@@ -4786,6 +4856,21 @@ impl<'a> Parser<'a> {
                 Some(one) => vec![one.as_str(ctx)?.to_string()],
             },
         };
+        use sculta_core::rig::animal;
+        if animal::is_animal(source) && !source.to_ascii_lowercase().ends_with(".glb") && !self.scene.assets.contains_key(source) {
+            if from.is_some() {
+                return Err(format!("{ctx}: from= names a clip inside a .glb file; '{source}' is not one"));
+            }
+            let clip = animal::find(source).map_err(|e| format!("{ctx}: {e}"))?;
+            let done = if is_pose {
+                let t = pos.get(2).or_else(|| kw.get("t")).map_or(Ok(0.0), |v| v.as_num(ctx))?;
+                self.scene.rig.add_animal_motion_pose(&label, clip, t, &opts)
+            } else {
+                self.scene.rig.add_animal_motion(&label, clip, &opts).map(drop)
+            };
+            done.map_err(|e| format!("{ctx}: {e}"))?;
+            return Ok(Val::Bool(true));
+        }
         let loaded;
         let clip = if source.to_ascii_lowercase().ends_with(".glb") || self.scene.assets.contains_key(source) {
             loaded = self.scene.load_motions(source).and_then(|c| motion::pick(c, from)).map_err(|e| format!("{ctx}: {e}"))?;
@@ -5710,7 +5795,7 @@ impl<'a> Parser<'a> {
                 let name_only = (pos.len() == 1 || (pos.is_empty() && kw.contains_key("name")))
                     && kw
                         .keys()
-                        .all(|k| matches!(k.as_str(), "name" | "faces" | "tag"));
+                        .all(|k| matches!(k.as_str(), "name" | "faces" | "tag" | "at" | "radius" | "mirror"));
                 // With a style, a bare name is a colour of its palette.
                 let of_palette = self.scene.style.as_ref().filter(|_| name_only).and_then(|s| s.material(&mat.name));
                 if let Some(m) = of_palette {
@@ -5741,6 +5826,17 @@ impl<'a> Parser<'a> {
                             mat.name
                         ));
                     }
+                }
+                // mat("black", at=[...], radius=): a brush that recolours whole faces.
+                if let Some(brush) = Self::color_brush(&kw, &ctx)? {
+                    let within = tag_filter.map(FaceSelector::parse_simple).transpose().map_err(|e| format!("{ctx}: {e}"))?;
+                    let name = mat.name.clone();
+                    let n = sculta_core::ops::paint_material(&mut mesh, mat, &brush, within.as_ref()).map_err(|e| format!("{ctx}: {e}"))?;
+                    if n == 0 {
+                        self.scene.push_warning(format!("{ctx}: the mat(\"{name}\") brush reaches the middle of no face, so nothing is painted; check at= and radius="));
+                    }
+                    sculta_core::uv_place::fill_tiled_uvs(&mut mesh);
+                    return Ok(mesh);
                 }
                 // `tile=` asks for this size, whatever UVs the faces had.
                 let retiled = kw.contains_key("tile").then(|| mat.clone());
@@ -6424,6 +6520,12 @@ impl<'a> Parser<'a> {
                 }
                 if let Some(mv) = kw.get("multiply") {
                     params.multiply = mv.as_bool(&ctx)?;
+                }
+                params.brush = Self::color_brush(&kw, &ctx)?;
+                if let Some(brush) = &params.brush {
+                    if !mesh.verts.iter().any(|&v| brush.amount(v) > 0.0) && !brush.flat {
+                        self.scene.push_warning(format!("{ctx}: the vcolor brush reaches no vertex, so nothing is painted; check at= and radius="));
+                    }
                 }
                 sculta_core::ops::op_vcolor(&mesh, &params).map_err(|e| format!("{ctx}: {e}"))
             }

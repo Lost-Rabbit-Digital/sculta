@@ -33,3 +33,6 @@ notes/
 
 # Local experimental workspace (independent Cargo workspace & git repo)
 caulker/
+
+# Reference photos collected by tools/lrd/references.py
+references/

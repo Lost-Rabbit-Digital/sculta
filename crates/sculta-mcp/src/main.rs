@@ -121,7 +121,7 @@ fn tools_schema() -> Value {
                 "properties": {
                     "topic": {
                         "type": "string",
-                        "enum": ["deform", "curves", "uv", "textures", "layers", "normals", "remesh", "scene", "rig", "motion", "character"],
+                        "enum": ["deform", "curves", "uv", "textures", "layers", "normals", "remesh", "scene", "rig", "motion", "animal", "character"],
                         "description": "Spec topic."
                     },
                     "part": { "type": "string" },
@@ -1194,7 +1194,7 @@ mod tests {
         let topic_prop = &inspect["inputSchema"]["properties"]["topic"];
         assert_eq!(
             topic_prop["enum"],
-            json!(["deform", "curves", "uv", "textures", "layers", "normals", "remesh", "scene", "rig", "motion", "character"])
+            json!(["deform", "curves", "uv", "textures", "layers", "normals", "remesh", "scene", "rig", "motion", "animal", "character"])
         );
         assert!(topic_prop["description"].as_str().is_some());
 

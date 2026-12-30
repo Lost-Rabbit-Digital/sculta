@@ -12,8 +12,10 @@ First-pass models are made in Sculta, then exported for Godot 4.7. This is Lost 
 | Baked lighting and AO atlas per room | `sculta-gamedev bake-light` |
 | Skinned models with animation clips | `sculta eval --rigged`, or `sculta-gamedev rigged` for a Godot character (also writes a `.tscn`) |
 | Humanoid clips to start from (KayKit, Quaternius, or any humanoid `.glb`) | `motion("walk", "kaykit/Walking_A")`, `sculta motion list` and `show` |
+| CC0 reference photos, laid beside the model to compare | `python tools/lrd/references.py find "Pongo pygmaeus"` ([reference photos](lowpoly.md#reference-photos)) |
+| Animal skeletons and clips for land, air and sea | `animal_rig(...)`, `motion("walk", "land/Walk")` ([low-poly animals](lowpoly.md#animals)) |
 | Poses made at runtime (GDScript walks, IK, creatures) baked to a clip for `sculta shot` | `tools/lrd/bake_clip.gd` |
-| Procedural animal skeletons and spring bones | `lrd_animal_actions` (`animal_skeleton.gd`) |
+| Animal skeletons and spring bones worked out in Godot at runtime | `lrd_animal_actions` (`animal_skeleton.gd`) |
 | Humanoid skeleton and spring bones | `lrd_npc_actions` (`humanoid_skeleton.gd`) |
 
 ## Painted textures in `compile`
@@ -313,6 +315,12 @@ Character Animations, Quaternius Universal Animation Library 1 and 2, and our ow
 - **Facing.** Rigs may face either way (or sideways): the clip is turned to where the left arm says the front is.
 - **Travel.** Most clips are in place. Dodges, some deaths and rolls move the hips; `in_place=true` takes out the drift.
 
+### Animal motion
+
+`animal_rig(...)` makes a skeleton from the joints of the animal's left side, and `motion("walk", "land/Walk")` lays one of the
+31 `land/`, `air/` and `sea/` clips on it. They are computed on the rig, not retargeted, and are in the WASM build too.
+See [Animals](lowpoly.md#animals).
+
 ### Weights
 
 ```
@@ -324,7 +332,8 @@ By default each vertex shares the two nearest bones of its bind, weighted by `1 
 changes the exponent and `influences` the bone count (1 to 4). `weight` is a sphere brush in model
 coordinates: inside `radius` it moves weight to the bone, in full up to `hardness * radius` and fading
 after. Parts must be bound first. `sculta render --pose weights -o w.png model.sculta` colours each bone's
-share; the legend is printed. In JSON these are `skin` (per part) and `weights` (list of brushes).
+share; the legend is printed, with a check that names what still needs paint. `--pose weights:Spine` is a heat map of one bone.
+`mode="erase"`, `mode="smooth"`, `mirror=true` and lists of centres are in [Painting weights](lowpoly.md#painting-weights). In JSON these are `skin` (per part) and `weights` (list of brushes).
 
 ## Posing and previewing a rig without Blender
 

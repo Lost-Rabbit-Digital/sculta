@@ -16,7 +16,7 @@ Sculta ships two command-line executables backed by the same `sculta-lang` and `
 | `inspect` | Yes | No | Inspect invariants and features of a mesh file (`.glb`, `.obj`, `.stl`). See [inspect](#inspect). |
 | `shot` | Yes | No | Render every frame of an animated shot file (`SHOT.json`) in one process. See [shot](#shot). |
 | `sprite` | Yes | No | Render game sprites, team masks and ground shadows from `JOB.json` files. See [`docs/sprite.md`](../sprite.md). |
-| `motion` | Yes | No | Browse the built-in humanoid clips: `list`, `show` (contact sheet), `mannequin` (print a rigged figure), `pack`. See [motion](#motion). |
+| `motion` | Yes | No | Browse the built-in humanoid and animal clips: `list`, `show` (contact sheet), `mannequin` (print a rigged figure or animal), `pack`. See [motion](#motion). |
 | `spec` | Yes | Yes | Print the compiled `Sculta-Pipe` or `Sculta-DSL` specification, a progressive `--topic` spec, or the `--gbnf` grammar. |
 | `mcp` | Separate binary (`sculta-mcp`) | Yes (`sculta mcp` / `sculta-mcp`) | Start the stdio JSON-RPC 2.0 MCP server. |
 | `version` / `--version` / `-V` | Yes | Yes | Print the CLI version string (`sculta 0.4.6`). |
@@ -92,7 +92,7 @@ The default `quad` shows front, right, top and isometric views. When a projected
 
 ### `spec`
 
-- Both CLIs: `spec [--dialect pipe|compact] [--topic <deform|curves|uv|normals|remesh|scene|rig|motion|character>] [--gbnf]` (also accepts topic as a positional argument, e.g. `sculta spec deform`). Aliases: `pose` = `rig`, `characters` and `soft` = `character`, `normals` = `uv`. An unknown topic exits `2`. Source: `crates/sculta-lang/src/lib.rs` `spec_topic`.
+- Both CLIs: `spec [--dialect pipe|compact] [--topic <deform|curves|uv|normals|remesh|scene|rig|motion|animal|character>] [--gbnf]` (also accepts topic as a positional argument, e.g. `sculta spec deform`). Aliases: `pose` = `rig`, `characters` and `soft` = `character`, `normals` = `uv`. An unknown topic exits `2`. Source: `crates/sculta-lang/src/lib.rs` `spec_topic`.
 
 ## Output formats
 
@@ -135,9 +135,12 @@ sculta motion list hero.glb                      # the clips in a skinned humano
 sculta motion show "ual1/Walk,kaykit/Throw" --frames 8 --view right -o sheet.png
 sculta motion show "kaykit/Throw" --on hero.sculta -o throw.png     # on your own rig
 sculta motion mannequin > hero.sculta            # a whole rigged humanoid to edit
+sculta motion list land                          # animal clips: land, air, sea; gaits with their speed
+sculta motion show "land/Walk,land/Run" --on cat.sculta -o cat.png
+sculta motion mannequin land > cat.sculta        # a rigged dog; air is an eagle, sea a shark
 ```
 
-`show` draws one row per clip on the built-in mannequin (the figure's left is blue, its right orange). `pack` rebuilds the built-in library; use `tools/lrd/pack_motion.py`. With `--onto FILE` it adds packs to a library file, or replaces those of the same name, and leaves the others as they are.
+`show` draws one row per clip on the built-in mannequin (the figure's left is blue, its right orange), or on the dog, eagle or shark for `land/`, `air/` and `sea/` clips. Clips for different mannequins need separate calls, or `--on`. `pack` rebuilds the built-in library; use `tools/lrd/pack_motion.py`. With `--onto FILE` it adds packs to a library file, or replaces those of the same name, and leaves the others as they are.
 
 ## Pose, rig and clip rendering
 

@@ -20,9 +20,9 @@ sculta-gamedev compile cottage.sculta --out game/cottage.glb --engine godot --lo
 ## The style file
 
 `style("village")` or `style("mine.json")` at the top of a script. Built in:
-[`village`](../crates/sculta-core/assets/styles/village.json) (crooked, storybook) and
+[`village`](../crates/sculta-core/assets/styles/village.json) (crooked, storybook),
 [`modern`](../crates/sculta-core/assets/styles/modern.json) (straighter, for vehicles, furniture and
-concrete). To make your own, copy one of those;
+concrete) and [`animals`](../crates/sculta-core/assets/styles/animals.json) (fur, feathers and skin). To make your own, copy one of those;
 [`handheld.json`](../examples/lowpoly/handheld.json) is one in centimetres, for things held in a hand, used by
 [`pistol.sculta`](../examples/lowpoly/pistol.sculta). Every model of a set must use the same file.
 
@@ -42,6 +42,27 @@ concrete). To make your own, copy one of those;
 
 With a style set, `mat("wood")` with only a name takes the palette's colour. Without `style()`, the
 pieces below use `village`.
+
+## Reference photos
+
+Before modelling something real, an animal, a person or an object, collect photos of it and keep comparing. Proportions made up from
+memory look plausible until they stand beside a photo.
+
+```bash
+python tools/lrd/references.py find "Odobenus rosmarus" --also walrus -n 12   # into references/odobenus-rosmarus/
+python tools/lrd/references.py drop references/odobenus-rosmarus 1,9,11       # delete what shows something else
+python tools/lrd/references.py compare walrus.sculta --refs references/odobenus-rosmarus -o compare.png
+```
+
+1. **Find** asks iNaturalist, Openverse and Wikimedia Commons and keeps only photos their source marks CC0. For animals the Latin name
+   finds most; `--also` adds searches, such as a view or a pose. `SOURCES.md` lists the page, author and licence of each photo. A service
+   that is down or busy is named and skipped.
+2. **Look** at `sheet.png` and `drop` the bad ones: a search also returns signs, skulls, toys and paintings.
+3. **Compare** puts the photos above renders of the model (`--views right,front,iso`, or `--pose walk --time 0.3` for a clip). Check the
+   outline first, then where the head, joints and widest point sit, then colours. Correct the rings and compare again.
+
+The photos are for looking at. Git ignores `references/`. The licence is what the uploader stated, so check the page before you ship a
+photo itself, as a texture for example. The tool needs Python with Pillow.
 
 ## Pieces
 
@@ -136,6 +157,74 @@ sculta render --pose walk --frames 8 --view right -o walk.png man.sculta
 The bones have Godot's humanoid names, so any clip of `sculta motion list` fits; add `motion("run", "ual1/Jog_Fwd")`. Give
 realistic people the `ual1` and `ual2` clips; `kaykit` ones are made for short cartoon figures. A hand bone must reach to the
 fingertips, or automatic weights tie the fingers to the thigh.
+
+## Animals
+
+![A German shepherd, a bald eagle, a shark, an orangutan and a walrus](assets/lowpoly-animals.png)
+
+[`dog.sculta`](../examples/lowpoly/dog.sculta), [`bird.sculta`](../examples/lowpoly/bird.sculta) and
+[`fish.sculta`](../examples/lowpoly/fish.sculta) are the bases for land, air and sea. Copy the nearest one, move its rings and
+joints, and repaint it. `sculta motion mannequin land|air|sea` prints them, and `sculta spec --topic animal` is the short version
+of this section. Two more show other builds: [`orangutan.sculta`](../examples/lowpoly/orangutan.sculta) walks on long arms (`front=`) and flat
+feet and has no tail, and [`walrus.sculta`](../examples/lowpoly/walrus.sculta) props itself on its fore flippers (`front=`), its hind part being
+the `tail=`. It moves on land with `land/Shuffle` and swims with `sea/Swim`, where front legs lie back and beat like fins.
+
+1. **Skin.** `limb` pieces joined with `union([...])`, then `kit`, as for people. A lower jaw that opens stays a shell of its own.
+   Inside a kit, mirror with `| mirror(x, union=false)`; plain `mirror(x)` keeps the original as well, which only a `union` hides.
+2. **Coat.** `| mat("fur_dark", at=[(x,y,z), ...], radius=0.05, mirror=true)` gives every facet whose middle is within `radius` another
+   palette colour. Paint a piece before the `union`: afterwards the facets differ from side to side.
+3. **Skeleton.** `animal_rig(...)` from the joints of the left side. The right side is mirrored from it.
+
+   ```text
+   animal_rig(
+     spine=[hips, ..., base of the neck],       # 2 to 5 points
+     head=[joint, nose], jaw=[hinge, tip], ear=[...], neck=[...], tail=[root, ..., tip],
+     front=[top of the shoulder blade, shoulder, elbow, wrist, ball of the foot, toe tip],
+     back=[hip, knee, hock, ball of the foot, toe tip],
+     wing=[shoulder, elbow, wrist, tip], fin=[root, ..., tip], dorsal=[root, ..., tip])
+   ```
+
+   Only `spine` is required, so a snake is a spine, a head and a tail. Bones have the humanoid names where they are the same bone:
+   a front leg is `LeftUpperArm`, `LeftLowerArm`, `LeftHand`.
+4. **Weights.** `bind("body", "all", smooth=6)`, then [paint them](#painting-weights).
+5. **Clips.** `motion("walk", "land/Walk")`. `sculta motion list land` (or `air`, `sea`) names them all.
+
+![Walk, run, sit and howl on the dog](assets/rig/animal-motion.png)
+
+The clips are not recordings. Each is worked out on the rig it is used on, with the legs solved to reach the ground, so standing feet
+do not slip on a dachshund or a horse. They stay in place. For the gaits `sculta motion list` gives a speed in hip heights per
+second: a dog with hips 0.54 m above its feet and `land/Trot` at 2.17 moves at 1.17 m/s. `speed=2` doubles that too.
+
+Clips layer by body part: `motion("bark_walk", "land/Walk")`, then `motion("bark_walk", "land/Bark", bones="head")`.
+
+## Painting weights
+
+Automatic weights give each vertex to the nearest bone, and thin parts beside a thick body often go to the wrong one. This holds for
+people and animals alike. After `bind`:
+
+```bash
+sculta render --scene --pose weights -o w.png dog.sculta           # one colour per bone, and a check
+sculta render --scene --pose weights:LeftHand -o hand.png dog.sculta   # heat map of one bone: blue 0, green 0.5, red 1
+```
+
+The check names patches that follow a bone they are not joined to, skin that follows the other side's bone, and bones that move
+nothing. For the first two it prints a brush to paste in:
+
+```text
+weight check: 'body': 12 vertices follow Hips apart from the rest of it; paint them: weight("body", "Tail5", (0.004, 1.124, 0.368), 0.138, hardness=0.6)
+```
+
+| Brush | |
+|---|---|
+| `weight("body", "Tail5", (x,y,z), radius)` | Moves weight to the bone. Several centres paint a stroke. |
+| `mode="erase"` | Takes weight from the bone; the vertex's other bones share it. |
+| `mode="smooth"` | Evens out a joint. The bone may be `""`. |
+| `mirror=true` | Paints the other side as well (x to -x), on the other side's bone. |
+
+`strength=` and `hardness=` are 0 to 1. Brushes apply in the order written. It is a check, not a judge: look at a clip that bends the joint afterwards.
+
+To paint colours instead of weights, `vcolor(color=, at=, radius=, strength=, hardness=, flat=, mirror=)` paints vertex colours
+(`COLOR_0`) over those already there. `flat=true` gives each facet one colour.
 
 ## Rendering
 
