@@ -281,6 +281,30 @@ fn observed_volume_delta(previous: f64, current: f64) -> f64 {
     }
 }
 
+/// `anchor` as it sits after `trs` places its prototype: origin moved, normal and up rotated, size
+/// scaled. The normal follows the inverse transpose, so it stays outward on a mirrored copy.
+/// Mirroring keeps `up` and the normal, so the derived `right` is not mirrored (a limit of the frame).
+fn anchor_after_trs(anchor: &crate::mesh::DecalAnchor, trs: &Trs) -> crate::mesh::DecalAnchor {
+    let s = trs.scale;
+    let rot = |v: Vec3| v.mul_mat3(&trs.rotation_mat3());
+    let scaled = |v: Vec3| Vec3::new(v.x * s[0], v.y * s[1], v.z * s[2]);
+    let inv_scaled = |v: Vec3| Vec3::new(v.x / s[0], v.y / s[1], v.z / s[2]);
+    let normal = rot(inv_scaled(anchor.normal)).normalized();
+    let up_raw = rot(scaled(anchor.up));
+    let up = (up_raw - normal * normal.dot(up_raw)).normalized();
+    let w = rot(scaled(anchor.right())).len();
+    let h = up_raw.len();
+    let d = scaled(anchor.normal).len();
+    crate::mesh::DecalAnchor {
+        name: anchor.name.clone(),
+        origin: trs.apply_point(anchor.origin),
+        normal,
+        up,
+        size: [anchor.size[0] * w, anchor.size[1] * h, anchor.size[2] * d],
+        mode: anchor.mode.clone(),
+    }
+}
+
 impl Scene {
     pub fn new() -> Self {
         Self {
@@ -1157,7 +1181,43 @@ impl Scene {
                     .map(move |a| a.to_gltf_json(opts.yup, mpu, Some(name.as_str())))
             })
             .collect();
-        crate::export_opts::add_glb_provenance_with_decals(&glb, self.unit, &extras, &asset_decals)
+        // Instance copies share their prototype's decal anchors, so each copy carries them too.
+        let instance_extras: Vec<(&str, serde_json::Value)> = self
+            .instances
+            .values()
+            .flatten()
+            .filter(|inst| !inst.mesh.decal_anchors().is_empty())
+            .map(|inst| {
+                let list: Vec<serde_json::Value> = inst
+                    .mesh
+                    .decal_anchors()
+                    .iter()
+                    .map(|a| a.to_gltf_json(opts.yup, mpu, None))
+                    .collect();
+                (
+                    inst.name.as_str(),
+                    serde_json::json!({ "sculta": { "decal_anchors": list } }),
+                )
+            })
+            .collect();
+        let mut asset_decals = asset_decals;
+        asset_decals.extend(
+            self.instances
+                .values()
+                .flatten()
+                .flat_map(|inst| {
+                    inst.mesh
+                        .decal_anchors()
+                        .iter()
+                        .map(move |a| {
+                            anchor_after_trs(a, &inst.trs).to_gltf_json(opts.yup, mpu, Some(inst.name.as_str()))
+                        })
+                        .collect::<Vec<_>>()
+                }),
+        );
+        let mut all_extras = extras;
+        all_extras.extend(instance_extras);
+        crate::export_opts::add_glb_provenance_with_decals(&glb, self.unit, &all_extras, &asset_decals)
             .and_then(|bytes| self.add_markers_glb(bytes, opts.yup))
             .and_then(|bytes| self.mark_approximate_glb(bytes))
             .map_err(SceneError::OpFailed)
