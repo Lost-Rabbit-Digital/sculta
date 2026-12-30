@@ -166,3 +166,11 @@ fn a_label_stands_where_it_is_put() {
     assert!(ink_in(&behind(1), 135..W, 15..45) > 60);
     assert_eq!(ink_in(&behind(0), 135..W, 15..45), 0);
 }
+
+#[test]
+#[should_panic(expected = "more than 1000 times")]
+fn a_section_with_too_many_planes_says_so() {
+    // A 2 m wall cut every millimetre is 2000 planes; they used to be dropped without a word.
+    let s = shot(r#""lines": [{"section": {"of": "wall", "axis": "z", "every": 0.001}, "color": [0, 1, 0]}]"#);
+    render_rgb(&s, &scene(), 0);
+}

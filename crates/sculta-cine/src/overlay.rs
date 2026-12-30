@@ -351,8 +351,8 @@ fn cut(part: &Part, axis: usize, at: f32, to: impl Fn(V3) -> V3, out: &mut Vec<[
     }
 }
 
-fn cuts(s: &Section, r: &Renderer, now: &Sub, look: &Look) -> Vec<Run> {
-    let Some(axis) = axis(&s.axis) else { return Vec::new() };
+fn cuts(s: &Section, r: &Renderer, now: &Sub, look: &Look) -> Result<Vec<Run>, String> {
+    let Some(axis) = axis(&s.axis) else { return Ok(Vec::new()) };
     let world = s.space == "world";
     let mut out = Vec::new();
     for (pi, part) in r.scene.parts.iter().enumerate().filter(|(pi, p)| p.name.starts_with(&s.of) && now.xf[*pi].scale > 0.0 && look.alpha[*pi] > 0.0) {
@@ -366,9 +366,13 @@ fn cuts(s: &Section, r: &Renderer, now: &Sub, look: &Look) -> Vec<Run> {
             (part.lo[axis], part.hi[axis])
         };
         let planes: Vec<f32> = match s.every {
-            Some(e) => (0..MAX_CUTS).map(|k| ((lo / e).ceil() + k as f32) * e).take_while(|&p| p <= hi).collect(),
+            Some(e) => (0..=MAX_CUTS).map(|k| ((lo / e).ceil() + k as f32) * e).take_while(|&p| p <= hi).collect(),
             None => s.at.iter().copied().filter(|p| (lo..=hi).contains(p)).collect(),
         };
+        // Past the limit the rest would be dropped without a word, so say so instead.
+        if planes.len() > MAX_CUTS {
+            return Err(format!("section every={} cuts `{}` more than {MAX_CUTS} times; use a larger `every`", s.every.unwrap_or(0.0), part.name));
+        }
         for at in planes {
             let mut segments = Vec::new();
             cut(part, axis, at, to, &mut segments);
@@ -376,7 +380,7 @@ fn cuts(s: &Section, r: &Renderer, now: &Sub, look: &Look) -> Vec<Run> {
             out.extend(runs(&segments).into_iter().map(|r| (look.alpha[pi], back(r))));
         }
     }
-    out
+    Ok(out)
 }
 
 /// An opacity, and the points of a line in the world.
@@ -515,7 +519,7 @@ fn first_part(run: &mut Vec<V3>, share: f32) {
 
 impl Renderer<'_> {
     /// Everything one entry of `lines` draws, as runs of points in the world.
-    fn runs_of(&self, i: usize, line: &Line, now: &Sub, look: &Look) -> Vec<Run> {
+    fn runs_of(&self, i: usize, line: &Line, now: &Sub, look: &Look) -> Result<Vec<Run>, String> {
         if let Some(s) = &line.section {
             return cuts(s, self, now, look);
         }
@@ -525,7 +529,7 @@ impl Renderer<'_> {
             if line.closed {
                 run.push(run[0]);
             }
-            return vec![(line.group.as_ref().map_or(1.0, |g| self.shot.group_alpha(g, look.now)), run)];
+            return Ok(vec![(line.group.as_ref().map_or(1.0, |g| self.shot.group_alpha(g, look.now)), run)]);
         }
         let mut out = Vec::new();
         for (pi, edges) in self.wires.get(i).into_iter().flatten().filter(|(pi, _)| look.alpha[*pi] > 0.0) {
@@ -540,7 +544,7 @@ impl Renderer<'_> {
             let drawn: Vec<[V3; 2]> = edges.iter().filter(|e| e.sharp || line.outline && turned(e)).map(|e| e.ends).collect();
             out.extend(runs(&drawn).into_iter().map(|r| (look.alpha[*pi], r.into_iter().map(|p| xf.point(p)).collect())));
         }
-        out
+        Ok(out)
     }
 
     /// Draw the shot's lines and labels over the finished pixels of a frame.
@@ -556,7 +560,7 @@ impl Renderer<'_> {
             if alpha <= 0.0 || share <= 0.0 {
                 continue;
             }
-            for (seen, mut run) in self.runs_of(i, line, now, look) {
+            for (seen, mut run) in self.runs_of(i, line, now, look)? {
                 let pen = Pen { width, dash: line.dash, hidden: line.hidden, alpha: seen };
                 first_part(&mut run, share);
                 let mut along = 0.0;
