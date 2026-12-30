@@ -364,7 +364,8 @@ pub fn spec_topic(topic: &str) -> Result<&'static str, String> {
              - `bezier([(x,y,z),...], segs=24)` -> returns 3D path list for `tube()`, `sweep()`, `deform(\"curve\")`\n\
              - `nurbs([(x,y,z),...], degree=3, segs=32, weights=)` -> clamped Cox-de Boor NURBS 3D path\n\
              - `extrude2d(outer, z0, z1, holes=[[(x,y),...], ...])` -> watertight extrusion with inner holes (no booleans)\n\
-             - `sweep(profile2d, path3d, scale_end=1.0, twist=0.0, closed=false)` -> tapered/twisted 3D rail sweep; `scale=[s or (width, thickness), ...]` along the path, `up=(x,y,z)` keeps the profile's +y side facing that way"
+             - `sweep(profile2d, path3d, scale_end=1.0, twist=0.0, closed=false)` -> tapered/twisted 3D rail sweep; `scale=[s or (width, thickness), ...]` along the path, `up=(x,y,z)` keeps the profile's +y side facing that way\n\
+             - `tube([(x,y,z), ...], r=[r0, r1, ...])` tapers a round tube, one radius per point. `r=[(a0, b0), (a1, b1), ...]` makes an oval per point: `a` is the half-width sideways (across the path and `up`), `b` the half-height along `up=(x,y,z)` (default `up=(0,0,1)`, projected onto each section, so the oval's wide side stays where `up` puts it on a bent path). `up=` is only for oval sections; a closed tube takes one radius. Zero, negative or NaN radii, and an `up` parallel to the path, are errors."
         ),
         "uv" | "normals" => Ok(
             "Sculta-Pipe // Smooth Normals, Tangents & LSCM UVs:\n\
