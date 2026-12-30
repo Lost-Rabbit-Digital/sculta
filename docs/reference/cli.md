@@ -285,6 +285,14 @@ sculta shot shot.json --cook game/   # the models with their shot materials bake
 - Success prints `OK frames=<n> parts=<n> tris=<n> load=<s> render=<s> (<ms>/frame wall, <n> threads)`.
 - Every `shot` error exits `1`, including usage errors such as a missing `-o`, an unknown option or a bad `--frames` item.
 
+## sculta-gamedev compile `--drop-hidden`
+
+`sculta-gamedev compile <input> --out <file.glb> --drop-hidden` leaves out faces that nothing outside the model can see, such as a small box wholly inside a big one. It is off by default, because see-through parts need their faces.
+
+- A face counts as hidden only when all of it lies inside one other closed piece. Faces under several pieces together, open meshes, the inside of a cup or open box, and partly covered faces are all kept.
+- With `--parts` (or `--lowpoly`), each named part is judged on its own, so a part that moves does not lose faces because another part covers them.
+- The JSON report field `hidden_faces` counts the faces dropped (text output shows `hidden=N` when the flag is on). A box inside a box drops 6 faces, which is 12 triangles.
+
 ## Exit codes
 
 | Code | Meaning |
