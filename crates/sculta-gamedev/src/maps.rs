@@ -153,7 +153,7 @@ fn mesh_of(input: &LoadedGameInput, needs_uvs: bool, only: &[String]) -> Result<
         LoadedGameInput::Mesh(_) if !only.is_empty() => {
             return Err(GameError::InvalidOption("parts can only be chosen in a script".into()));
         }
-        LoadedGameInput::Mesh(mesh) => vec![("the model".into(), mesh.clone())],
+        LoadedGameInput::Mesh(mesh) => vec![("the model".into(), (**mesh).clone())],
         LoadedGameInput::Scene(scene) => {
             if let Some(missing) = only.iter().find(|p| !scene.placed_nodes().any(|n| n.name == p.as_str())) {
                 return Err(GameError::InvalidOption(format!("there is no part '{missing}'")));
