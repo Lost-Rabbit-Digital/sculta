@@ -225,7 +225,7 @@ Prims (at=(x,y,z)|[...], z0=Z, rot=(rx,ry,rz)):
 box(sx,sy,sz) cyl(r,h,segs=32,axis=z) [6:k*60deg] cone(r0,r1,h,segs=32) sphere(r,segs=32,rings=) icosphere(r,subdiv=1) torus(R,r,segs=32,rings=) pipe(ro,ri,h)
 revolve([(r,z),...],segs=32) extrude2d([(x,y),...],z0,z1,holes=) loft([(z,[(x,y),...]),...],t=0) sheet([[(x,y,z),...],...],t=0.02,closed=false) mesh(points=,faces=) gear(z,m=,h=,bore=)
 arc_tube(center=,rx=,rz=,start=-90,end=90,r=) terrain(size,cells,noise=) tube([(x,y,z),...],r=,overlap=false) thread(r0,r1,pitch,turns) text3d("T",height=,depth=)
-Ops (| or op(m,...); add/cut take at=):
+Ops (| or op(m,...); add/cut take at=; cut(b, k=0.05) rounds the hollow's rim but rebuilds the whole part, see `spec --topic character`):
 add(b,at=) cut(b,at=) intersect(b) mirror(x|y|z) array(n,step) radial(n,r=,axis=z) shell(t,open_top=true) subsurf(levels=1,crease=false)
 bevel(edges,w,segs=1) [vertical|top_rim|bottom_rim|outer_rim|sharp|seam|between(a,b)|all] extrude(faces,d,along=normals?) inset(faces,amt,depth=0) [top|bottom|sides|all]
 move(x,y,z) rot(rx,ry,rz) scale(sx,sy,sz) align(x|y|z,min|center|max,val) on(base) align_z0(z)
@@ -267,7 +267,7 @@ pub fn op_usage_hint(name: &str) -> Option<&'static str> {
         "load_solid" => Some("load_solid(\"path.glb\", yup=)"),
         "load" | "import" => Some("load(\"path.glb|obj|stl\", yup=)"),
         "group" => Some("group(\"parent/child\") or group(\"parent/child\", [\"a\", \"b\"])"),
-        "blend" => Some("blend([a, b, ...], k=0.05, voxel_size=) | a | blend(b_or_list, k=, voxel_size=); k=[k0, k1, ...] gives one width per mesh, k[i] is where mesh i joins the ones before it (k[0] has nothing before it, so it has no real effect)"),
+        "blend" => Some("blend([a, b, ...], k=0.05, voxel_size=) | a | blend(b_or_list, k=, voxel_size=); k=[k0, k1, ...]: one width per mesh"),
         "offset" => Some("offset(d, clip=mesh, round=0, voxel_size=)"),
         "paint" => Some("paint(\"dot|oval|ring|stroke|arc|polygon\", at=(x,y,z)|[...], dir=(0,1,0), size=d|(w,h), width=, points=[(u,v),...], mat=\"name\", color=(r,g,b), up=(0,0,1), rot=0, depth=0)"),
         "layer" => Some("layer(name, color=(r,g,b), metallic=0, roughness=0.5, opacity=1, texture=, tile=, atlas=1024, mat=)"),
@@ -433,6 +433,7 @@ pub fn spec_topic(topic: &str) -> Result<&'static str, String> {
              - `shirt = body | offset(0.015, clip=box(...), round=0.01)` — grow a surface along its normals (the iso-surface at distance d; negative shrinks). `clip=` keeps only what lies inside a closed mesh (or a list, unioned) and `round=` rounds that cut into a soft hem. Use `clip=box(...) | cut(sphere(...))` to keep a collar clear of the head.\n\
              - `| paint(\"dot\", at=(x,y,z), dir=(0,1,0), size=0.03, mat=\"eye\", color=(r,g,b))` — project a flat 2D shape along `dir` onto the first surface it meets and give those faces their own named material (the GLB carries one primitive per material, so a game can recolour by name). Faces the outline crosses are split along it (and refined near it), so edges are clean and the mesh stays watertight. Shapes: `dot`/`circle` (size = diameter), `oval`/`ellipse` (size=(w,h)), `ring` (size=(w,h) outer, width=line), `stroke`/`line` (points=[(u,v),...] relative to at, width=), `arc`/`smile`/`brow` (size=(width, sag); negative sag arches up), `polygon` (points=). `at=[...]` paints several (eyes, freckles). `dir` defaults to (0,1,0), which is what the front view looks along; `u` runs to screen right, `v` up (`up=` changes it, `rot=` turns the shape). `depth=0.002` insets the paint (negative embosses).\n\
              - Rig a single soft mesh: `bind(\"body\", \"all\", smooth=12)` — every vertex starts on its nearest bone (distance scaled by how thick the body is around each bone, so a big head keeps its surface) and weights are then averaged over the surface 12 times, up to 4 influences. `weight(...)` brushes still apply. Export with `sculta eval --rigged`.\n\
+             - `body = body | cut(eye, k=0.02, voxel_size=0.005)` — a smooth hollow (eye sockets, nostrils, the gap between toes); the hard `cut` leaves an edge. Like `blend`, it REBUILDS THE WHOLE PART from a voxel grid: sharp edges everywhere soften by about a voxel, UVs, vertex colours and face tags are dropped (faces are tagged `sdf`), and the triangle count rises a lot (a 1 m box cut by a 0.3 m sphere at k=0.05 gave 22066 faces). `k` must be > 0; leave it out for a hard cut, and `voxel_size=` needs `k=`. `at=` and a list of cutters are one pass; an unpainted cutter's walls take the part's first colour. A piece thinner than the voxel is lost, with a warning.\n\
              - Recipe: `blend` the body from soft primitives with k 0.05-0.1, `paint` the face, `offset` + `clip` clothes, `smooth(80)`, then bones + `bind(..., smooth=)`. See examples/cute_camper.sculta."
         ),
         other => Err(format!("unknown spec topic '{other}' (valid: deform, curves, uv, textures, remesh, scene, rig, motion, character, lowpoly)")),
