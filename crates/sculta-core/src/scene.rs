@@ -1609,10 +1609,20 @@ impl Scene {
             });
         }
         if inv.has_negligible_volume() {
+            // Huge or non-finite sizes overflow the volume measure, so say so and show the size.
+            let max_extent = inv.size.iter().fold(0.0_f64, |m, &v| m.max(v.abs()));
+            let size_hint = if max_extent > 1e12 || !max_extent.is_finite() {
+                format!(
+                    "; size=[{:.3e}, {:.3e}, {:.3e}] is too large or not finite for the volume check, so check the dimensions",
+                    inv.size[0], inv.size[1], inv.size[2]
+                )
+            } else {
+                String::new()
+            };
             return Err(SceneError::InvariantViolation {
                 part: name.to_string(),
                 reason: format!(
-                    "zero or negligible volume {kind_label} (vol={:.3e}, vol/area^1.5={:.1e}, minimum {:.0e})",
+                    "zero or negligible volume {kind_label} (vol={:.3e}, vol/area^1.5={:.1e}, minimum {:.0e}){size_hint}",
                     inv.signed_volume,
                     inv.compactness(),
                     crate::invariants::MIN_COMPACTNESS
