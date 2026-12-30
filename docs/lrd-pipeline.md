@@ -343,6 +343,8 @@ key("wave", 0.5, "ElbowR", (0, 55, 0))                  # clip key: clip, time i
 spin("run", "Prop", axis=y, rpm=600, duration=2.4)     # steady spin: two keys, 24 turns (no 180° limit)
 ```
 
+`axis=(x, y, z)` in place of `y` spins about any direction through the bone's head. It takes a key every degree, so use it for slanted shafts, not for a plain x, y or z axis: `spin("run", "Prop", axis=(1, 0, 1), rpm=600, duration=2.4)`.
+
 Instead of guessing angles, place the end of a limb and let Sculta solve it:
 
 ```

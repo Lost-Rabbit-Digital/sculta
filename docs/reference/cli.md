@@ -294,6 +294,19 @@ sculta shot shot.json --cook game/   # the models with their shot materials bake
 | `2` | Invalid CLI argument, missing required flag value, or unknown subcommand. |
 | `3` | Strict manifold/invariant check failed (`--strict` auto-rollback or `obs.ok == false`, e.g. `WT!=ok`, `NM>0`, self-intersection). Example: `a = box(1,1,1) \| cut(box(1,1,1))` exits `3` under the default `--strict` and `0` with `--no-strict`. |
 
+## `sculta-gamedev compile --texture-layout unity`
+
+`--texture-layout <unity>` also writes a Unity Standard-shader map beside the `.glb`, from its glTF metallic-roughness image. The only value is `unity`; any other value exits `2`. The `.glb` keeps its glTF maps. The file is named after the glTF image with `_orm` replaced by `_metallic_smoothness`, e.g. `wood_metallic_smoothness.png`. A further file is written when the same image is used with other factors or a different occlusion use, and a `_2`, `_3`… suffix is added whenever the name is already taken, including by a different image with the same or an empty name. Its channels:
+
+| Channel | Holds |
+| --- | --- |
+| R | metalness (`metallicFactor` applied) |
+| G | occlusion from `occlusionTexture`, or 255 when no material uses the image as its occlusion map |
+| B | 0 |
+| A | 1 minus roughness (`roughnessFactor` applied) |
+
+A model with no metallic-roughness map gets a warning and no file. A failed repack (the image cannot be read or written) exits `1`. See [Textures](../textures.md#unity-standard-shader).
+
 ## Lint codes
 
 `sculta lint`, `eval --critique`, MCP `inspect({ lint: true })` and JS `session.lint()` report these codes.
