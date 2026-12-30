@@ -285,9 +285,15 @@ sculta shot shot.json --cook game/   # the models with their shot materials bake
 - Success prints `OK frames=<n> parts=<n> tris=<n> load=<s> render=<s> (<ms>/frame wall, <n> threads)`.
 - Every `shot` error exits `1`, including usage errors such as a missing `-o`, an unknown option or a bad `--frames` item.
 
-## sculta-gamedev compile `--drop-hidden`
+## sculta-gamedev compile `--drop-hidden` and `--share-equal`
 
 `sculta-gamedev compile <input> --out <file.glb> --drop-hidden` leaves out faces that nothing outside the model can see, such as a small box wholly inside a big one. It is off by default, because see-through parts need their faces.
+
+`--share-equal` makes pieces (faces joined through shared vertices) of the same shape and material use one patch of the texture atlas, also when turned or mirrored. Equal means congruent: a scaled piece, a piece with different vertex or face colours, or a piece with a moved vertex is not equal. The first piece keeps its patch, and each copy takes it; a mirrored copy has its UVs reflected across the patch so that it still winds the right way in UV space. Shared pieces also share baked wear and shadow, so use it only where that is wanted. The report counts the pieces that reuse a patch as `shared_equal_pieces`, and the printed `COMPILED` line shows it as `shared_pieces=<n>`.
+
+- It needs `--uv0-mode atlas`. Other modes are rejected with an error: `box` and `trim_sheet` do not pack pieces into patches, and `palette` (set by `--palette-uv` and `--lowpoly`) colours the model from one swatch.
+- It cannot be combined with `--bake-maps`, which needs its own patch per piece; that is rejected with an error.
+- It works with `--drop-hidden`: hidden faces are removed before the patches are made, so they use no atlas space.
 
 - A face counts as hidden only when all of it lies inside one other closed piece. Faces under several pieces together, open meshes, the inside of a cup or open box, and partly covered faces are all kept.
 - With `--parts` (or `--lowpoly`), each named part is judged on its own, so a part that moves does not lose faces because another part covers them.

@@ -40,6 +40,7 @@ fn print_help() {
          \x20   --parts                                    One node per named part, at its own pivot(...), so the game can move it\n\
          \x20   --allow-loose                              With --lowpoly: compile even if a piece hangs in the air\n\
          \x20   --drop-hidden                              Leave out faces that nothing outside can see\n\
+         \x20   --share-equal                              Pieces of the same shape and material share one atlas patch, also turned or mirrored (needs --uv0-mode atlas; not with --bake-maps)\n\
          \x20   --trim-sheet <ultimate|layout.json>        Snap faces by CAD tags (bevel/top/side) onto horizontal trim strips\n\
          \x20   --weighted-normals                         Exact pre-triangulation Face-Weighted Normals on CAD n-gons\n\
          \x20   --weighted-normal-power <p>                FWN area exponent (default: 2.0)\n\
@@ -311,6 +312,7 @@ fn run_compile(args: &[String]) -> ExitCode {
     let mut uv1_res: Option<u32> = None;
     let mut no_tangents = false;
     let (mut lowpoly, mut parts, mut drop_hidden, mut allow_loose) = (false, false, false, false);
+    let mut share_equal = false;
     let mut bake_ao = false;
     let mut ao_mode = AoMode::FastSdf;
     let mut ao_rays: usize = 16;
@@ -404,6 +406,7 @@ fn run_compile(args: &[String]) -> ExitCode {
             "--lowpoly" => lowpoly = true,
             "--parts" => parts = true,
             "--drop-hidden" => drop_hidden = true,
+            "--share-equal" => share_equal = true,
             "--allow-loose" => allow_loose = true,
             "--trim-sheet" => match next_arg(args, &mut i, "--trim-sheet") {
                 Ok(spec) => match load_trim_sheet_arg(spec) {
@@ -646,6 +649,7 @@ fn run_compile(args: &[String]) -> ExitCode {
     opts.uv0_mode = uv0_mode;
     opts.separate_parts = parts;
     opts.drop_hidden = drop_hidden;
+    opts.share_equal = share_equal;
     if lowpoly {
         opts = opts.lowpoly();
     }
@@ -815,7 +819,7 @@ fn run_compile(args: &[String]) -> ExitCode {
         let r = &compiled.report;
         let hidden = if opts.drop_hidden { format!(", hidden={}", r.hidden_faces) } else { String::new() };
         println!(
-            "COMPILED {} -> {} ({} bytes, engine={}, tris={}, draws={}, ACMR {:.2}->{:.2}, hulls={}, sockets={}{})",
+            "COMPILED {} -> {} ({} bytes, engine={}, tris={}, draws={}, ACMR {:.2}->{:.2}, hulls={}, sockets={}{}{})",
             r.asset_name,
             out_path,
             r.glb_bytes,
@@ -826,7 +830,8 @@ fn run_compile(args: &[String]) -> ExitCode {
             r.acmr_after,
             r.collider_report.as_ref().map_or(0, |c| c.hull_count),
             r.socket_names.len(),
-            hidden
+            hidden,
+            r.shared_equal_pieces.map_or(String::new(), |n| format!(", shared_pieces={n}"))
         );
     }
     ExitCode::SUCCESS
