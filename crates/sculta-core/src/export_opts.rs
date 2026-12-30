@@ -112,6 +112,23 @@ pub fn prepare_part(mesh: &Arc<PolyMesh>, settings: &ExportSettings) -> (Arc<Pol
     }
 }
 
+/// [`effective_smoothing`] for a shared mesh that keeps its origin: an instance is a copy of a
+/// part, so it takes the scene default too. The same `Arc` comes back when nothing changes.
+pub fn smoothed_for_export(mesh: &Arc<PolyMesh>, settings: &ExportSettings) -> Arc<PolyMesh> {
+    let (angle, weighted) = effective_smoothing(mesh, settings);
+    let own = (
+        mesh.smooth_angle_deg.filter(|a| *a > 0.0),
+        mesh.weighted_normals,
+    );
+    if own == (angle, weighted) {
+        return Arc::clone(mesh);
+    }
+    let mut m = mesh.as_ref().clone();
+    m.smooth_angle_deg = angle;
+    m.weighted_normals = weighted;
+    Arc::new(m)
+}
+
 /// Rewrite the JSON chunk of a `.glb`, leaving the binary chunk as it is.
 pub fn patch_glb_json(
     glb: &[u8],

@@ -1087,6 +1087,20 @@ impl Scene {
             .values()
             .map(|entry| crate::export_opts::prepare_part(&entry.mesh, &self.export_settings))
             .collect();
+        // Instances are copies of a part, so they take the scene default smoothing too. Their
+        // origin stays the prototype's: only the shading changes here.
+        let mut inst_protos: std::collections::HashMap<*const PolyMesh, Arc<PolyMesh>> =
+            std::collections::HashMap::new();
+        let inst_meshes: Vec<Arc<PolyMesh>> = self
+            .instances
+            .values()
+            .flatten()
+            .map(|inst| {
+                Arc::clone(inst_protos.entry(Arc::as_ptr(&inst.mesh)).or_insert_with(|| {
+                    crate::export_opts::smoothed_for_export(&inst.mesh, &self.export_settings)
+                }))
+            })
+            .collect();
         let mut nodes: Vec<SceneExportNode<'_>> = Vec::with_capacity(
             self.parts.len() + self.instances.values().map(Vec::len).sum::<usize>(),
         );
@@ -1098,15 +1112,13 @@ impl Scene {
                 trs: Trs::from_translation(*pivot),
             });
         }
-        for inst_list in self.instances.values() {
-            for inst in inst_list {
-                nodes.push(SceneExportNode {
-                    name: inst.name.as_str(),
-                    group: inst.group.as_deref(),
-                    mesh: &inst.mesh,
-                    trs: inst.trs,
-                });
-            }
+        for (inst, mesh) in self.instances.values().flatten().zip(&inst_meshes) {
+            nodes.push(SceneExportNode {
+                name: inst.name.as_str(),
+                group: inst.group.as_deref(),
+                mesh,
+                trs: inst.trs,
+            });
         }
         // Deduplication re-derives each node's transform from a shared prototype, which would move
         // the node origin off the pivot that was asked for, so a scene that uses pivots keeps one
@@ -3276,6 +3288,23 @@ impl Scene {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn glb_instance_of_a_part_takes_the_scene_default_smoothing() {
+        // `flat()` for the scene: the part and its `inst()` copy must share one flat mesh.
+        let mut s = Scene::new();
+        s.export_settings.smooth_deg = Some(0.0);
+        s.set_part("body", crate::primitives::make_cylinder(5.0, 10.0, 12, 0))
+            .unwrap();
+        let proto = crate::primitives::make_cylinder(5.0, 10.0, 12, 0);
+        s.add_instances("copy", proto, vec![Trs::from_translation(Vec3::new(30.0, 0.0, 0.0))], None)
+            .unwrap();
+        let glb = s.export_scene_glb_bytes(true).unwrap();
+        let json_len = u32::from_le_bytes(glb[12..16].try_into().unwrap()) as usize;
+        let json: serde_json::Value = serde_json::from_slice(&glb[20..20 + json_len]).unwrap();
+        // Before the fix the copy kept the default (smooth) shading, so it needed a second mesh.
+        assert_eq!(json["meshes"].as_array().unwrap().len(), 1, "{json}");
+    }
 
     #[test]
     fn lint_tells_a_sealed_void_from_an_inside_out_shell_outside_the_body() {
