@@ -742,6 +742,7 @@ fn max_call_positional(name: &str) -> Option<usize> {
         "pose" | "key" => return None,
         "reach" => 4,
         "reach_key" => 5,
+        "reach_path" => 7,
         "spin" => 5,
         "limit" => 3,
         "motion" => 2,
@@ -988,6 +989,7 @@ const CALL_NAMES: &[&str] = &[
     "key",
     "reach",
     "reach_key",
+    "reach_path",
     "spin",
     "limit",
     "motion",
@@ -1233,6 +1235,7 @@ fn allowed_call_kwargs(name: &str) -> Option<&'static [&'static str]> {
         "pose" | "key" => &[],
         "reach" => &["pose", "bone", "target", "bend", "chain", "twist", "aim", "up"],
         "reach_key" => &["clip", "time", "bone", "target", "bend", "chain", "twist", "aim", "up"],
+        "reach_path" => &["clip", "t0", "t1", "bone", "from", "to", "bend", "fps", "lift"],
         "spin" => &["clip", "bone", "axis", "rpm", "duration", "turns", "start", "from"],
         "limit" => &["bone", "min", "max"],
         "motion" => &["clip", "source", "from", "at", "speed", "start", "end", "mirror", "in_place", "bones"],
@@ -3462,6 +3465,30 @@ impl<'a> Parser<'a> {
                     self.scene.rig.reach_pose(&label, &bone, target, bend, chain, turn)
                 };
                 solved.map_err(|e| format!("{ctx}: {e}"))?;
+                return Ok(Val::Bool(true));
+            }
+            // reach_path("walk", t0, t1, "Shin", from, to, bend=, fps=30, lift=0) walks the limb's
+            // tail along a straight line, solving every frame against the hips as they are keyed.
+            "reach_path" => {
+                const USAGE: &str = "reach_path(clip, t0, t1, bone, from, to, bend=, fps=30, lift=0)";
+                let arg = |i: usize, key: &str| {
+                    pos.get(i).or_else(|| kw.get(key)).ok_or(format!("{ctx}: {USAGE} is missing '{key}'"))
+                };
+                let label = arg(0, "clip")?.as_str(&ctx)?.to_string();
+                let span = (arg(1, "t0")?.as_num(&ctx)?, arg(2, "t1")?.as_num(&ctx)?);
+                let bone = arg(3, "bone")?.as_str(&ctx)?.to_string();
+                let from = arg(4, "from")?.as_vec3(&ctx)?.to_array();
+                let to = arg(5, "to")?.as_vec3(&ctx)?.to_array();
+                let bend = match pos.get(6).or_else(|| kw.get("bend")) {
+                    Some(v) => Some(v.as_vec3(&ctx)?.to_array()),
+                    None => None,
+                };
+                let fps = kw.get("fps").map_or(Ok(30.0), |v| v.as_num(&ctx))?;
+                let lift = kw.get("lift").map_or(Ok(0.0), |v| v.as_num(&ctx))?;
+                self.scene
+                    .rig
+                    .reach_path(&label, span, &bone, from, to, bend, fps, lift)
+                    .map_err(|e| format!("{ctx}: {e}"))?;
                 return Ok(Val::Bool(true));
             }
             // motion("walk", "kaykit/Walking_A") lays a ready-made humanoid clip onto the rig;
