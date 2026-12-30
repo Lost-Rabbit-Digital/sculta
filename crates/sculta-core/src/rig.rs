@@ -17,6 +17,9 @@ use serde::{Deserialize, Serialize};
 use std::f64::consts::PI;
 use std::collections::{BTreeMap, BTreeSet};
 
+pub mod animal;
+pub mod paint;
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Bone {
     pub name: String,
@@ -125,7 +128,26 @@ impl Default for Skin {
     }
 }
 
-/// A spherical weight brush: vertices of `part` near `center` move their weight to `bone`.
+/// What a weight brush does to the vertices it touches.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum BrushMode {
+    /// Move weight to the bone.
+    #[default]
+    Add,
+    /// Take weight from the bone and give it to the others the vertex has.
+    Erase,
+    /// Even out the weights of neighbouring vertices. Needs no bone.
+    Smooth,
+}
+
+impl BrushMode {
+    fn is_add(&self) -> bool {
+        *self == Self::Add
+    }
+}
+
+/// A spherical weight brush over the vertices of `part` near `center`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Brush {
     pub part: String,
@@ -138,6 +160,8 @@ pub struct Brush {
     /// Share of the radius that gets full strength before fading out, 0 to 1.
     #[serde(default)]
     pub hardness: f64,
+    #[serde(default, skip_serializing_if = "BrushMode::is_add")]
+    pub mode: BrushMode,
 }
 
 fn full() -> f64 {
@@ -731,7 +755,7 @@ impl Rig {
             }
         }
         for brush in &self.weights {
-            if !seen.contains(brush.bone.as_str()) {
+            if brush.mode != BrushMode::Smooth && !seen.contains(brush.bone.as_str()) {
                 return Err(format!("rig: weight brush on '{}' names unknown bone '{}'", brush.part, brush.bone));
             }
             let numbers = brush.center.iter().chain([&brush.radius, &brush.strength, &brush.hardness]);
@@ -767,6 +791,11 @@ impl Rig {
     /// Skin weights of a model-space point of `part`: up to four `(index into self.bones,
     /// weight)` pairs summing to one, or none when the part is not bound.
     pub(crate) fn skin_weights(&self, part: &str, p: Vec3) -> Vec<(usize, f64)> {
+        self.apply_brushes(part, p, self.plain_skin_weights(part, p))
+    }
+
+    /// [`Rig::skin_weights`] before any brush.
+    fn plain_skin_weights(&self, part: &str, p: Vec3) -> Vec<(usize, f64)> {
         let Some(bind) = self.bind.get(part) else { return Vec::new() };
         let skin = self.skin.get(part).copied().unwrap_or_default();
         let index = |name: &str| self.bones.iter().position(|b| b.name == name);
@@ -785,36 +814,7 @@ impl Rig {
         // Relative to the closest bone, so a steep falloff cannot underflow to nothing.
         let w: Vec<f64> = near.iter().map(|(d, _)| (closest / d.max(1e-4)).powf(skin.falloff)).collect();
         let total: f64 = w.iter().sum();
-        let out: Vec<(usize, f64)> = near.iter().zip(w).map(|(&(_, i), wi)| (i, wi / total)).collect();
-
-        self.apply_brushes(part, p, out)
-    }
-
-    /// Weight brushes of `part` applied to the weights of point `p`, then the four largest kept.
-    fn apply_brushes(&self, part: &str, p: Vec3, mut out: Vec<(usize, f64)>) -> Vec<(usize, f64)> {
-        let index = |name: &str| self.bones.iter().position(|b| b.name == name);
-        for brush in self.weights.iter().filter(|b| b.part == part) {
-            let Some(bone) = index(&brush.bone) else { continue };
-            let reach = (p - Vec3::from_array(brush.center)).len() / brush.radius;
-            if reach >= 1.0 {
-                continue;
-            }
-            let hard = brush.hardness.clamp(0.0, 0.999);
-            let fade = ((1.0 - reach) / (1.0 - hard)).min(1.0);
-            let amount = brush.strength.clamp(0.0, 1.0) * fade * fade * (3.0 - 2.0 * fade);
-            for (_, weight) in &mut out {
-                *weight *= 1.0 - amount;
-            }
-            match out.iter_mut().find(|(i, _)| *i == bone) {
-                Some((_, weight)) => *weight += amount,
-                None => out.push((bone, amount)),
-            }
-        }
-        out.retain(|(_, w)| *w > 1e-6);
-        out.sort_by(|a, b| b.1.total_cmp(&a.1));
-        out.truncate(4);
-        normalise(&mut out);
-        out
+        near.iter().zip(w).map(|(&(_, i), wi)| (i, wi / total)).collect()
     }
 
     /// Take the extra rings `tube()` puts near its open ends out of a part that bends. They keep
@@ -900,7 +900,8 @@ impl Rig {
         }
         let skin = self.skin.get(part).copied().unwrap_or_default();
         if skin.smooth == 0 || bind.bones().len() < 2 {
-            return mesh.verts.iter().map(|&v| self.skin_weights(part, v)).collect();
+            let plain = mesh.verts.iter().map(|&v| self.plain_skin_weights(part, v)).collect();
+            return self.painted(part, mesh, plain);
         }
         let bones: Vec<usize> =
             bind.bones().iter().filter_map(|n| self.bones.iter().position(|b| &b.name == n)).collect();
@@ -934,20 +935,7 @@ impl Rig {
                 .map_or(0, |n| n.1);
             w[vi * nb + near] = 1.0;
         }
-        // Vertex neighbours along face edges.
-        let mut nbrs: Vec<Vec<usize>> = vec![Vec::new(); mesh.verts.len()];
-        for f in &mesh.faces {
-            let n = f.verts.len();
-            for i in 0..n {
-                let (a, b) = (f.verts[i], f.verts[(i + 1) % n]);
-                if !nbrs[a].contains(&b) {
-                    nbrs[a].push(b);
-                }
-                if !nbrs[b].contains(&a) {
-                    nbrs[b].push(a);
-                }
-            }
-        }
+        let nbrs = paint::neighbours(mesh);
         let mut next = w.clone();
         for _ in 0..skin.smooth.min(500) {
             for (vi, nb_list) in nbrs.iter().enumerate() {
@@ -963,18 +951,17 @@ impl Rig {
             std::mem::swap(&mut w, &mut next);
         }
         let limit = skin.influences.clamp(1, 4);
-        mesh.verts
-            .iter()
-            .enumerate()
-            .map(|(vi, &p)| {
+        let smoothed = (0..mesh.verts.len())
+            .map(|vi| {
                 let mut out: Vec<(usize, f64)> =
                     (0..nb).map(|j| (bones[j], w[vi * nb + j])).filter(|x| x.1 > 1e-6).collect();
                 out.sort_by(|a, b| b.1.total_cmp(&a.1));
                 out.truncate(limit);
                 normalise(&mut out);
-                self.apply_brushes(part, p, out)
+                out
             })
-            .collect()
+            .collect();
+        self.painted(part, mesh, smoothed)
     }
 
     /// Weights as loaded, vertex for vertex while the part still has the faces it was loaded with.
@@ -1002,7 +989,11 @@ impl Rig {
             self.weights.iter().any(|b| b.part == part && (p - Vec3::from_array(b.center)).len() < b.radius)
         };
         // Vertices no brush reaches keep their weights to the last bit.
-        mesh.verts.iter().zip(weights).map(|(&p, w)| if near(p) { self.apply_brushes(part, p, w) } else { w }).collect()
+        if !mesh.verts.iter().any(|&p| near(p)) {
+            return weights;
+        }
+        let painted = self.painted(part, mesh, weights.clone());
+        mesh.verts.iter().zip(weights.into_iter().zip(painted)).map(|(&p, (old, new))| if near(p) { new } else { old }).collect()
     }
 
     /// Skin weights of every vertex of `mesh` (part `part`), following a weight transfer when the
@@ -1029,10 +1020,11 @@ impl Rig {
         body_weights: &[Vec<(usize, f64)>],
     ) -> Vec<Vec<(usize, f64)>> {
         let surface = Surface::new(body);
-        mesh.verts
+        let copied = mesh
+            .verts
             .iter()
             .map(|&p| {
-                let Some(([a, b, c], bary)) = surface.nearest(p) else { return self.skin_weights(part, p) };
+                let Some(([a, b, c], bary)) = surface.nearest(p) else { return self.plain_skin_weights(part, p) };
                 let mut out: Vec<(usize, f64)> = Vec::new();
                 for (v, share) in [(a, bary[0]), (b, bary[1]), (c, bary[2])] {
                     for &(bone, w) in &body_weights[v] {
@@ -1046,9 +1038,10 @@ impl Rig {
                 out.sort_by(|a, b| b.1.total_cmp(&a.1));
                 out.truncate(4);
                 normalise(&mut out);
-                self.apply_brushes(part, p, out)
+                out
             })
-            .collect()
+            .collect();
+        self.painted(part, mesh, copied)
     }
 
     /// The scene coloured by skin weight, one colour per bone, for checking a bind. Unbound
@@ -1867,13 +1860,28 @@ pub fn render_posed_png(
         return Err("no rig: define bones with bone(...) in the script or pass a rig JSON".into());
     }
     rig.validate()?;
-    if req.poses == ["weights"] && !rig.poses.contains_key("weights") && !rig.anims.contains_key("weights") {
-        let (mesh, legend) = rig.weight_mesh(scene)?;
+    let heat = match req.poses.as_slice() {
+        [one] if rig.poses.contains_key(one) || rig.anims.contains_key(one) => None,
+        [one] if one == "weights" => Some(None),
+        [one] => one.strip_prefix("weights:").map(Some),
+        _ => None,
+    };
+    if let Some(bone) = heat {
+        let (mesh, legend) = match bone {
+            None => rig.weight_mesh(scene)?,
+            Some(bone) => rig.heat_mesh(scene, bone)?,
+        };
         let bytes = match camera {
             Some(cam) => render_camera_png_bytes(&mesh, cam)?,
             None => render_view_png_bytes(&mesh, size, view)?,
         };
-        return Ok((bytes, vec![legend]));
+        let mut notes = vec![legend];
+        let faults = rig.weight_faults(scene)?;
+        if faults.is_empty() {
+            notes.push("weight check: nothing to paint".into());
+        }
+        notes.extend(faults.into_iter().map(|f| format!("weight check: {f}")));
+        return Ok((bytes, notes));
     }
     let poses = if req.poses.is_empty() { vec!["rest".to_string()] } else { req.poses.clone() };
     let mut cells: Vec<(String, Pose)> = Vec::new();
@@ -2169,7 +2177,7 @@ mod tests {
         assert!(weight(&rig, 0) > auto);
         rig.skin.insert("limb".into(), Skin { falloff: 4.0, influences: 1, smooth: 0 });
         assert_eq!(weight(&rig, 0), 1.0);
-        rig.weights.push(Brush { part: "limb".into(), bone: "Elbow".into(), center: [0.8, 0.3, 0.0], radius: 0.5, strength: 1.0, hardness: 0.0 });
+        rig.weights.push(Brush { part: "limb".into(), bone: "Elbow".into(), center: [0.8, 0.3, 0.0], radius: 0.5, strength: 1.0, hardness: 0.0, mode: BrushMode::Add });
         assert_eq!(weight(&rig, 1), 1.0);
         rig.weights[0].strength = 0.25;
         assert!((weight(&rig, 1) - 0.25).abs() < 1e-9);

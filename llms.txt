@@ -85,6 +85,8 @@ cargo build --release
 
 For humanoids, start from the 303 built-in CC0 clips instead of keying by hand: `motion("walk", "kaykit/Walking_A")` after the bones, `motion_pose("aim", "kaykit/Ranged_Bow_Aiming_Idle", 0.5)`, `sculta motion mannequin|list|show`. See `sculta spec --topic motion`.
 
+Before modelling a real animal, person or object, collect CC0 photos with `python tools/lrd/references.py find "<subject>"`, look at `sheet.png`, and check the model with `references.py compare`. For animals, start from `sculta motion mannequin land|air|sea` (dog, eagle, shark) or `examples/lowpoly/orangutan.sculta` and `walrus.sculta`. `animal_rig(...)` makes the skeleton and `motion("walk", "land/Walk")` animates it. See `sculta spec --topic animal`. Check any skinned model with `sculta render --scene --pose weights`: it prints a `weight(...)` brush for each fault.
+
 Load the full rig syntax with `sculta spec --topic rig`. These are the sign and orientation rules a rig depends on:
 
 - **Key rotations turn about the world axes at the bone's head**, whatever direction the bone points. `key("open", 1, "Lid", (-90, 0, 0))` tips a lid hinged along X back the same way wherever its tail points.

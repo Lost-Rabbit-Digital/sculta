@@ -4435,6 +4435,65 @@ fn decimate_to_goal(
     out
 }
 
+/// A round brush: paint only near some points.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ColorBrush {
+    pub at: Vec<Vec3>,
+    pub radius: f64,
+    /// How much of the colour is laid on at the centre, 0 to 1.
+    pub strength: f64,
+    /// Share of the radius that gets full strength before fading out, 0 to 1.
+    pub hardness: f64,
+    /// One amount for a whole face, by its middle, so facets keep one colour each.
+    pub flat: bool,
+}
+
+impl ColorBrush {
+    /// How much of the brush is felt at `p`, 0 to 1. Dabs that overlap do not add up.
+    pub fn amount(&self, p: Vec3) -> f64 {
+        let near = self.at.iter().map(|&c| (p - c).len()).fold(f64::INFINITY, f64::min) / self.radius;
+        if near >= 1.0 {
+            return 0.0;
+        }
+        let fade = ((1.0 - near) / (1.0 - self.hardness.clamp(0.0, 0.999))).min(1.0);
+        self.strength.clamp(0.0, 1.0) * fade * fade * (3.0 - 2.0 * fade)
+    }
+
+    fn check(&self) -> Result<(), String> {
+        if !(self.radius.is_finite() && self.radius > 0.0) || self.at.is_empty() || self.at.iter().any(|p| !p.is_finite()) {
+            return Err("a brush needs at= and a radius= above 0".into());
+        }
+        if !(0.0..=1.0).contains(&self.strength) || !(0.0..=1.0).contains(&self.hardness) {
+            return Err("strength= and hardness= are 0 to 1".into());
+        }
+        Ok(())
+    }
+}
+
+/// The middle of face `fi`.
+fn face_middle(mesh: &PolyMesh, fi: usize) -> Vec3 {
+    let verts = &mesh.faces[fi].verts;
+    verts.iter().fold(Vec3::ZERO, |a, &v| a + mesh.verts[v]) * (1.0 / verts.len().max(1) as f64)
+}
+
+/// Give material `mat` to the faces of `mesh` whose middle is under `brush`, of those `within`
+/// picks. Returns how many there are.
+pub fn paint_material(mesh: &mut PolyMesh, mat: crate::mesh::Material, brush: &ColorBrush, within: Option<&FaceSelector>) -> Result<usize, String> {
+    brush.check()?;
+    let picked: Vec<usize> = match within {
+        Some(sel) => sel.select(mesh).into_iter().collect(),
+        None => (0..mesh.faces.len()).collect(),
+    };
+    let under: Vec<usize> = picked.into_iter().filter(|&fi| brush.at.iter().any(|&c| (face_middle(mesh, fi) - c).len() < brush.radius)).collect();
+    if !under.is_empty() {
+        let id = mesh.add_material(mat);
+        for &fi in &under {
+            mesh.faces[fi].mat_id = id;
+        }
+    }
+    Ok(under.len())
+}
+
 /// Parameters for painting or baking per-face-corner vertex colors (`COLOR_0` in glTF 2.0).
 #[derive(Debug, Clone)]
 pub struct VColorParams {
@@ -4460,6 +4519,8 @@ pub struct VColorParams {
     pub ao: f32,
     /// When `true`, multiplies into existing corner colors instead of replacing them.
     pub multiply: bool,
+    /// Paint only under this brush, over the colours already there.
+    pub brush: Option<ColorBrush>,
 }
 
 impl Default for VColorParams {
@@ -4476,6 +4537,7 @@ impl Default for VColorParams {
             steps: 0,
             ao: 0.0,
             multiply: false,
+            brush: None,
         }
     }
 }
@@ -4501,6 +4563,9 @@ pub fn op_vcolor(mesh: &PolyMesh, params: &VColorParams) -> Result<PolyMesh, Str
     }
     if params.steps == 1 {
         return Err("vcolor: steps must be 0 (smooth) or >= 2 (toon bands)".into());
+    }
+    if let Some(brush) = &params.brush {
+        brush.check().map_err(|e| format!("vcolor: {e}"))?;
     }
 
     let do_shade = params.sun.is_some() || params.steps >= 2 || params.shadow.is_some();
@@ -4555,8 +4620,18 @@ pub fn op_vcolor(mesh: &PolyMesh, params: &VColorParams) -> Result<PolyMesh, Str
         if !is_sel {
             continue;
         }
-        let face_n = out.face_normal(fi);
         let n_verts = out.faces[fi].verts.len();
+        let felt: Option<Vec<f64>> = params.brush.as_ref().map(|b| {
+            if b.flat {
+                vec![b.amount(face_middle(&out, fi)); n_verts]
+            } else {
+                out.faces[fi].verts.iter().map(|&v| b.amount(out.verts[v])).collect()
+            }
+        });
+        if felt.as_ref().is_some_and(|a| a.iter().all(|&a| a <= 0.0)) {
+            continue;
+        }
+        let face_n = out.face_normal(fi);
         let has_prev = out.faces[fi].colors.len() == n_verts;
         let prev_colors = if has_prev {
             out.faces[fi].colors.clone()
@@ -4634,6 +4709,14 @@ pub fn op_vcolor(mesh: &PolyMesh, params: &VColorParams) -> Result<PolyMesh, Str
                 let pc = prev_colors[ci];
                 for (ch, &p_c) in rgba.iter_mut().zip(&pc) {
                     *ch *= p_c;
+                }
+            }
+
+            // 5. Under a brush, only as much of it as the brush lays on
+            if let Some(felt) = &felt {
+                let old = if has_prev { prev_colors[ci] } else { [1.0; 4] };
+                for (ch, old) in rgba.iter_mut().zip(old) {
+                    *ch = old + (*ch - old) * felt[ci] as f32;
                 }
             }
 

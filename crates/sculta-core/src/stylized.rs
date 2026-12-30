@@ -28,6 +28,7 @@ const EDGE_TAG: &str = "kit_edge";
 const SHADED_TAG: &str = "kit_shaded";
 const VILLAGE: &str = include_str!("../assets/styles/village.json");
 const MODERN: &str = include_str!("../assets/styles/modern.json");
+const ANIMALS: &str = include_str!("../assets/styles/animals.json");
 /// Most pieces one builder call may make.
 const MAX_PIECES: usize = 4096;
 
@@ -95,7 +96,8 @@ impl Style {
         match name {
             "village" => Self::from_json(VILLAGE),
             "modern" => Self::from_json(MODERN),
-            other => Err(format!("no built-in style '{other}' (known: village, modern; or give a .json file)")),
+            "animals" => Self::from_json(ANIMALS),
+            other => Err(format!("no built-in style '{other}' (known: village, modern, animals; or give a .json file)")),
         }
     }
 

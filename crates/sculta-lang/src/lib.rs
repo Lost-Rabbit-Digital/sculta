@@ -244,7 +244,9 @@ pub fn op_usage_hint(name: &str) -> Option<&'static str> {
         "unwrap" | "uv" => Some("unwrap(angle=45, margin=0.01)"),
         "tangents" => Some("tangents(mode=\"mikk\"|\"radial\", origin=(x,y,z), axis=z)"),
         "decal_anchor" | "anchor" => Some("decal_anchor(name, size=(w,h[,d]), at=(x,y,z), normal=(0,0,1), up=(0,1,0), mode=)"),
-        "vcolor" | "bake_color" => Some("vcolor(color=(r,g,b), low=, high=, axis=z, sun=(x,y,z), shadow=, ambient=0.35, steps=0, ao=0, faces=, multiply=false)"),
+        "vcolor" | "bake_color" => Some("vcolor(color=(r,g,b), low=, high=, axis=z, sun=(x,y,z), shadow=, ambient=0.35, steps=0, ao=0, faces=, multiply=false); as a brush: vcolor(color=, at=(x,y,z)|[...], radius=, strength=1, hardness=0, flat=false, mirror=false)"),
+        "weight" => Some("weight(\"part\", \"Bone\", (x,y,z)|[...], radius, strength=1, hardness=0, mode=\"add\"|\"erase\"|\"smooth\", mirror=false)"),
+        "animal_rig" => Some("animal_rig(spine=[hips, ..., neck base], head=[joint, nose], front=[blade, shoulder, elbow, wrist, ball, toe], back=[hip, knee, hock, ball, toe], tail=[...], neck=, jaw=, ear=, wing=, fin=, dorsal=): the left side only"),
         "decimate" | "lod" => Some("decimate(ratio=0.5, faces=, borders=false)"),
         "hull" => Some("hull()"),
         "collider" => Some("collider(part_or_mesh, n=4, name=)"),
@@ -315,6 +317,8 @@ pub fn spec_topic(topic: &str) -> Result<&'static str, String> {
              - `| settle(sag=0.15, flare=0.12, spread=0.05, lean=0.04, eave=2.2)` last: bends the whole building, so the parts follow one shape\n\
              - Everything needs a holder and a job. A piece that touches nothing (STYLE_FLOATING) or hangs by a corner (STYLE_BARELY_HELD) is reported with its place, and `compile --lowpoly` refuses it: sink it into what carries it. For each piece, know what holds it up and what it is for: hinges on the post side, beams ending on posts, shutters on the frame, wear only where weather or hands reach\n\
              - People: `limb([(x,y,z,half_width,half_depth,boxy),...], sides=8, mat=)` for trunk, head, arms, legs; `union` them into one skin, then `kit`. Start from examples/lowpoly/man.sculta or woman.sculta. A hand bone must reach the fingertips\n\
+             - Animals: `style(\"animals\")`, the same `limb` skins, then `animal_rig(...)`. Start from examples/lowpoly/dog.sculta, bird.sculta or fish.sculta; topic `animal`\n\
+             - Markings: `| mat(\"black\", at=(x,y,z)|[...], radius=, mirror=true)` recolours whole facets with a palette colour. Paint a piece before `union`, while both halves have the same facets\n\
              - Name pieces with `_`. Keep walls plain and put detail at doors, corners and roof edges. One big idea per model (a huge roof, a tiny door). Same `seed=` gives the same piece; a new one, another\n\
              - Look: `sculta shot` with `\"style\": \"lowpoly\"`, and `sculta lineup a.glb b.glb -o set.png` to compare a set. Game file: `sculta-gamedev compile x.sculta --lowpoly`"
         ),
@@ -376,6 +380,7 @@ pub fn spec_topic(topic: &str) -> Result<&'static str, String> {
              - `unwrap(angle=45, margin=0.01)` — pure-Rust LSCM conformal UV unwrap + MaxRects atlas pack into [0,1]^2 (auto-emits MikkTSpace glTF `TANGENT`)\n\
              - `tangents(mode=\"mikk\"|\"radial\", origin=, axis=)` — emit glTF `TANGENT` (`VEC4`); `\"radial\"` infers revolution axis for spun-metal anisotropy\n\
              - `vcolor(color=, low=, high=, axis=z, sun=, shadow=, ambient=0.35, steps=0, ao=0, faces=, multiply=false)` — bake per-corner vertex colors (gradients, directional/toon ramps, base/underside AO) exported as glTF 2.0 `COLOR_0`\n\
+             - Paint with a brush: `vcolor(color=, at=(x,y,z)|[...], radius=, strength=1, hardness=0, flat=false, mirror=false)` over the colours already there; `flat=true` gives each face one colour, `mirror=true` paints both sides of x = 0. `mat(\"name\", at=, radius=, mirror=)` changes the material of whole faces instead\n\
              - `decimate(ratio=0.5, faces=, borders=false)` — Link-Condition QEM LOD reduction keeping WT=ok NM=0; `borders=true` first smooths the lines between materials, then keeps them in place (painted hair, boot tops)\n\
              - `collider(\"part\", n=4)` — convex decomposition of a concave part into up to n `part_i_convcolonly` hull parts (Godot imports each as a convex collision shape); axis-aligned cuts, hulls always cover the part\n\
              - `fracture(\"part\", n=8, seed=0, inner=(r,g,b), at=, grain=, stretch=)` — Voronoi-cut a closed part into watertight `part_frag{i}` chunks (group `part_frags`) for game destruction; cut faces tagged `inner` get their own material; `at` packs small chunks near an impact, `stretch` along `grain` makes splinters; `pattern=\"radial\"` breaks a pane like glass (spokes and rings around `at`); same seed, same chunks\n\
@@ -416,16 +421,21 @@ pub fn spec_topic(topic: &str) -> Result<&'static str, String> {
              - `bind(part, bones, falloff=4, influences=2)` — higher falloff keeps vertices to one bone; up to 4 influences.\n\
              - `bind(part, \"all\", smooth=12)` — every bone defined so far, weights seeded on the nearest bone and smoothed over the surface (influences default 4). Best for one blended body; legs never borrow the other leg's bones.\n\
              - `bind(part, from=\"body\")` — a clothing shell takes the body's bones and, per vertex, the weights of the nearest point on the body's surface, so sleeves follow the arms and shorts the thighs.\n\
-             - `weight(\"part\", \"Bone\", (x,y,z), radius, strength=1, hardness=0)` — sphere brush moving weight to a bone. Check with `--pose weights` (colour per bone).\n\
+             - `weight(\"part\", \"Bone\", (x,y,z), radius, strength=1, hardness=0)` — sphere brush moving weight to a bone; several centres paint a stroke. `mode=\"erase\"` takes weight from the bone, `mode=\"smooth\"` evens out a joint (bone \"\"), `mirror=true` paints the other side's bone too (Left/Right, _l/_r). Brushes apply in order, over any bind.\n\
+             - Weight painting, step by step: bind, then `sculta render --scene --pose weights` (a colour per bone, and a check that prints a ready `weight(...)` line for each fault), `--pose weights:LeftHand` (heat map of one bone), paint, look again, then look at a clip.\n\
              - `spring(\"Root\", \"End\", stiffness=, drag=, gravity=, end_length=)` marks a spring-bone chain for the game.\n\
              - Skinned GLB: `sculta eval --rigged --out model.glb script.sculta` (MCP `export` `rigged: true`; CLI `--game-ready` joins bound parts into one mesh, material and colour atlas; `--bone-names godot|unity|unreal|blender|mixamo|FILE.json` renames humanoid bones) writes skeleton, weights, one animation per clip, `model.glb.springs.json`, and per-bone capsule `model.glb.hitboxes.json` (Godot: `tools/lrd/hitboxes.gd`). `sculta-gamedev rigged x.sculta --out x.glb --tscn x.tscn` (MCP `gamedev_rigged`) adds a CharacterBody3D scene; `compile` drops the skeleton.\n\
              - CLI: `sculta render --pose NAME|FILE[,..] [--time T[,..] | --frames N] [--cols N] [--frame-to rest|union|x0,y0,z0,x1,y1,z1] [--view V | --camera FILE] [--rig rig.json] -o out.png script.sculta`; several poses/times make one contact sheet, framed on all cells together unless `--frame-to rest` (or a box) fixes the camera. MCP: `eval`/`export` `pose` + `frames` with a .png path.\n\
              - `--rig` takes the same JSON as tools/lrd/rig_model.py (bones, bind, anims) plus optional `poses`; `rest` is always a valid pose.\n\
-             - Humanoids: do not key a walk by hand. `motion(\"walk\", \"kaykit/Walking_A\")` lays a ready-made clip on the rig; see `--topic motion`."
+             - Humanoids: do not key a walk by hand. `motion(\"walk\", \"kaykit/Walking_A\")` lays a ready-made clip on the rig; see `--topic motion`. Animals: `animal_rig(...)` and `motion(\"walk\", \"land/Walk\")`; see `--topic animal`."
         ),
         "motion" | "motions" | "animation" => {
             static TEXT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
             Ok(TEXT.get_or_init(|| format!("{SPEC_MOTION}{}", sculta_core::motion::library_index())))
+        }
+        "animal" | "animals" | "creature" => {
+            static TEXT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+            Ok(TEXT.get_or_init(|| format!("{SPEC_ANIMAL}{}", sculta_core::rig::animal::index())))
         }
         "character" | "characters" | "soft" => Ok(
             "Sculta-Pipe // Soft Characters: Smooth Union, Painted Faces, Clothing Shells:\n\
@@ -436,9 +446,23 @@ pub fn spec_topic(topic: &str) -> Result<&'static str, String> {
              - `body = body | cut(eye, k=0.02, voxel_size=0.005)` — a smooth hollow (eye sockets, nostrils, the gap between toes); the hard `cut` leaves an edge. Like `blend`, it REBUILDS THE WHOLE PART from a voxel grid: sharp edges everywhere soften by about a voxel, UVs, vertex colours and face tags are dropped (faces are tagged `sdf`), and the triangle count rises a lot (a 1 m box cut by a 0.3 m sphere at k=0.05 gave 22066 faces). `k` must be > 0; leave it out for a hard cut, and `voxel_size=` needs `k=`. `at=` and a list of cutters are one pass; an unpainted cutter's walls take the part's first colour. A piece thinner than the voxel is lost, with a warning.\n\
              - Recipe: `blend` the body from soft primitives with k 0.05-0.1, `paint` the face, `offset` + `clip` clothes, `smooth(80)`, then bones + `bind(..., smooth=)`. See examples/cute_camper.sculta."
         ),
-        other => Err(format!("unknown spec topic '{other}' (valid: deform, curves, uv, textures, remesh, scene, rig, motion, character, lowpoly)")),
+        other => Err(format!("unknown spec topic '{other}' (valid: deform, curves, uv, textures, remesh, scene, rig, motion, animal, character, lowpoly)")),
     }
 }
+
+const SPEC_ANIMAL: &str = r#"Sculta-Pipe // Animals: Rigs and Ready-Made Clips for Land, Air and Sea:
+- Start from one that works: `sculta motion mannequin land|air|sea` prints a German shepherd, a bald eagle, a shark (examples/lowpoly/dog, bird, fish.sculta); orangutan.sculta and walrus.sculta are there too. Move its rings and landmarks to make another animal; the clips fit any size and build.
+- Look at photos of the real animal first and compare your renders: `python tools/lrd/references.py find "<Latin name>"` in the Sculta repo collects CC0 ones.
+- `animal_rig(spine=[...], head=[joint, nose], ...)` makes the skeleton from joints in model coordinates. Give the LEFT side only (+X when facing -Y); the right is mirrored. Only `spine` is required:
+  - `spine` hips to base of the neck, 2-5 points. `neck` points between spine and head, for long necks. `jaw=[hinge, tip]`, `ear=[...]`, `tail=[root, ..., tip]`
+  - `front=[top of the shoulder blade, shoulder, elbow, wrist, ball of the foot, toe tip]` (the last two are optional), `back=[hip, knee, hock, ball of the foot, toe tip]` (likewise). Dogs, cats and horses stand on their toes: elbow and hock point back, knee ahead. A hoof is a short last bone
+  - `wing=[shoulder, elbow, wrist, tip]`, model it spread; `fin=[root, ..., tip]` a paired fin or flipper; `dorsal=[...]`. Apes: the long arms are `front`, no tail. Seals and walruses: the fore flippers are `front`, the hind part `tail`, and land/Shuffle moves them. A bird has back + wing, a bat or dragon front + back + wing or just both, a snake spine + tail
+- Bones: Hips, Spine, Chest, UpperChest, Neck, Neck2.., Head, Jaw, LeftEar1.., Tail1.., Dorsal1.., LeftShoulder/UpperArm/LowerArm/Hand/Fingers (front leg), LeftUpperLeg/LowerLeg/Foot/Toes, LeftWing1.., LeftFin1... Then `bind("body", "all", smooth=6)`, and paint what the check finds (topic `rig`, weight painting). Fins and wing tips usually need a brush.
+- `motion("walk", "land/Walk")` after the rig; `motion_pose("sitting", "land/Sit", 0.9)` for one moment. Options as for people: `speed=`, `at=`, `start=`, `end=`, `mirror=`, `bones="all"|"body"|"head"|"tail"|"legs"|"wings"|"fins"` or bone names. Layer them: `motion("x", "land/Walk")`, then `motion("x", "land/Bark", bones="head")`.
+- Clips are worked out on the rig, so standing feet do not slip. All stay in place; `sculta motion list land` gives each gait's speed in hip heights per second: times the height of the hips, that is how fast to move the animal.
+- Look: `sculta motion show "land/Walk,land/Run" --on cat.sculta -o sheet.png`. Export: `sculta eval --rigged --out cat.glb cat.sculta`.
+- Clips (`*` loops; a clip that does not loop ends in its new pose, `Sit` into `Sit_Idle`). `land/` clips fold the wings; whales and dolphins use Swim_Dolphin, turtles and rays Paddle, snakes and eels Slither or Swim:
+"#;
 
 const SPEC_MOTION: &str = r#"Sculta-Pipe // Ready-Made Humanoid Motion (start from these, then edit; hand-keyed walks look wrong):
 - `motion("walk", "kaykit/Walking_A")` retargets a clip onto the script's rig as clip "walk". Write it after the bones. Any size and proportions, T-pose, A-pose or arms hanging; the hips' travel is scaled and the lower foot kept at the source's height.
