@@ -6,6 +6,7 @@ pub mod bake;
 pub mod bvh;
 pub mod collider;
 pub mod engine;
+pub mod equal_pieces;
 pub mod hidden;
 pub mod hull_policy;
 pub mod light;
@@ -34,6 +35,7 @@ pub use collider::{
     convex_hull_3d, convex_hull_3d_capped, generate_colliders, generate_colliders_capped,
     ColliderKind, ColliderReport, ColliderSummary, GeneratedCollider, DEFAULT_MAX_HULL_VERTS,
 };
+pub use equal_pieces::{find_equal_pieces, share_equal_atlas, CopiedFace, EqualPieces, PieceCopy};
 pub use engine::{ColliderNamingKind, EnginePreset, GameEngine, PivotMode, SocketSpec};
 pub use lod::{
     decimate_hullyeah_qem, decimate_hullyeah_qem_guarded, generate_lod_chain, LodLevel, LodOptions,

@@ -20,6 +20,7 @@ use crate::collider::{
     DEFAULT_MAX_HULL_VERTS,
 };
 use crate::engine::{GameEngine, PivotMode, SocketSpec};
+use crate::equal_pieces::{find_equal_pieces, share_equal_atlas};
 use crate::lod::{generate_lod_chain, LodOptions, LodSummary};
 use crate::materials::{
     build_palette_uv_atlas, MaterialVariant, PaletteAtlas, PaletteAtlasSummary,
@@ -112,6 +113,10 @@ pub struct CompileOptions {
     /// on its own, so what a moving part uncovers is there.
     #[serde(default)]
     pub drop_hidden: bool,
+    /// Pieces of the same shape and material take one patch of the atlas, also when turned or
+    /// mirrored. Needs `Uv0Mode::Atlas` and no baked maps.
+    #[serde(default)]
+    pub share_equal: bool,
 }
 
 fn default_scale() -> f64 {
@@ -155,6 +160,7 @@ impl CompileOptions {
             variants: Vec::new(),
             separate_parts: false,
             drop_hidden: false,
+            share_equal: false,
         }
     }
 
@@ -215,6 +221,9 @@ pub struct CompileReport {
     /// Faces left out because nothing outside can see them.
     #[serde(default)]
     pub hidden_faces: usize,
+    /// How many pieces reuse another piece's atlas patch (`None` without `share_equal`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shared_equal_pieces: Option<usize>,
 }
 
 /// A part with its own node.
@@ -1593,6 +1602,16 @@ fn compile_parts(mesh: &PolyMesh, opts: &CompileOptions, mut parts: Vec<PartRang
             "cannot compile an empty mesh".into(),
         ));
     }
+    if opts.share_equal {
+        if opts.bake_maps_res.is_some() {
+            return Err(GameError::InvalidOption("--share-equal cannot be combined with --bake-maps: baked maps need their own patch per piece".into()));
+        }
+        if opts.uv0_mode != Uv0Mode::Atlas {
+            return Err(GameError::InvalidOption(
+                "--share-equal needs --uv0-mode atlas: only the atlas packs pieces into patches".into(),
+            ));
+        }
+    }
 
     let mut working = mesh.clone();
     if working.materials.is_empty() {
@@ -1623,12 +1642,15 @@ fn compile_parts(mesh: &PolyMesh, opts: &CompileOptions, mut parts: Vec<PartRang
         opts.uv0_mode
     };
     let mut palette_atlas: Option<PaletteAtlas> = None;
+    let equal = if opts.share_equal { Some(find_equal_pieces(&working)) } else { None };
     let mut trim_sheet_report: Option<TrimSheetReport> = None;
     let (lod0_uv0, uv0_atlas_rep): (Vec<Vec<[f32; 2]>>, Option<LightmapUv1Report>) =
         match effective_uv0_mode {
             Uv0Mode::Atlas => {
-                let (uvs, rep) =
-                    unwrap_hullyeah_atlas(&working, 45.0, opts.uv1_res, opts.uv1_gutter_px);
+                let (uvs, rep) = match &equal {
+                    Some(eq) => share_equal_atlas(&working, eq, opts.uv1_res, opts.uv1_gutter_px),
+                    None => unwrap_hullyeah_atlas(&working, 45.0, opts.uv1_res, opts.uv1_gutter_px),
+                };
                 (uvs, Some(rep))
             }
             Uv0Mode::Palette => {
@@ -1980,6 +2002,7 @@ fn compile_parts(mesh: &PolyMesh, opts: &CompileOptions, mut parts: Vec<PartRang
         node_names,
         parts: part_summaries,
         hidden_faces,
+        shared_equal_pieces: equal.as_ref().map(|eq| eq.copies.len()),
     };
 
     Ok(CompiledGameAsset {
