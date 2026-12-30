@@ -300,7 +300,8 @@ pub struct SdfReport {
     pub nodes: usize,
     pub coarsened: bool,
     /// Share of the inputs' surface that is thinner than the grid can hold and is missing from the
-    /// result (0 to 1). Only measured for a plain union.
+    /// result (0 to 1). Measured for a plain union, and for a soft cut (the body and the cutters,
+    /// each against its own field, so the cut itself does not count).
     pub lost: f64,
 }
 
@@ -404,9 +405,76 @@ pub fn build(spec: &SdfSpec<'_>, op_id: u32) -> Result<(PolyMesh, SdfReport), St
         drop_specks(&grid, &mut field);
     }
     let mut out = surface(&grid, &mut field, op_id, "sdf")?;
-    assign_materials(&mut out, inputs, &fields);
+    assign_materials(&mut out, inputs, &fields, false);
     out.smooth_angle_deg = inputs.iter().find_map(|m| m.smooth_angle_deg).or(Some(75.0));
     out.weighted_normals = inputs.iter().any(|m| m.weighted_normals);
+    let report = SdfReport { voxel: h, nodes: n, coarsened: h > voxel * 1.0001, lost };
+    Ok((out, report))
+}
+
+/// A smooth subtraction: the zero level set of `smax(body, -cutters, k)`, so the hollow's rim is
+/// rounded over `k` where the hard Boolean cut leaves an edge. `inputs[0]` is the body and
+/// `inputs[1..]` the cutters, which are unioned (their fields combine with `min`). The result never
+/// grows past the body. `voxel` is the grid size (0 = chosen from the body and `k`).
+pub fn soft_cut(inputs: &[PolyMesh], k: f64, voxel: f64, max_nodes: usize, op_id: u32) -> Result<(PolyMesh, SdfReport), String> {
+    if !k.is_finite() || k <= 0.0 {
+        return Err(format!("k must be finite and > 0 (got {k})"));
+    }
+    if !voxel.is_finite() || voxel < 0.0 {
+        return Err(format!("voxel_size must be finite and >= 0 (got {voxel})"));
+    }
+    let Some(body) = inputs.first() else {
+        return Err("no input meshes".into());
+    };
+    if body.faces.is_empty() {
+        return Err("no input meshes".into());
+    }
+    let bb = body.aabb();
+    let diag = bb.size().len().max(1e-4);
+    let voxel = if voxel > 0.0 { voxel } else { (diag / 100.0).min(k * 0.5).max(diag / 400.0) };
+    let grow = k * 0.25;
+    let grid0 = Grid::around_within(&bb, voxel, grow + 2.0 * voxel, max_nodes);
+    let h = grid0.h;
+    let band = k + 3.0 * h;
+    let grid = Grid::around_within(&bb, h, grow + 2.0 * h, max_nodes);
+    let fields: Vec<PartField> = par_map(inputs, |m| {
+        let (window, first) = grid.window(&m.aabb(), band);
+        PartField { field: mesh_field(m, &window, band), window, first, band }
+    });
+    // Far from a part its field is the full band, so an empty region is "outside" for every part.
+    let n = grid.len();
+    let mut body_d = vec![band as f32; n];
+    let mut cutter_d = vec![band as f32; n];
+    for (i, f) in fields.iter().enumerate() {
+        let target = if i == 0 { &mut body_d } else { &mut cutter_d };
+        let (w, [x0, y0, z0]) = (&f.window, f.first);
+        for z in 0..w.nz {
+            for y in 0..w.ny {
+                let (from, to) = (w.idx(0, y, z), grid.idx(x0, y0 + y, z0 + z));
+                for x in 0..w.nx {
+                    let (v, d) = (&mut target[to + x], f.field.d[from + x]);
+                    *v = if i == 0 { d } else { v.min(d) };
+                }
+            }
+        }
+    }
+    // Each part is measured against its own field, so the subtraction itself does not count as loss.
+    let lost = lost_share(&inputs[..1], &grid, &body_d).max(if inputs.len() > 1 {
+        lost_share(&inputs[1..], &grid, &cutter_d)
+    } else {
+        0.0
+    });
+    let mut field: Vec<f32> = body_d
+        .iter()
+        .zip(&cutter_d)
+        .map(|(&b, &c)| smax(f64::from(b), -f64::from(c), k) as f32)
+        .collect();
+    let mut out = surface(&grid, &mut field, op_id, "sdf")?;
+    // A wall belongs to the cutter it lies on, so distances are unsigned: a body that contains the
+    // wall must not win over the cutter's own surface.
+    assign_materials(&mut out, inputs, &fields, true);
+    out.smooth_angle_deg = body.smooth_angle_deg.or(Some(75.0));
+    out.weighted_normals = body.weighted_normals;
     let report = SdfReport { voxel: h, nodes: n, coarsened: h > voxel * 1.0001, lost };
     Ok((out, report))
 }
@@ -543,7 +611,7 @@ fn lost_share(inputs: &[PolyMesh], grid: &Grid, field: &[f32]) -> f64 {
 
 /// Each face gets the material of the input whose surface it lies closest to (the smallest
 /// signed distance at its centroid), and of that input's nearest face.
-fn assign_materials(out: &mut PolyMesh, inputs: &[PolyMesh], fields: &[PartField]) {
+fn assign_materials(out: &mut PolyMesh, inputs: &[PolyMesh], fields: &[PartField], unsigned: bool) {
     if inputs.iter().all(|m| m.materials.is_empty()) {
         out.materials.clear();
         return;
@@ -576,6 +644,7 @@ fn assign_materials(out: &mut PolyMesh, inputs: &[PolyMesh], fields: &[PartField
         for (i, f) in fields.iter().enumerate() {
             let table = &remap[i];
             let (dist, mat) = f.at(p);
+            let dist = if unsigned { dist.abs() } else { dist };
             let slot = table.get(mat).or(table.first()).copied().unwrap_or(0) as usize;
             d[slot] = d[slot].min(dist);
         }

@@ -743,6 +743,7 @@ fn max_call_positional(name: &str) -> Option<usize> {
         "pose" | "key" => return None,
         "reach" => 4,
         "reach_key" => 5,
+        "reach_path" => 7,
         "spin" => 5,
         "limit" => 3,
         "motion" => 2,
@@ -990,6 +991,7 @@ const CALL_NAMES: &[&str] = &[
     "key",
     "reach",
     "reach_key",
+    "reach_path",
     "spin",
     "limit",
     "motion",
@@ -1236,6 +1238,7 @@ fn allowed_call_kwargs(name: &str) -> Option<&'static [&'static str]> {
         "pose" | "key" => &[],
         "reach" => &["pose", "bone", "target", "bend", "chain", "twist", "aim", "up"],
         "reach_key" => &["clip", "time", "bone", "target", "bend", "chain", "twist", "aim", "up"],
+        "reach_path" => &["clip", "t0", "t1", "bone", "from", "to", "bend", "fps", "lift"],
         "spin" => &["clip", "bone", "axis", "rpm", "duration", "turns", "start", "from"],
         "limit" => &["bone", "min", "max"],
         "motion" => &["clip", "source", "from", "at", "speed", "start", "end", "mirror", "in_place", "bones"],
@@ -1250,7 +1253,7 @@ fn allowed_call_kwargs(name: &str) -> Option<&'static [&'static str]> {
         "torus" => &["R", "major", "r", "minor", "segs", "segments", "rings", "rot", "rotate", "at", "center", "z0"],
         "revolve" => &["profile", "points", "pts", "segs", "segments", "rot", "rotate", "at", "center", "z0"],
         "arc_tube" => &["center", "at", "rx", "r_x", "rz", "r_z", "start", "start_deg", "a0", "end", "end_deg", "a1", "r", "tube_r", "radius", "segs", "segments", "arc_segs", "rot", "rotate", "z0"],
-        "tube" => &["points", "pts", "r", "radius", "segs", "segments", "closed", "overlap", "rot", "rotate", "at", "center", "z0"],
+        "tube" => &["points", "pts", "r", "radius", "segs", "segments", "closed", "overlap", "up", "rot", "rotate", "at", "center", "z0"],
         "extrude2d" => &["points", "pts", "z0", "z1", "holes", "rot", "rotate", "at", "center"],
         "pipe" | "hollow_cyl" => &["r_out", "ro", "outer", "r", "r_in", "ri", "inner", "h", "height", "len", "length", "segs", "segments", "axis", "rot", "rotate", "at", "center", "z0"],
         "loft" => &["sections", "profiles", "segs", "segments", "thickness", "t", "wall", "align", "exact", "rot", "rotate", "at", "center", "z0"],
@@ -1313,7 +1316,8 @@ fn allowed_call_kwargs(name: &str) -> Option<&'static [&'static str]> {
 
 fn allowed_pipe_kwargs(op_name: &str) -> Option<&'static [&'static str]> {
     Some(match op_name {
-        "add" | "union" | "cut" | "sub" | "diff" | "intersect" => &["other", "at"],
+        "cut" | "sub" | "diff" => &["other", "at", "k", "voxel_size", "voxel"],
+        "add" | "union" | "intersect" => &["other", "at"],
         "bevel" => &["edges", "w", "width", "r", "radius", "segs", "segments"],
         "shell" => &["t", "thickness", "wall", "open_top"],
         "extrude" => &["faces", "dist", "d", "along"],
@@ -1391,7 +1395,7 @@ fn allowed_pipe_kwargs(op_name: &str) -> Option<&'static [&'static str]> {
         ],
         "settle" => &["sag", "flare", "spread", "lean", "eave"],
         "mask" => &["name", "invert", "amount", "scale", "seed", "mat"],
-        "retopo" => &["faces", "iterations", "crease", "quads", "loops", "denoise", "fill_holes", "min_shell"],
+        "retopo" => &["faces", "iterations", "crease", "quads", "loops", "detail", "denoise", "fill_holes", "min_shell"],
         "bisect" => &["normal", "offset", "clear_inner"],
         "group" => &["path", "name", "pivot"],
         "blend" => &["other", "k", "radius", "smooth", "voxel_size", "voxel"],
@@ -3489,6 +3493,30 @@ impl<'a> Parser<'a> {
                 solved.map_err(|e| format!("{ctx}: {e}"))?;
                 return Ok(Val::Bool(true));
             }
+            // reach_path("walk", t0, t1, "Shin", from, to, bend=, fps=30, lift=0) walks the limb's
+            // tail along a straight line, solving every frame against the hips as they are keyed.
+            "reach_path" => {
+                const USAGE: &str = "reach_path(clip, t0, t1, bone, from, to, bend=, fps=30, lift=0)";
+                let arg = |i: usize, key: &str| {
+                    pos.get(i).or_else(|| kw.get(key)).ok_or(format!("{ctx}: {USAGE} is missing '{key}'"))
+                };
+                let label = arg(0, "clip")?.as_str(&ctx)?.to_string();
+                let span = (arg(1, "t0")?.as_num(&ctx)?, arg(2, "t1")?.as_num(&ctx)?);
+                let bone = arg(3, "bone")?.as_str(&ctx)?.to_string();
+                let from = arg(4, "from")?.as_vec3(&ctx)?.to_array();
+                let to = arg(5, "to")?.as_vec3(&ctx)?.to_array();
+                let bend = match pos.get(6).or_else(|| kw.get("bend")) {
+                    Some(v) => Some(v.as_vec3(&ctx)?.to_array()),
+                    None => None,
+                };
+                let fps = kw.get("fps").map_or(Ok(30.0), |v| v.as_num(&ctx))?;
+                let lift = kw.get("lift").map_or(Ok(0.0), |v| v.as_num(&ctx))?;
+                self.scene
+                    .rig
+                    .reach_path(&label, span, &bone, from, to, bend, fps, lift)
+                    .map_err(|e| format!("{ctx}: {e}"))?;
+                return Ok(Val::Bool(true));
+            }
             // motion("walk", "kaykit/Walking_A") lays a ready-made humanoid clip onto the rig;
             // motion_pose("aim", "kaykit/Ranged_Bow_Aiming_Idle", 0.5) stores one moment of it.
             "motion" | "motion_pose" => return self.eval_motion(name, &pos, &kw, &ctx),
@@ -4222,11 +4250,25 @@ impl<'a> Parser<'a> {
                     .or_else(|| pos.first())
                     .ok_or(format!("{ctx}: missing points"))?
                     .as_vec3_list(&ctx)?;
-                let radii = match kw.get("r").or_else(|| kw.get("radius")).or_else(|| pos.get(1)) {
-                    Some(Val::List(items)) => Some(items.iter().map(|v| v.as_num(&ctx)).collect::<Result<Vec<f64>, _>>()?),
-                    _ => None,
+                // `r=[r0, r1, ...]` is one radius per point; `r=[(a0, b0), ...]` is one oval per point.
+                let r_arg = kw.get("r").or_else(|| kw.get("radius")).or_else(|| pos.get(1));
+                let (radii, ovals) = match r_arg {
+                    Some(Val::List(items)) if items.iter().any(|v| matches!(v, Val::List(_))) => {
+                        let pair = |v: &Val| -> Result<(f64, f64), String> {
+                            match v {
+                                Val::List(p) if p.len() == 2 => Ok((p[0].as_num(&ctx)?, p[1].as_num(&ctx)?)),
+                                _ => Err(format!("{ctx}: r= takes one number per point or one (a, b) oval per point, not a mix")),
+                            }
+                        };
+                        (None, Some(items.iter().map(pair).collect::<Result<Vec<(f64, f64)>, String>>()?))
+                    }
+                    Some(Val::List(items)) => {
+                        (Some(items.iter().map(|v| v.as_num(&ctx)).collect::<Result<Vec<f64>, _>>()?), None)
+                    }
+                    _ => (None, None),
                 };
-                let r = if radii.is_some() { 0.0 } else { get_num_any(1, &["r", "radius"], Some(0.08))? };
+                let up = kw.get("up").map(|v| v.as_vec3(&ctx)).transpose()?;
+                let r = if radii.is_some() || ovals.is_some() { 0.0 } else { get_num_any(1, &["r", "radius"], Some(0.08))? };
                 let segs = whole_count(get_num_any(2, &["segs", "segments"], Some(12.0))?, &ctx)?;
                 warn_if_clamped(self.scene, "tube", "segs", segs, 6, 64);
                 let closed = kw
@@ -4235,10 +4277,18 @@ impl<'a> Parser<'a> {
                     .transpose()?
                     .unwrap_or(false);
                 let overlap = kw.get("overlap").map(|v| v.as_bool(&ctx)).transpose()?.unwrap_or(false);
-                match radii {
-                    Some(_) if closed => return Err(format!("{ctx}: a closed tube has one radius, not a list")),
-                    Some(radii) => sculta_core::primitives::make_tapered_tube(&pts, &radii, segs, overlap, op_id),
-                    None => sculta_core::primitives::make_tube_overlapping(&pts, r, segs, closed, overlap, op_id),
+                if up.is_some() && ovals.is_none() {
+                    return Err(format!("{ctx}: up= applies only to oval sections, r=[(a, b), ...]"));
+                }
+                match (radii, ovals) {
+                    (_, Some(_)) if closed => return Err(format!("{ctx}: a closed tube has one radius, not oval sections")),
+                    (_, Some(ovals)) => {
+                        let up = up.unwrap_or(Vec3::Z);
+                        sculta_core::primitives::make_oval_tube(&pts, &ovals, up, segs, overlap, op_id)
+                    }
+                    (Some(_), None) if closed => return Err(format!("{ctx}: a closed tube has one radius, not a list")),
+                    (Some(radii), None) => sculta_core::primitives::make_tapered_tube(&pts, &radii, segs, overlap, op_id),
+                    (None, None) => sculta_core::primitives::make_tube_overlapping(&pts, r, segs, closed, overlap, op_id),
                 }
                 .map_err(|e| format!("{ctx}: {e}"))?
             }
@@ -5345,6 +5395,50 @@ impl<'a> Parser<'a> {
         } else {
             vec![Vec3::ZERO]
         };
+        if kind == BoolOp::Difference && !kw.contains_key("k") && (kw.contains_key("voxel_size") || kw.contains_key("voxel")) {
+            return Err(format!("{ctx}: voxel_size= sets the grid of a soft cut, so it needs k= (a hard cut has no grid)"));
+        }
+        if kind == BoolOp::Difference && kw.contains_key("k") {
+            // `cut(b, k=)`: a smooth subtraction. Every placed tool is one cutter (their union), so
+            // one field pass covers all of them. Unpainted tools take the part's first colour.
+            let k = kw["k"].as_num(&ctx)?;
+            if !k.is_finite() || k <= 0.0 {
+                return Err(format!("{ctx}: k must be > 0 (got {k}); leave k out for a hard cut"));
+            }
+            let wall = mesh.materials.first().cloned();
+            let mut inputs = vec![Arc::unwrap_or_clone(mesh)];
+            for &p in &placements {
+                for o in &others {
+                    let mut tool = o.clone();
+                    if p.len_sq() > 1e-12 {
+                        tool.translate(p);
+                    }
+                    if tool.materials.is_empty() {
+                        tool.materials = wall.iter().cloned().collect();
+                    }
+                    inputs.push(tool);
+                }
+            }
+            let voxel = num_kw(&kw, &["voxel_size", "voxel"], &ctx)?.unwrap_or(0.0);
+            let lifted = self.scene.max_faces_per_part == 0 || self.scene.max_faces_per_part > 200_000;
+            let max_nodes = if lifted { sculta_core::sdf::MAX_NODES_LARGE } else { sculta_core::sdf::MAX_NODES };
+            let (out, report) =
+                sculta_core::sdf::soft_cut(&inputs, k, voxel, max_nodes, op_id).map_err(|e| format!("{ctx}: {e}"))?;
+            if report.coarsened {
+                self.scene.push_warning(format!(
+                    "{ctx}: the grid needed too many cells; used voxel {:.4} ({} nodes)",
+                    report.voxel, report.nodes
+                ));
+            }
+            if report.lost > 0.02 {
+                self.scene.push_warning(format!(
+                    "{ctx}: {:.0}% of the surface is thinner than the voxels ({:.4}) and is missing or has holes; use a smaller voxel_size or thicker pieces",
+                    (report.lost * 100.0).max(1.0),
+                    report.voxel
+                ));
+            }
+            return Ok((out, (false, false)));
+        }
         if placements.len() * others.len() > 1 {
             let tools: Vec<PolyMesh> = placements
                 .iter()
@@ -6325,6 +6419,16 @@ impl<'a> Parser<'a> {
                         let n: Vec<f64> = numbers.iter().map(|x| x.as_num(&ctx)).collect::<Result<_, _>>()?;
                         let [x, y, z, nx, ny, nz] = n[..] else { return Err(shape()) };
                         opts.loops.push((Vec3::new(x, y, z), Vec3::new(nx, ny, nz)));
+                    }
+                }
+                if let Some(v) = kw.get("detail") {
+                    let shape = || format!("{ctx}: detail is a list of (x, y, z, radius, scale): a sphere's centre, its radius and the edge scale inside it");
+                    let Val::List(items) = v else { return Err(shape()) };
+                    for item in items {
+                        let Val::List(numbers) = item else { return Err(shape()) };
+                        let n: Vec<f64> = numbers.iter().map(|x| x.as_num(&ctx)).collect::<Result<_, _>>()?;
+                        let [x, y, z, radius, scale] = n[..] else { return Err(shape()) };
+                        opts.detail.push((Vec3::new(x, y, z), radius, scale));
                     }
                 }
                 let (out, report) = sculta_core::retopo::retopo(&mesh, &opts).map_err(|e| format!("{ctx}: {e}"))?;

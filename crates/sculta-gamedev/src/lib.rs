@@ -6,6 +6,7 @@ pub mod bake;
 pub mod bvh;
 pub mod collider;
 pub mod engine;
+pub mod equal_pieces;
 pub mod hidden;
 pub mod hull_policy;
 pub mod light;
@@ -34,6 +35,7 @@ pub use collider::{
     convex_hull_3d, convex_hull_3d_capped, generate_colliders, generate_colliders_capped,
     ColliderKind, ColliderReport, ColliderSummary, GeneratedCollider, DEFAULT_MAX_HULL_VERTS,
 };
+pub use equal_pieces::{find_equal_pieces, share_equal_atlas, CopiedFace, EqualPieces, PieceCopy};
 pub use engine::{ColliderNamingKind, EnginePreset, GameEngine, PivotMode, SocketSpec};
 pub use lod::{
     decimate_hullyeah_qem, decimate_hullyeah_qem_guarded, generate_lod_chain, LodLevel, LodOptions,
@@ -95,15 +97,15 @@ pub type Result<T> = std::result::Result<T, GameError>;
 
 #[derive(Debug, Clone)]
 pub enum LoadedGameInput {
-    Mesh(PolyMesh),
-    Scene(Scene),
+    Mesh(Box<PolyMesh>),
+    Scene(Box<Scene>),
 }
 
 impl LoadedGameInput {
     /// Merge into a single `PolyMesh` (non-boolean multi-material batch for multi-part scenes).
     pub fn into_merged_mesh(self) -> Result<PolyMesh> {
         match self {
-            Self::Mesh(m) => Ok(m),
+            Self::Mesh(m) => Ok(*m),
             Self::Scene(scene) => {
                 let names = scene.part_names();
                 if names.is_empty() {
@@ -164,7 +166,7 @@ fn load_bytes(bytes: &[u8], ext: &str, dir: Option<&Path>) -> Result<LoadedGameI
                     "Sculta script produced no named parts".into(),
                 ));
             }
-            Ok(LoadedGameInput::Scene(scene))
+            Ok(LoadedGameInput::Scene(Box::new(scene)))
         }
         other => {
             let mesh = import_mesh_bytes(bytes, other).map_err(GameError::Import)?;
@@ -173,7 +175,7 @@ fn load_bytes(bytes: &[u8], ext: &str, dir: Option<&Path>) -> Result<LoadedGameI
                     "imported '{other}' file contains no faces"
                 )));
             }
-            Ok(LoadedGameInput::Mesh(mesh))
+            Ok(LoadedGameInput::Mesh(Box::new(mesh)))
         }
     }
 }

@@ -100,7 +100,7 @@ Minimize round-trips and output tokens by treating `Sculta-Pipe` as a parametric
 | `loft([(z, [(x,y), ...]), ...], segs=24)` | Multi-section smooth loft (`segs` 8..128; warns if clamped) |
 | `thread(r0, r1, pitch, turns)` | Watertight helical screw thread |
 | `arc_tube(center=(x,y,z), rx=, rz=, start=-90, end=90, r=0.08)` | Curved handle / arc sweep |
-| `tube([(x,y,z), ...], r=0.08)` | Polyline pipe sweep; `r=[...]` with one radius per point tapers it |
+| `tube([(x,y,z), ...], r=0.08)` | Polyline pipe sweep; `r=[...]` with one radius per point tapers it; `r=[(a,b), ...]` gives an oval per point, `up=(x,y,z)` sets the direction of `b` |
 | `sheet([[(x,y,z), ...], ...], t=0.02)` | Thickened surface through a grid of points (cloth, canopy, curved panel) |
 | `mesh(points=[(x,y,z), ...], faces=[[0,1,2], ...])` | Your own points and faces, counter-clockwise seen from outside, for surfaces no other primitive makes (skin panels, lofts through rings at any angle). An open one needs `--no-strict`; `cut` needs it closed |
 | `text3d("TEXT", height=0.3, depth=0.08)` | Watertight 3D extruded vector text; the font has capitals only (lowercase letters draw as capitals, with a warning) |
@@ -205,7 +205,7 @@ Load the full rig syntax with `sculta spec --topic rig`. These are the sign and 
 - **Positive `rx` turns +Y toward +Z, and so +Z toward −Y** (right-hand rule; likewise `ry` turns +Z toward +X, `rz` turns +X toward +Y). `pose("nod", "Head", (20, 0, 0))` tips a head that faces +Y upward.
 - **A wheel bone along ±X with negative `rx` rolls forward (+Y)**, for left and right wheels alike. `key("drive", 1, "WheelL", (-90, 0, 0), "WheelR", (-90, 0, 0))`
 - **Keys are `(rx, ry, rz)` or `(rx, ry, rz, ox, oy, oz)`: exactly 3 or 6 values**, degrees then an offset in model units. `key("lift", 0.5, "Arm", (0, 0, 0, 0, 0, 0.2))`
-- **Keys interpolate each angle as written, with no wrapping**, so `0 → 720` is two full turns. Both `sculta eval --rigged` and the Blender bridge sample between keys (every frame, and finer for fast spins). For a steady spin, use `spin("run", "Prop", axis=y, rpm=600, duration=2.4)` (or `turns=2` instead of `rpm`), which writes the two keys. Through the Blender bridge, a spin must stay under 180° per frame (900 rpm at 30 fps).
+- **Keys interpolate each angle as written, with no wrapping**, so `0 → 720` is two full turns. Both `sculta eval --rigged` and the Blender bridge sample between keys (every frame, and finer for fast spins). For a steady spin, use `spin("run", "Prop", axis=y, rpm=600, duration=2.4)` (or `turns=2` instead of `rpm`), which writes the two keys. `axis=(x, y, z)` in place of `y` spins about any direction through the bone's head (`spin("run", "Prop", axis=(1, 0, 1), rpm=600, duration=2.4)`), with a key every degree, so use it for slanted shafts. Through the Blender bridge, a spin must stay under 180° per frame (900 rpm at 30 fps).
 - **`cone(r0, r1, h)` is centred on the origin with `r0` at −Z.** `cone(1, 0, 2)` has its point at `z = 1`.
 - **`torus(R, r)` lies in the XY plane.** Use `torus(1, 0.1) | rot(90, 0, 0)` for a wheel rim that rolls along Y.
 - **`rot` and `scale` act about the origin.** Build at the origin, then rotate, then move: `cyl(0.3, 0.1) | rot(0, 90, 0) | move(1, 0, 0.3)`.

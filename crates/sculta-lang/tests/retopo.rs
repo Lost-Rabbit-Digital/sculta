@@ -141,3 +141,69 @@ fn a_budget_held_back_by_creases_is_warned_about() {
     let (_, warnings) = run("a = gear(64, module=0.1, h=0.2) | retopo(faces=100)");
     assert!(warnings.iter().any(|w| w.contains("well over faces=100")), "{warnings:?}");
 }
+
+/// Triangles as (centroid, area) for every face of `part`, in model units.
+fn triangle_centres_and_areas(scene: &Scene, part: &str) -> Vec<([f64; 3], f64)> {
+    let mesh = scene.get_part(part).unwrap();
+    let mut out = Vec::new();
+    for face in &mesh.faces {
+        for k in 1..face.verts.len() - 1 {
+            let [a, b, c] = [face.verts[0], face.verts[k], face.verts[k + 1]].map(|i| {
+                let v = mesh.verts[i];
+                [v.x, v.y, v.z]
+            });
+            let u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+            let w = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+            let cross = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]];
+            let area = 0.5 * (cross[0] * cross[0] + cross[1] * cross[1] + cross[2] * cross[2]).sqrt();
+            let centre = [(a[0] + b[0] + c[0]) / 3.0, (a[1] + b[1] + c[1]) / 3.0, (a[2] + b[2] + c[2]) / 3.0];
+            out.push((centre, area));
+        }
+    }
+    out
+}
+
+#[test]
+fn detail_sets_edge_length_inside_a_sphere_and_keeps_the_budget() {
+    // A unit sphere with a detail sphere of radius 0.4 centred on its top: edges there should be half the
+    // normal length, so triangles a quarter of the area.
+    let mut scene = Scene::new();
+    scene.strict_manifold = true;
+    let script = "a = sphere(1.0, segs=96, rings=64) | retopo(faces=2000, detail=[(0,0,1,0.4,0.5)])";
+    sculta_lang::pipeline::eval_pipe(&mut scene, script).expect("strict-clean");
+    assert_closed(&scene, "a");
+    let count = triangles(&scene, "a");
+    assert!((1800..=2200).contains(&count), "{count} triangles for faces=2000");
+    let centre = [0.0, 0.0, 1.0];
+    let dist = |c: &[f64; 3]| ((c[0] - centre[0]).powi(2) + (c[1] - centre[1]).powi(2) + (c[2] - centre[2]).powi(2)).sqrt();
+    let tris = triangle_centres_and_areas(&scene, "a");
+    let mean = |pick: &dyn Fn(f64) -> bool| {
+        let areas: Vec<f64> = tris.iter().filter(|(c, _)| pick(dist(c))).map(|(_, a)| *a).collect();
+        assert!(!areas.is_empty());
+        areas.iter().sum::<f64>() / areas.len() as f64
+    };
+    let inside = mean(&|d| d <= 0.3);
+    let outside = mean(&|d| d >= 0.9);
+    let ratio = inside / outside;
+    eprintln!("inside {inside:.6} outside {outside:.6} ratio {ratio:.4} (scale^2 = 0.25) triangles {count}");
+    assert!((0.25 * 0.75..=0.25 * 1.33).contains(&ratio), "area ratio {ratio:.4}, want about 0.25");
+}
+
+#[test]
+fn bad_detail_spheres_are_rejected_with_a_clear_message() {
+    for bad in [
+        "detail=[(0,0,1,0,0.5)]",
+        "detail=[(0,0,1,-0.4,0.5)]",
+        "detail=[(0,0,1,0.4,0)]",
+        "detail=[(0,0,1,0.4,-2)]",
+        "detail=[(0,0,1,0.4,0.01)]",
+        "detail=[(0,0,1,0.4)]",
+        "detail=[(0,0,1,0.4,0.5,9)]",
+        "detail=(0,0,1,0.4,0.5)",
+    ] {
+        let mut scene = Scene::new();
+        let script = format!("a = sphere(1.0) | retopo(faces=600, {bad})");
+        let err = sculta_lang::pipeline::eval_pipe(&mut scene, &script).expect_err(bad);
+        assert!(err.contains("detail") && !err.contains("unknown keyword"), "{bad}: {err}");
+    }
+}

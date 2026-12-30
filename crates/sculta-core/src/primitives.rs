@@ -624,6 +624,49 @@ pub fn make_tapered_tube(
     if let Some(bad) = radii.iter().find(|r| !r.is_finite() || **r <= 1e-9) {
         return Err(format!("tube requires every radius > 0 (got {bad})"));
     }
+    let sections: Vec<(f64, f64)> = radii.iter().map(|&r| (r, r)).collect();
+    make_section_tube(points, &sections, None, ring_segs, overlap, op_id)
+}
+
+/// Sweep a tube whose section is an oval at each point: `sections[i] = (a, b)` gives the semi-axis
+/// `a` sideways (across the path and `up`) and `b` along `up`, projected onto the section plane.
+/// `up` fixes that direction at every point, so the wide side stays where you put it on a curved
+/// path. `overlap` as in [`make_tube_overlapping`].
+pub fn make_oval_tube(
+    points: &[Vec3],
+    sections: &[(f64, f64)],
+    up: Vec3,
+    ring_segs: usize,
+    overlap: bool,
+    op_id: u32,
+) -> Result<PolyMesh, String> {
+    if points.len() != sections.len() {
+        return Err(format!(
+            "tube: {} oval sections for {} path points (give one (a, b) per point)",
+            sections.len(),
+            points.len()
+        ));
+    }
+    if let Some(i) = sections.iter().position(|&(a, b)| !(a.is_finite() && b.is_finite() && a > 1e-9 && b > 1e-9)) {
+        let (a, b) = sections[i];
+        return Err(format!("tube: oval section {i} is ({a}, {b}); both radii must be finite and > 0"));
+    }
+    if !up.is_finite() || up.len() <= 1e-9 {
+        return Err("tube: up= must be a non-zero direction".into());
+    }
+    make_section_tube(points, sections, Some(up), ring_segs, overlap, op_id)
+}
+
+/// The sweep behind [`make_tapered_tube`] and [`make_oval_tube`]. `sections[i]` is the semi-axes of
+/// the section at point `i`; `up` = `None` keeps the round tube's frames unchanged.
+fn make_section_tube(
+    points: &[Vec3],
+    sections: &[(f64, f64)],
+    up: Option<Vec3>,
+    ring_segs: usize,
+    overlap: bool,
+    op_id: u32,
+) -> Result<PolyMesh, String> {
     if points.len() > 256 {
         return Err("tube path exceeds maximum of 256 points".into());
     }
@@ -631,11 +674,12 @@ pub fn make_tapered_tube(
         return Err(format!("tube: path point {bad} is not finite"));
     }
     let mut path: Vec<Vec3> = Vec::with_capacity(points.len());
-    let mut sizes: Vec<f64> = Vec::with_capacity(points.len());
-    for (&p, &r) in points.iter().zip(radii) {
-        if path.last().is_none_or(|q| (p - *q).len_sq() > (r * 1e-6).powi(2)) {
+    let mut kept: Vec<(f64, f64)> = Vec::with_capacity(points.len());
+    for (&p, &(a, b)) in points.iter().zip(sections) {
+        let size = a.max(b);
+        if path.last().is_none_or(|q| (p - *q).len_sq() > (size * 1e-6).powi(2)) {
             path.push(p);
-            sizes.push(r);
+            kept.push((a, b));
         }
     }
     let n = path.len();
@@ -648,11 +692,14 @@ pub fn make_tapered_tube(
         (0..ring_segs)
             .map(|j| {
                 let (s, c) = (2.0 * PI * (j as f64) / (ring_segs as f64)).sin_cos();
-                (sizes[i] * c, sizes[i] * s)
+                (kept[i].0 * c, kept[i].1 * s)
             })
             .collect()
     };
-    let rings = add_sweep_rings(&mut m, &path, false, Vec3::Y, "tube", &ring)?;
+    let rings = match up {
+        None => add_sweep_rings(&mut m, &path, false, Vec3::Y, "tube", &ring)?,
+        Some(up) => add_upright_rings(&mut m, &path, false, up, "tube", &ring)?,
+    };
     for pair in rings.windows(2) {
         for j in 0..ring_segs {
             let nj = (j + 1) % ring_segs;

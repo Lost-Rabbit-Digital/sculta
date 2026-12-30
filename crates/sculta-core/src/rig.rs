@@ -322,6 +322,27 @@ fn basis(along: Vec3, up: Vec3) -> Option<[[f64; 3]; 3]> {
     Some([[x.x, y.x, z.x], [x.y, y.y, z.y], [x.z, y.z, z.z]])
 }
 
+/// The Euler XYZ triple nearest `reference` for the rotation `angles`: whole turns added to each
+/// angle, and when `other_triple` is allowed also the other triple of the same rotation. Keys
+/// interpolate the angles as written, so this keeps them from spinning the long way round.
+/// A limit is written in the first triple, so a limited bone must not take the other.
+fn nearest_turn(angles: [f64; 3], reference: [f64; 3], other_triple: bool) -> [f64; 3] {
+    let near = |mut a: [f64; 3]| {
+        for (angle, last) in a.iter_mut().zip(&reference) {
+            *angle += ((last - *angle) / 360.0).round() * 360.0;
+        }
+        a
+    };
+    let far = |a: [f64; 3]| a.iter().zip(&reference).map(|(x, y)| (x - y).abs()).sum::<f64>();
+    let other = near([angles[0] + 180.0, 180.0 - angles[1], angles[2] + 180.0]);
+    let direct = near(angles);
+    if other_triple && far(other) < far(direct) {
+        other
+    } else {
+        direct
+    }
+}
+
 /// Inverse of `Vec3::euler_xyz_deg_matrix` (`Rz*Ry*Rx`).
 pub(crate) fn euler_xyz_deg(m: &[[f64; 3]; 3]) -> [f64; 3] {
     let sin_y = (-m[2][0]).clamp(-1.0, 1.0);
@@ -336,6 +357,8 @@ pub(crate) fn euler_xyz_deg(m: &[[f64; 3]; 3]) -> [f64; 3] {
 
 /// Most keys one `spin` may write (about 277 turns at one key a degree).
 const SPIN_MAX_KEYS: f64 = 100_000.0;
+/// Most keys one `reach_path` writes to a clip.
+const MAX_PATH_KEYS: usize = 1000;
 
 /// Keys for a steady turn of `degrees` about `axis` (any direction) through the bone's head, from
 /// `from` at `start` to the end at `start + duration`. Euler keys are linear in each angle, so a
@@ -1592,23 +1615,90 @@ impl Rig {
                 .filter(|k| k.len() >= 4 && k[0] < time)
                 .max_by(|x, y| x[0].total_cmp(&y[0]));
             if let Some(previous) = previous {
-                let near = |mut a: [f64; 3]| {
-                    for (angle, last) in a.iter_mut().zip(&previous[1..4]) {
-                        *angle += ((last - *angle) / 360.0).round() * 360.0;
-                    }
-                    a
-                };
-                let far = |a: [f64; 3]| a.iter().zip(&previous[1..4]).map(|(x, y)| (x - y).abs()).sum::<f64>();
-                // A hand turns any way at all, so also try the other Euler triple of the same
-                // rotation; a limit is written in the first, so leave a limited hand alone.
-                let other = near([angles[0] + 180.0, 180.0 - angles[1], angles[2] + 180.0]);
-                angles = near(angles);
-                if free && far(other) < far(angles) {
-                    angles = other;
-                }
+                angles = nearest_turn(angles, [previous[1], previous[2], previous[3]], free);
             }
             keys.retain(|k| k.first() != Some(&time));
             keys.push(vec![time, angles[0], angles[1], angles[2]]);
+        }
+        Ok(())
+    }
+
+    /// `reach_key` at every frame from `t0` to `t1` (`fps` a second, both ends included), so the
+    /// end bone's tail walks the straight line from `from` to `to`; `lift` arches the line up in
+    /// the height, as a swing does. Each frame is solved against the parents as the clip has them
+    /// at that moment, so a moving hip is allowed for. The keys of the limb in `t0..=t1` are
+    /// replaced. Nothing is written if any frame cannot be reached.
+    #[expect(clippy::too_many_arguments, reason = "mirrors the reach_path(clip, t0, t1, bone, from, to, bend=, fps=, lift=) script call")]
+    pub fn reach_path(
+        &mut self,
+        clip: &str,
+        (t0, t1): (f64, f64),
+        end: &str,
+        from: [f64; 3],
+        to: [f64; 3],
+        bend: Option<[f64; 3]>,
+        fps: f64,
+        lift: f64,
+    ) -> Result<(), String> {
+        if !(t0.is_finite() && t1.is_finite() && t1 > t0) {
+            return Err("reach_path: t1 must be later than t0".into());
+        }
+        if !(fps.is_finite() && fps > 0.0) {
+            return Err("reach_path: fps must be above 0".into());
+        }
+        if !lift.is_finite() || from.iter().chain(&to).any(|v| !v.is_finite()) {
+            return Err("reach_path: from, to and lift must be finite".into());
+        }
+        let steps = ((t1 - t0) * fps).ceil();
+        if steps.is_nan() || steps >= MAX_PATH_KEYS as f64 {
+            return Err(format!(
+                "reach_path: {:.3} s at {fps} fps is more than {MAX_PATH_KEYS} keys; lower fps",
+                t1 - t0
+            ));
+        }
+        let steps = (steps as usize).max(1);
+        let has_clip = self.anims.contains_key(clip);
+        let previous_key = |bone: &str, t: f64| -> Option<[f64; 3]> {
+            let keys = self.anims.get(clip)?.tracks.get(bone)?;
+            keys.iter()
+                .filter(|k| k.len() >= 4 && k[0] < t)
+                .max_by(|x, y| x[0].total_cmp(&y[0]))
+                .map(|k| [k[1], k[2], k[3]])
+        };
+        let mut last: BTreeMap<String, [f64; 3]> = BTreeMap::new();
+        let mut frames = Vec::with_capacity(steps + 1);
+        for i in 0..=steps {
+            let s = i as f64 / steps as f64;
+            let time = if i == steps { t1 } else { t0 + (t1 - t0) * s };
+            let arch = lift * (PI * s).sin();
+            let target = [
+                from[0] + (to[0] - from[0]) * s,
+                from[1] + (to[1] - from[1]) * s,
+                from[2] + (to[2] - from[2]) * s + arch,
+            ];
+            let current = if has_clip { self.pose_named(clip, time)? } else { Pose::new() };
+            let mut solved = self.solve_reach(&current, end, target, bend, 2)?;
+            for (bone, angles) in &mut solved {
+                // The first frame stays near the key before the span, the rest near the frame before.
+                let reference = last.get(bone.as_str()).copied().or_else(|| previous_key(bone, t0));
+                if let Some(reference) = reference {
+                    *angles = nearest_turn(*angles, reference, !self.limits.contains_key(bone.as_str()));
+                }
+                last.insert(bone.clone(), *angles);
+            }
+            frames.push((time, solved));
+        }
+        let Some((_, first)) = frames.first() else { return Err("reach_path: no frames".into()) };
+        let bones: Vec<String> = first.iter().map(|(b, _)| b.clone()).collect();
+        let tracks = &mut self.anims.entry(clip.to_string()).or_default().tracks;
+        for bone in bones {
+            let keys = tracks.entry(bone.clone()).or_default();
+            keys.retain(|k| k.first().is_none_or(|t| *t < t0 || *t > t1));
+            for (time, solved) in &frames {
+                if let Some((_, a)) = solved.iter().find(|(b, _)| *b == bone) {
+                    keys.push(vec![*time, a[0], a[1], a[2]]);
+                }
+            }
         }
         Ok(())
     }

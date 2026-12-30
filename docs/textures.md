@@ -31,6 +31,10 @@ sculta eval --scene --out wall.glb wall.sculta
 - `sculta render` shows the plain material colour. To see the images, use [`sculta shot`](shot.md) on the `.glb`; normal and roughness maps need its `photoreal` style or `"model_maps": true`. A shot can use the same surfaces in its `tiles`, and [`--cook`](shot.md#taking-the-look-to-a-game) bakes a shot's materials into the model.
 - The WebAssembly build and the HTTP server read attached images, but not recipes or built-in surfaces.
 
+## Unity Standard shader
+
+Unity's Built-in Standard shader reads metalness from the red channel and smoothness from alpha of its Metallic slot, and occlusion from green of its Occlusion slot. A glTF `.glb` packs occlusion, roughness and metalness differently, so `sculta-gamedev compile --texture-layout unity` writes a second image beside the `.glb`, `<name>_metallic_smoothness.png`, with R = metalness, G = occlusion, B = 0 and A = 1 minus roughness. One image then serves both slots. The `.glb` keeps its glTF maps. The channels are listed in the [CLI reference](reference/cli.md#sculta-gamedev-compile---texture-layout-unity).
+
 ## Built-in surfaces
 
 ![The ten built-in surfaces](assets/texture-surfaces.jpg)

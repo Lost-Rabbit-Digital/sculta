@@ -288,6 +288,20 @@ sculta shot shot.json --cook game/   # the models with their shot materials bake
 - Success prints `OK frames=<n> parts=<n> tris=<n> load=<s> render=<s> (<ms>/frame wall, <n> threads)`.
 - Every `shot` error exits `1`, including usage errors such as a missing `-o`, an unknown option or a bad `--frames` item.
 
+## sculta-gamedev compile `--drop-hidden` and `--share-equal`
+
+`sculta-gamedev compile <input> --out <file.glb> --drop-hidden` leaves out faces that nothing outside the model can see, such as a small box wholly inside a big one. It is off by default, because see-through parts need their faces.
+
+`--share-equal` makes pieces (faces joined through shared vertices) of the same shape and material use one patch of the texture atlas, also when turned or mirrored. Equal means congruent: a scaled piece, a piece with different vertex or face colours, or a piece with a moved vertex is not equal. The first piece keeps its patch, and each copy takes it; a mirrored copy has its UVs reflected across the patch so that it still winds the right way in UV space. Shared pieces also share baked wear and shadow, so use it only where that is wanted. The report counts the pieces that reuse a patch as `shared_equal_pieces`, and the printed `COMPILED` line shows it as `shared_pieces=<n>`.
+
+- It needs `--uv0-mode atlas`. Other modes are rejected with an error: `box` and `trim_sheet` do not pack pieces into patches, and `palette` (set by `--palette-uv` and `--lowpoly`) colours the model from one swatch.
+- It cannot be combined with `--bake-maps`, which needs its own patch per piece; that is rejected with an error.
+- It works with `--drop-hidden`: hidden faces are removed before the patches are made, so they use no atlas space.
+
+- A face counts as hidden only when all of it lies inside one other closed piece. Faces under several pieces together, open meshes, the inside of a cup or open box, and partly covered faces are all kept.
+- With `--parts` (or `--lowpoly`), each named part is judged on its own, so a part that moves does not lose faces because another part covers them.
+- The JSON report field `hidden_faces` counts the faces dropped (text output shows `hidden=N` when the flag is on). A box inside a box drops 6 faces, which is 12 triangles.
+
 ## Exit codes
 
 | Code | Meaning |
@@ -296,6 +310,19 @@ sculta shot shot.json --cook game/   # the models with their shot materials bake
 | `1` | Script syntax/evaluation error, export error, file I/O error, `shot` error, camera error, or `--max-statements` exceeded. |
 | `2` | Invalid CLI argument, missing required flag value, or unknown subcommand. |
 | `3` | Strict manifold/invariant check failed (`--strict` auto-rollback or `obs.ok == false`, e.g. `WT!=ok`, `NM>0`, self-intersection). Example: `a = box(1,1,1) \| cut(box(1,1,1))` exits `3` under the default `--strict` and `0` with `--no-strict`. |
+
+## `sculta-gamedev compile --texture-layout unity`
+
+`--texture-layout <unity>` also writes a Unity Standard-shader map beside the `.glb`, from its glTF metallic-roughness image. The only value is `unity`; any other value exits `2`. The `.glb` keeps its glTF maps. The file is named after the glTF image with `_orm` replaced by `_metallic_smoothness`, e.g. `wood_metallic_smoothness.png`. A further file is written when the same image is used with other factors or a different occlusion use, and a `_2`, `_3`… suffix is added whenever the name is already taken, including by a different image with the same or an empty name. Its channels:
+
+| Channel | Holds |
+| --- | --- |
+| R | metalness (`metallicFactor` applied) |
+| G | occlusion from `occlusionTexture`, or 255 when no material uses the image as its occlusion map |
+| B | 0 |
+| A | 1 minus roughness (`roughnessFactor` applied) |
+
+A model with no metallic-roughness map gets a warning and no file. A failed repack (the image cannot be read or written) exits `1`. See [Textures](../textures.md#unity-standard-shader).
 
 ## Lint codes
 
