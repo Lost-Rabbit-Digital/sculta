@@ -95,15 +95,15 @@ pub type Result<T> = std::result::Result<T, GameError>;
 
 #[derive(Debug, Clone)]
 pub enum LoadedGameInput {
-    Mesh(PolyMesh),
-    Scene(Scene),
+    Mesh(Box<PolyMesh>),
+    Scene(Box<Scene>),
 }
 
 impl LoadedGameInput {
     /// Merge into a single `PolyMesh` (non-boolean multi-material batch for multi-part scenes).
     pub fn into_merged_mesh(self) -> Result<PolyMesh> {
         match self {
-            Self::Mesh(m) => Ok(m),
+            Self::Mesh(m) => Ok(*m),
             Self::Scene(scene) => {
                 let names = scene.part_names();
                 if names.is_empty() {
@@ -164,7 +164,7 @@ fn load_bytes(bytes: &[u8], ext: &str, dir: Option<&Path>) -> Result<LoadedGameI
                     "Sculta script produced no named parts".into(),
                 ));
             }
-            Ok(LoadedGameInput::Scene(scene))
+            Ok(LoadedGameInput::Scene(Box::new(scene)))
         }
         other => {
             let mesh = import_mesh_bytes(bytes, other).map_err(GameError::Import)?;
@@ -173,7 +173,7 @@ fn load_bytes(bytes: &[u8], ext: &str, dir: Option<&Path>) -> Result<LoadedGameI
                     "imported '{other}' file contains no faces"
                 )));
             }
-            Ok(LoadedGameInput::Mesh(mesh))
+            Ok(LoadedGameInput::Mesh(Box::new(mesh)))
         }
     }
 }
