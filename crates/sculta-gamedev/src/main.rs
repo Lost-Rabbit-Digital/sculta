@@ -813,8 +813,9 @@ fn run_compile(args: &[String]) -> ExitCode {
         );
     } else {
         let r = &compiled.report;
+        let hidden = if opts.drop_hidden { format!(", hidden={}", r.hidden_faces) } else { String::new() };
         println!(
-            "COMPILED {} -> {} ({} bytes, engine={}, tris={}, draws={}, ACMR {:.2}->{:.2}, hulls={}, sockets={})",
+            "COMPILED {} -> {} ({} bytes, engine={}, tris={}, draws={}, ACMR {:.2}->{:.2}, hulls={}, sockets={}{})",
             r.asset_name,
             out_path,
             r.glb_bytes,
@@ -824,7 +825,8 @@ fn run_compile(args: &[String]) -> ExitCode {
             r.acmr_before,
             r.acmr_after,
             r.collider_report.as_ref().map_or(0, |c| c.hull_count),
-            r.socket_names.len()
+            r.socket_names.len(),
+            hidden
         );
     }
     ExitCode::SUCCESS
