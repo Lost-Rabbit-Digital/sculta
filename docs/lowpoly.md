@@ -24,7 +24,8 @@ sculta-gamedev compile cottage.sculta --out game/cottage.glb --engine godot --lo
 [`modern`](../crates/sculta-core/assets/styles/modern.json) (straighter, for vehicles, furniture and
 concrete). To make your own, copy one of those;
 [`handheld.json`](../examples/lowpoly/handheld.json) is one in centimetres, for things held in a hand, used by
-[`pistol.sculta`](../examples/lowpoly/pistol.sculta). Every model of a set must use the same file.
+[`pistol.sculta`](../examples/lowpoly/pistol.sculta), and
+[`garden.json`](../examples/lowpoly/garden.json) is the village in small, for ornaments under a metre. Every model of a set must use the same file.
 
 | Key | Meaning |
 |---|---|
@@ -136,6 +137,11 @@ sculta render --pose walk --frames 8 --view right -o walk.png man.sculta
 The bones have Godot's humanoid names, so any clip of `sculta motion list` fits; add `motion("run", "ual1/Jog_Fwd")`. Give
 realistic people the `ual1` and `ual2` clips; `kaykit` ones are made for short cartoon figures. A hand bone must reach to the
 fingertips, or automatic weights tie the fingers to the thigh.
+
+![A garden gnome](assets/lowpoly-gnome.png)
+
+Figures that never move need no skin or skeleton: [`gnome.sculta`](../examples/lowpoly/gnome.sculta) is a plain `kit` of `limb`,
+`turned` and `slab` pieces sunk into each other.
 
 ## Rendering
 

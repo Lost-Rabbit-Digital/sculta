@@ -8,6 +8,7 @@ fn run(src: &str) -> Result<Scene, String> {
     scene.strict_manifold = true;
     scene.assets.insert("people.json".into(), include_bytes!("../../../examples/lowpoly/people.json").to_vec());
     scene.assets.insert("handheld.json".into(), include_bytes!("../../../examples/lowpoly/handheld.json").to_vec());
+    scene.assets.insert("garden.json".into(), include_bytes!("../../../examples/lowpoly/garden.json").to_vec());
     eval_script(&mut scene, Dialect::Pipe, src)?;
     Ok(scene)
 }
@@ -24,6 +25,7 @@ fn the_examples_build_strictly_and_keep_to_their_style() {
         ("ak47", include_str!("../../../examples/lowpoly/ak47.sculta")),
         ("man", include_str!("../../../examples/lowpoly/man.sculta")),
         ("woman", include_str!("../../../examples/lowpoly/woman.sculta")),
+        ("gnome", include_str!("../../../examples/lowpoly/gnome.sculta")),
         ("yard", include_str!("../../../examples/lowpoly/yard.sculta")),
         ("cottage", include_str!("../../../examples/lowpoly/cottage.sculta")),
         ("barrel", include_str!("../../../examples/lowpoly/barrel.sculta")),
