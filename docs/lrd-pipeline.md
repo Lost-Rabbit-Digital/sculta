@@ -353,13 +353,24 @@ Instead of guessing angles, place the end of a limb and let Sculta solve it:
 ```
 reach("touch", "ElbowR", (-0.05, -0.35, 1.30), bend=(-1, 0, -1))       # named pose
 reach_key("walk", 0.0, "ShinL", (0.12, -0.30, 0.08), bend=(0, -1, 0))  # clip key
+reach_path("walk", 0.0, 0.6, "ShinL", (0.12, -0.30, 0.08), (0.12, 0.30, 0.08), bend=(0, -1, 0), fps=30)
 ```
 
 `reach` turns the named bone and its parent so the named bone's `tail` lands on the target, in model
 coordinates. `bend` says where the elbow or knee points; a limb already bent at rest can leave it out.
 Pose the bones above the limb first. `chain=5` solves that many bones at once (tails,
 tentacles, spines), with `bend` setting which way the middle arches. A target out of range is an error. A clip meets the target at its
-keys and interpolates angles between them, so add keys where a foot must stay planted.
+keys and interpolates angles between them, so a `reach_key` foot arcs between its keys. For a planted foot that must
+walk a straight line, use `reach_path("walk", t0, t1, "ShinL", from, to, bend=, fps=30, lift=0)`: it solves the limb on every
+frame from `t0` to `t1` against the parents as they are keyed at that frame (a moving hip is allowed for) and writes the keys,
+replacing the limb's keys in that span. `lift=0.1` arches the path up in the height, for the swing. It refuses a span with
+`t1` not after `t0`, more than 1000 keys (lower `fps`), and any frame out of reach, and then writes nothing. Each Euler angle
+is kept near the key before, so the exported joints do not spin the long way round between frames.
+
+Measured with `crates/sculta-lang/tests/reach_path.rs` on a 0.95 m leg with moving hips, over 0.6 s and 0.6 m of travel,
+sampled every 1/300 s from the exported `.glb`: `reach_key` at 0 s and 0.6 s gives 5.7 mm of height error and 2.1 mm of slip;
+`reach_path` at 30 fps gives 0.2 mm and 0.1 mm. With `lift=0.1` the arch stays within 4 mm of its curve. Slip is how far the
+foot is from where a steady walk along the line would have it; height error is how far off the arched height it is.
 
 `aim=` and `up=` also turn the bone after the solved one (a hand, a foot), so a grip gets a position
 and an orientation. Both are world directions: `aim` is where the bone points head to tail (the
