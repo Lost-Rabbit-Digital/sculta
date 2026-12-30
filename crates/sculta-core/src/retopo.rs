@@ -28,6 +28,9 @@ pub struct RetopoOptions {
     pub fill_holes: usize,
     /// Drop connected pieces with less than this part of the largest one's area (0 = keep all).
     pub min_shell: f64,
+    /// Spheres `(centre, radius, scale)`: inside one, edges are `scale` times the normal length. Outside it
+    /// the length eases back to normal over one more radius. Overlapping spheres multiply. Empty = one size.
+    pub detail: Vec<(Vec3, f64, f64)>,
 }
 
 impl Default for RetopoOptions {
@@ -41,6 +44,7 @@ impl Default for RetopoOptions {
             denoise: 0,
             fill_holes: 0,
             min_shell: 0.0,
+            detail: Vec::new(),
         }
     }
 }
@@ -277,6 +281,10 @@ impl Work {
         (self.pos[a] - self.pos[b]).len()
     }
 
+    fn middle(&self, (a, b): Edge) -> Vec3 {
+        (self.pos[a] + self.pos[b]) * 0.5
+    }
+
     fn add(&mut self, tri: Tri) {
         let id = self.tris.len();
         for v in tri.v {
@@ -351,7 +359,7 @@ impl Work {
     }
 
     /// Move `a` onto `b`, if that keeps the surface a manifold with no folded triangle.
-    fn collapse(&mut self, a: usize, b: usize, longest: f64) -> bool {
+    fn collapse(&mut self, a: usize, b: usize, longest: &dyn Fn(Vec3) -> f64) -> bool {
         let shared = self.sharing(a, b);
         if shared.is_empty() || shared.len() > 2 {
             return false;
@@ -383,7 +391,7 @@ impl Work {
             if n1.len() < 1e-12 || n0.normalized().dot(n1.normalized()) < 0.6 {
                 return false;
             }
-            if after.iter().zip(after.iter().cycle().skip(1)).any(|(p, q)| (*p - *q).len() > longest) {
+            if after.iter().zip(after.iter().cycle().skip(1)).any(|(p, q)| (*p - *q).len() > longest((*p + *q) * 0.5)) {
                 return false;
             }
         }
@@ -646,6 +654,12 @@ pub fn retopo(mesh: &PolyMesh, opts: &RetopoOptions) -> Result<(PolyMesh, Retopo
     if opts.denoise > 20 || !(0.0..1.0).contains(&opts.min_shell) {
         return Err("retopo: denoise must be 0 to 20 and min_shell 0 up to below 1".into());
     }
+    for &(c, radius, scale) in &opts.detail {
+        let finite = [c.x, c.y, c.z, radius, scale].iter().all(|v| v.is_finite());
+        if !finite || radius <= 0.0 || !(0.1..=10.0).contains(&scale) {
+            return Err("retopo: detail is (x, y, z, radius, scale) with a radius above 0 and a scale from 0.1 to 10".into());
+        }
+    }
     // Report the triangles that came in, not what the clean-up made of them.
     let given: usize = mesh.faces.iter().map(|f| f.verts.len().saturating_sub(2)).sum();
     let tidied;
@@ -686,6 +700,20 @@ pub fn retopo(mesh: &PolyMesh, opts: &RetopoOptions) -> Result<(PolyMesh, Retopo
     let source_triangles = work.live;
     let source: Vec<[Vec3; 3]> = work.tris.iter().flatten().map(|t| t.v.map(|i| work.pos[i])).collect();
     let area: f64 = source.iter().map(|t| normal(t[0], t[1], t[2]).len() * 0.5).sum();
+    // Edge length factor at a point: `scale` inside a detail sphere, easing to 1 over one more radius.
+    let size = |p: Vec3| -> f64 {
+        opts.detail.iter().fold(1.0, |s, &(c, r, k)| {
+            let d = (p - c).len();
+            let w = if d <= r {
+                1.0
+            } else if d < 2.0 * r {
+                0.5 * (1.0 + (std::f64::consts::PI * (d - r) / r).cos())
+            } else {
+                0.0
+            };
+            s * (1.0 + (k - 1.0) * w)
+        })
+    };
 
     let source_ids: Vec<[usize; 3]> = work.tris.iter().flatten().map(|t| t.v).collect();
     let attributes = Attributes::new(mesh, &source_ids, &corner_of);
@@ -705,8 +733,20 @@ pub fn retopo(mesh: &PolyMesh, opts: &RetopoOptions) -> Result<(PolyMesh, Retopo
         }
     }
     let surface = Surface::new(source.clone());
-    // Edge length of equilateral triangles that would cover the area with the budget.
-    let target = (4.0 * area / (3.0_f64.sqrt() * opts.faces as f64)).sqrt();
+    // Edge length of equilateral triangles that would cover the area with the budget. With detail, a
+    // triangle at a point costs `size` squared less area, so the area is weighted by 1 / size^2.
+    let target = if opts.detail.is_empty() {
+        (4.0 * area / (3.0_f64.sqrt() * opts.faces as f64)).sqrt()
+    } else {
+        let weighted: f64 = source
+            .iter()
+            .map(|t| {
+                let s = size((t[0] + t[1] + t[2]) * (1.0 / 3.0));
+                normal(t[0], t[1], t[2]).len() * 0.5 / (s * s)
+            })
+            .sum();
+        (4.0 * weighted / (3.0_f64.sqrt() * opts.faces as f64)).sqrt()
+    };
     for &(point, along) in &opts.loops {
         if along.len_sq() < 1e-18 {
             return Err("retopo: a loop needs a direction".into());
@@ -723,7 +763,8 @@ pub fn retopo(mesh: &PolyMesh, opts: &RetopoOptions) -> Result<(PolyMesh, Retopo
             (work.pos[a], work.pos[b], n)
         })
         .collect();
-    let (short, long) = (target * 0.8, target * 4.0 / 3.0);
+    let short_at = |p: Vec3| target * size(p) * 0.8;
+    let long_at = |p: Vec3| target * size(p) * 4.0 / 3.0;
     // Curvature below `crease` (shallow ribs, a rounded edge) is not a feature line, but an
     // even mesh would step straight over it. When meeting the face budget, edges are dropped
     // flattest first (weighted by how far the source turns between their ends), so ribs keep
@@ -744,19 +785,21 @@ pub fn retopo(mesh: &PolyMesh, opts: &RetopoOptions) -> Result<(PolyMesh, Retopo
     const MAX_TURN: f64 = 9.0;
     for _ in 0..opts.iterations {
         for _pass in 0..16 {
-            let too_long: Vec<Edge> = work.by_length(true).into_iter().take_while(|&e| work.length(e) > long).collect();
+            let too_long: Vec<Edge> =
+                work.by_length(true).into_iter().filter(|&e| work.length(e) > long_at(work.middle(e))).collect();
             if too_long.is_empty() || work.live > opts.faces * 8 {
                 break;
             }
             for e in too_long {
-                if work.length(e) > long {
+                if work.length(e) > long_at(work.middle(e)) {
                     work.split(e);
                 }
             }
         }
         for (a, b) in work.by_length(false) {
-            if !work.sharing(a, b).is_empty() && work.length((a, b)) < short && !work.collapse(a, b, long) {
-                work.collapse(b, a, long);
+            let short_enough = work.length((a, b)) < short_at(work.middle((a, b)));
+            if !work.sharing(a, b).is_empty() && short_enough && !work.collapse(a, b, &long_at) {
+                work.collapse(b, a, &long_at);
             }
         }
         for e in work.edges() {
@@ -772,14 +815,14 @@ pub fn retopo(mesh: &PolyMesh, opts: &RetopoOptions) -> Result<(PolyMesh, Retopo
         }
         // Flat stretches give up their edges before curved ones.
         let mut order: Vec<(f64, Edge)> =
-            work.edges().into_iter().map(|e| (work.length(e) * (1.0 + turn(&work, e) / (2.0 * MAX_TURN)), e)).collect();
+            work.edges().into_iter().map(|e| (work.length(e) / size(work.middle(e)) * (1.0 + turn(&work, e) / (2.0 * MAX_TURN)), e)).collect();
         order.sort_by(|x, y| x.0.total_cmp(&y.0));
         for (_, (a, b)) in order {
             if work.live <= opts.faces {
                 break;
             }
-            if !work.sharing(a, b).is_empty() && !work.collapse(a, b, f64::INFINITY) {
-                work.collapse(b, a, f64::INFINITY);
+            if !work.sharing(a, b).is_empty() && !work.collapse(a, b, &|_: Vec3| f64::INFINITY) {
+                work.collapse(b, a, &|_: Vec3| f64::INFINITY);
             }
         }
         for e in work.edges() {

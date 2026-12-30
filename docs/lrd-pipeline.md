@@ -143,8 +143,11 @@ hero = load("sculpt.glb") | retopo(faces=4000, quads=true)
 triangles (a quad counts as two). Edges folded more than `crease` degrees (40), open borders, material
 borders and UV seams are kept, UVs and vertex colours are carried over, and the evaluation reports the
 largest and mean distance from the source. `loops=[(x,y,z, nx,ny,nz), ...]` runs an edge loop through a
-point across a direction, for a joint that has to bend. Very thin features need a budget high enough to
-resolve them.
+point across a direction, for a joint that has to bend. `detail=[(x,y,z, radius, scale), ...]` puts edges
+`scale` times the normal length inside each sphere (scale 0.1 to 10), easing back to normal over one more
+radius outside, so a face or ears get small triangles and a trunk gets large ones within the same `faces`
+total. Each size gets its own share of the budget: `detail=[(0,0,1, 0.3, 0.5)]` halves the edges there and
+quadruples the triangle density. Very thin features need a budget high enough to resolve them.
 
 A raw scan has noise that reads as sharp edges, so the budget is badly missed (a warning says so), and it
 often has holes and stray scraps. `load("scan.obj") | retopo(faces=4000, denoise=3, fill_holes=64,

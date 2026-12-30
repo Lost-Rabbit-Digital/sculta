@@ -1385,7 +1385,7 @@ fn allowed_pipe_kwargs(op_name: &str) -> Option<&'static [&'static str]> {
         ],
         "settle" => &["sag", "flare", "spread", "lean", "eave"],
         "mask" => &["name", "invert", "amount", "scale", "seed", "mat"],
-        "retopo" => &["faces", "iterations", "crease", "quads", "loops", "denoise", "fill_holes", "min_shell"],
+        "retopo" => &["faces", "iterations", "crease", "quads", "loops", "detail", "denoise", "fill_holes", "min_shell"],
         "bisect" => &["normal", "offset", "clear_inner"],
         "group" => &["path", "name", "pivot"],
         "blend" => &["other", "k", "radius", "smooth", "voxel_size", "voxel"],
@@ -6229,6 +6229,16 @@ impl<'a> Parser<'a> {
                         let n: Vec<f64> = numbers.iter().map(|x| x.as_num(&ctx)).collect::<Result<_, _>>()?;
                         let [x, y, z, nx, ny, nz] = n[..] else { return Err(shape()) };
                         opts.loops.push((Vec3::new(x, y, z), Vec3::new(nx, ny, nz)));
+                    }
+                }
+                if let Some(v) = kw.get("detail") {
+                    let shape = || format!("{ctx}: detail is a list of (x, y, z, radius, scale): a sphere's centre, its radius and the edge scale inside it");
+                    let Val::List(items) = v else { return Err(shape()) };
+                    for item in items {
+                        let Val::List(numbers) = item else { return Err(shape()) };
+                        let n: Vec<f64> = numbers.iter().map(|x| x.as_num(&ctx)).collect::<Result<_, _>>()?;
+                        let [x, y, z, radius, scale] = n[..] else { return Err(shape()) };
+                        opts.detail.push((Vec3::new(x, y, z), radius, scale));
                     }
                 }
                 let (out, report) = sculta_core::retopo::retopo(&mesh, &opts).map_err(|e| format!("{ctx}: {e}"))?;
