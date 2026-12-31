@@ -391,6 +391,23 @@ light, occlusion (`ao`), fog, decals, wear and procedural colours stay per pixel
   roughness map or wear.
 - `adaptive` shading does not share colour between sub-frames here; each one is shaded.
 
+### Models and game files for this look
+
+The style changes how a shot is drawn. For the models themselves (`sculta spec --topic ps1` is the short version):
+
+- `mat("crate", texture="wood", style="retro")` makes a 64-pixel, 16-colour, unfiltered [texture](textures.md).
+- `sculta lineup a.glb b.glb --ps1 -o set.png` shows a set side by side in this look; `--mood` picks the light.
+- `sculta-gamedev compile x.sculta --out x.glb --ps1` writes the game file: textures shrunk to at most 256 pixels, cut to
+  15-bit colour and unfiltered, no normal, roughness or occlusion maps, one node per part, metres, and no tangents or
+  lightmap UVs. It also shrinks images of your own and those of `--texture`. Add `--bake-ao` for shading in the vertex
+  colours, or `--palette-uv` for models without textures. It cannot be combined with `--bake-maps`. `batch` and `split`
+  take `--ps1` too, and `gamedev_compile` over MCP takes `"ps1": true`.
+- `sculta-gamedev check x.sculta --ps1` allows 1000 triangles (`--max-tris` changes it) and names textures over 256 pixels.
+- `sculta eval --rigged --game-ready --atlas-size 256` joins a character into one mesh; its atlas stays unfiltered when
+  every image on the model is.
+
+A `.glb` cannot hold the jumping vertices, the warping or the dither: the game needs a shader for those.
+
 ## Photoreal style
 
 ![A white room lit only by the sun and sky through its window](assets/shot-photoreal.jpg)

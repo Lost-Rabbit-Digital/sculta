@@ -7,21 +7,28 @@ use serde_json::{json, Map, Value};
 use std::path::Path;
 
 /// A shot of the models standing in rows, and its scene. Needs at least one.
-pub fn lineup(glbs: &[String], width: usize, height: usize, mood: &str) -> Result<(Shot, Scene, Vec<[f32; 3]>), String> {
+/// `mood` lights them; with `ps1` they are drawn in the PS1 look instead of the low-poly one.
+pub fn lineup(glbs: &[String], width: usize, height: usize, mood: &str, ps1: bool) -> Result<(Shot, Scene, Vec<[f32; 3]>), String> {
     if glbs.is_empty() || glbs.len() > 100 {
         return Err("give 1 to 100 .glb files".into());
     }
     let models: Vec<Value> = glbs.iter().enumerate().map(|(i, g)| json!({"glb": g, "group": format!("m{i}")})).collect();
     let make = |groups: Map<String, Value>, eye: [f32; 3], target: [f32; 3]| -> Result<Shot, String> {
-        let shot = crate::parse_shot(
-            &json!({
-                "width": width, "height": height, "frames": [1, 1], "models": models, "groups": groups,
-                "style": "lowpoly", "lowpoly": {"mood": mood},
-                "cameras": [{"start": 1, "lens": 60, "eye": eye, "target": target}]
-            })
-            .to_string(),
-            None,
-        )?;
+        let mut file = json!({
+            "width": width, "height": height, "frames": [1, 1], "models": models, "groups": groups,
+            "cameras": [{"start": 1, "lens": 60, "eye": eye, "target": target}]
+        });
+        if ps1 {
+            let light = crate::lowpoly::preset(serde_json::from_value(json!(mood)).map_err(|e| format!("mood: {e}"))?);
+            file["style"] = json!("ps1");
+            for key in ["world", "lights"] {
+                file[key] = light[key].clone();
+            }
+        } else {
+            file["style"] = json!("lowpoly");
+            file["lowpoly"] = json!({ "mood": mood });
+        }
+        let shot = crate::parse_shot(&file.to_string(), None)?;
         shot.validate()?;
         Ok(shot)
     };

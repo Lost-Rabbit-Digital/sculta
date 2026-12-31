@@ -12,10 +12,11 @@
 //! 8. `pivot_grounding` — checks whether the asset sits cleanly on `Z = 0` or is centered near origin.
 
 use crate::engine::GameEngine;
-use crate::pack_glb::merge_parts_non_boolean;
+use crate::pack_glb::{make_local, merge_parts_non_boolean};
 use crate::uvs::{measure_texel_density, project_box_uv0};
 use crate::vcache::{analyze_vertex_cache, optimize_vertex_cache};
 use crate::{GameError, Result};
+use sculta_core::instancing::Trs;
 use sculta_core::invariants::MeshInvariants;
 use sculta_core::{PolyMesh, Scene};
 use serde::{Deserialize, Serialize};
@@ -46,6 +47,12 @@ pub struct QaOptions {
     pub require_grounded: bool,
     pub ground_tolerance_m: f64,
     pub max_acmr_warn: f64,
+    /// Judge a scene as `compile --lowpoly` writes it: one palette, and one draw call per part.
+    #[serde(default)]
+    pub lowpoly: bool,
+    /// Judge a model as `compile --ps1` writes it, and look at the sizes of its textures.
+    #[serde(default)]
+    pub ps1: bool,
 }
 
 impl QaOptions {
@@ -59,7 +66,17 @@ impl QaOptions {
             require_grounded: false,
             ground_tolerance_m: 0.02,
             max_acmr_warn: 1.35,
+            lowpoly: false,
+            ps1: false,
         }
+    }
+
+    /// For a game with a PS1 look, whose models are far smaller.
+    #[must_use]
+    pub fn ps1(mut self) -> Self {
+        self.max_tris = crate::ps1::TRI_BUDGET;
+        self.ps1 = true;
+        self
     }
 }
 
@@ -93,13 +110,38 @@ pub struct GameQaReport {
 
 /// Run the 8-check Game-Readiness QA Gate on a single `PolyMesh`.
 pub fn audit_game_mesh(mesh: &PolyMesh, opts: &QaOptions) -> Result<GameQaReport> {
+    audit_mesh(mesh, opts, &SceneFacts { metres: 1.0, unit: "m", parts: 1, part_materials: None, styled: false })
+}
+
+/// What the gate knows of a scene beyond its merged mesh.
+struct SceneFacts {
+    /// Metres per model unit.
+    metres: f64,
+    unit: &'static str,
+    /// Render parts, `inst(...)` copies included.
+    parts: usize,
+    /// The materials of each part added up, if known.
+    part_materials: Option<usize>,
+    /// Whether the script chose a low-poly `style(...)`.
+    styled: bool,
+}
+
+fn audit_mesh(mesh: &PolyMesh, opts: &QaOptions, scene: &SceneFacts) -> Result<GameQaReport> {
     if mesh.faces.is_empty() || mesh.verts.is_empty() {
         return Err(GameError::InvalidGeometry(
             "cannot run QA check on empty mesh".into(),
         ));
     }
 
-    let inv = MeshInvariants::compute(mesh);
+    // Solidity and slivers are judged in the units the model was made in, sizes in metres.
+    let mut inv = MeshInvariants::compute(mesh);
+    inv.bbox_min = inv.bbox_min.map(|v| v * scene.metres);
+    inv.bbox_max = inv.bbox_max.map(|v| v * scene.metres);
+    let mut in_metres = std::borrow::Cow::Borrowed(mesh);
+    if scene.metres != 1.0 {
+        let model_unit = Trs { scale: [1.0 / scene.metres; 3], ..Trs::IDENTITY };
+        make_local(in_metres.to_mut(), &model_unit);
+    }
     let mut indices = Vec::new();
     let mut degenerate_tris = 0usize;
     let mut used_mats: HashSet<u16> = HashSet::new();
@@ -124,7 +166,12 @@ pub fn audit_game_mesh(mesh: &PolyMesh, opts: &QaOptions) -> Result<GameQaReport
     }
 
     let tri_count = indices.len() / 3;
-    let draw_calls = used_mats.len().max(1);
+    let draw_calls = match scene.part_materials {
+        _ if opts.lowpoly => scene.parts,
+        Some(sum) if opts.ps1 => sum,
+        _ => used_mats.len().max(1),
+    };
+    let drawn = if opts.lowpoly { "part" } else { "material" };
 
     let raw_vc = analyze_vertex_cache(&indices, mesh.verts.len(), 32);
     let opt_idx = optimize_vertex_cache(&indices, mesh.verts.len());
@@ -137,9 +184,9 @@ pub fn audit_game_mesh(mesh: &PolyMesh, opts: &QaOptions) -> Result<GameQaReport
     let uvs_to_measure: Vec<Vec<[f32; 2]>> = if has_existing_uvs {
         mesh.faces.iter().map(|f| f.uvs.clone()).collect()
     } else {
-        project_box_uv0(mesh, opts.engine.preset().default_box_uv_meters)
+        project_box_uv0(&in_metres, opts.engine.preset().default_box_uv_meters)
     };
-    let td = measure_texel_density(mesh, &uvs_to_measure, 1024);
+    let td = measure_texel_density(&in_metres, &uvs_to_measure, 1024);
 
     let size = [
         inv.bbox_max[0] - inv.bbox_min[0],
@@ -172,15 +219,21 @@ pub fn audit_game_mesh(mesh: &PolyMesh, opts: &QaOptions) -> Result<GameQaReport
         QaCheck {
             id: "draw_calls".into(),
             status: QaStatus::Pass,
-            summary: format!("{draw_calls} material draw call(s) <= {}", opts.max_draw_calls),
+            summary: format!("{draw_calls} {drawn} draw call(s) <= {}", opts.max_draw_calls),
             hint: None,
         }
     } else {
         QaCheck {
             id: "draw_calls".into(),
             status: QaStatus::Fail,
-            summary: format!("{draw_calls} material draw calls exceeds {} budget", opts.max_draw_calls),
-            hint: Some("Consolidate materials or bake vertex colors (`--bake-ao`) into a single shared material.".into()),
+            summary: format!("{draw_calls} {drawn} draw calls exceeds {} budget", opts.max_draw_calls),
+            hint: Some(if opts.lowpoly {
+                "Join parts that never move into one `kit`, or raise `--max-draw-calls` if the game can afford them.".into()
+            } else if scene.styled {
+                "This is a low-poly model: check it with `--lowpoly`, as `compile --lowpoly` gives it one shared palette.".into()
+            } else {
+                "Consolidate materials or bake vertex colors (`--bake-ao`) into a single shared material.".into()
+            }),
         }
     });
 
@@ -225,7 +278,14 @@ pub fn audit_game_mesh(mesh: &PolyMesh, opts: &QaOptions) -> Result<GameQaReport
     });
 
     // 5. UV coverage & texel density
-    checks.push(if !has_existing_uvs {
+    checks.push(if opts.lowpoly {
+        QaCheck {
+            id: "uv_texel_density".into(),
+            status: QaStatus::Pass,
+            summary: "Flat palette colours; texel density does not matter".into(),
+            hint: None,
+        }
+    } else if !has_existing_uvs {
         QaCheck {
             id: "uv_texel_density".into(),
             status: QaStatus::Warn,
@@ -289,7 +349,12 @@ pub fn audit_game_mesh(mesh: &PolyMesh, opts: &QaOptions) -> Result<GameQaReport
                 "Extent [{:.3}, {:.3}, {:.3}] m within game-scale bounds",
                 size[0], size[1], size[2]
             ),
-            hint: None,
+            hint: (scene.metres != 1.0 && !opts.lowpoly).then(|| {
+                format!(
+                    "The script is in {}: compile it with `--scale {}` or `--lowpoly`, as games read glTF as metres.",
+                    scene.unit, scene.metres
+                )
+            }),
         }
     } else {
         QaCheck {
@@ -339,6 +404,18 @@ pub fn audit_game_mesh(mesh: &PolyMesh, opts: &QaOptions) -> Result<GameQaReport
             ),
         }
     });
+
+    // 9. Texture sizes, for the PS1 look only
+    if opts.ps1 {
+        let big = crate::ps1::oversized(mesh);
+        let limit = crate::ps1::MAX_TEXTURE;
+        checks.push(QaCheck {
+            id: "texture_size".into(),
+            status: if big.is_empty() { QaStatus::Pass } else { QaStatus::Warn },
+            summary: if big.is_empty() { format!("No texture is over {limit} px") } else { format!("Over {limit} px: {}", big.join(", ")) },
+            hint: (!big.is_empty()).then(|| "`compile --ps1` shrinks them; for textures drawn small use `mat(..., style=\"retro\")`.".into()),
+        });
+    }
 
     let fail_count = checks.iter().filter(|c| c.status == QaStatus::Fail).count();
     let warn_count = checks.iter().filter(|c| c.status == QaStatus::Warn).count();
@@ -403,25 +480,30 @@ pub fn is_render_part(name: &str) -> bool {
 }
 
 /// Run the 8-check Game-Readiness QA Gate across the render parts of a Sculta `Scene`.
+/// Sizes are read in the script's own `units(...)`, and `inst(...)` copies count.
 /// Collider and LOD>0 parts are excluded, as in [`audit_game_glb`].
 pub fn audit_game_scene(scene: &Scene, opts: &QaOptions) -> Result<GameQaReport> {
-    let names = scene.part_names();
-    if names.is_empty() {
+    if scene.placed_nodes().next().is_none() {
         return Err(GameError::InvalidGeometry(
             "cannot run QA check on empty scene".into(),
         ));
     }
-    let mut refs = Vec::with_capacity(names.len());
-    for n in names.iter().filter(|n| is_render_part(n)) {
-        refs.push(scene.get_part(n)?.as_ref());
-    }
+    let meshes: Vec<_> = scene.placed_nodes().filter(|n| is_render_part(n.name)).map(|n| n.world_mesh()).collect();
+    let refs: Vec<&PolyMesh> = meshes.iter().map(AsRef::as_ref).collect();
     if refs.is_empty() {
         return Err(GameError::InvalidGeometry(
             "cannot run QA check: scene has only collider/LOD parts".into(),
         ));
     }
     let merged = merge_parts_non_boolean(&refs);
-    audit_game_mesh(&merged, opts)
+    let facts = SceneFacts {
+        metres: scene.unit.meters_per_unit(),
+        unit: scene.unit.symbol(),
+        parts: refs.len(),
+        part_materials: Some(refs.iter().map(|m| m.faces.iter().map(|f| f.mat_id).collect::<HashSet<_>>().len()).sum()),
+        styled: scene.style.is_some(),
+    };
+    audit_mesh(&merged, opts, &facts)
 }
 
 /// Run the 8-check QA Gate on a GLB, auditing only its render parts (LOD0 and non-collider nodes).

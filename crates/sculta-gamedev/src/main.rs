@@ -28,7 +28,7 @@ fn print_help() {
          USAGE:\n\
          \x20 sculta-gamedev presets [--json]\n\
          \x20 sculta-gamedev check <input> [--engine godot|unity|unreal|threejs|bevy]\n\
-         \x20                       [--max-tris N] [--max-draw-calls N] [--require-grounded] [--json]\n\
+         \x20                       [--max-tris N] [--max-draw-calls N] [--require-grounded] [--lowpoly] [--ps1] [--json]\n\
          \x20 sculta-gamedev compile <input> --out <file.glb> [OPTIONS]\n\
          \x20   --engine godot|unity|unreal|threejs|bevy   Target engine preset (default: godot)\n\
          \x20   --name <asset_name>                        Root name for LODs/colliders\n\
@@ -37,7 +37,8 @@ fn print_help() {
          \x20   --uv0-mode box|atlas|palette|trim_sheet    UV0 strategy (world box, Hullyeah atlas, 1-draw palette, or trim sheet)\n\
          \x20   --palette-uv                               Shortcut for --uv0-mode palette (64x64 Albedo+ORM swatch -> 1 draw call)\n\
          \x20   --lowpoly                                  For flat-coloured models: --palette-uv --parts --drop-hidden, no tangents or UV1, metres\n\
-         \x20   --parts                                    One node per named part, at its own pivot(...), so the game can move it\n\
+         \x20   --ps1                                      For PS1-style games: textures at most 256 px, 15-bit and unfiltered, no other maps, --parts, no tangents or UV1, metres\n\
+         \x20   --parts                                    One node per named part and inst() copy, at its own pivot(...), so the game can move it\n\
          \x20   --allow-loose                              With --lowpoly: compile even if a piece hangs in the air\n\
          \x20   --drop-hidden                              Leave out faces that nothing outside can see\n\
          \x20   --share-equal                              Pieces of the same shape and material share one atlas patch, also turned or mirrored (needs --uv0-mode atlas; not with --bake-maps)\n\
@@ -69,9 +70,9 @@ fn print_help() {
          \x20   --manifest <file.json>                     Emit cross-engine Asset Manifest JSON sidecar\n\
          \x20   --json                                     Emit machine-readable JSON report\n\
          \x20 sculta-gamedev split <kit.sculta> --out-dir <dir> [--engine ...] [--weighted-normals]\n\
-         \x20                       [--palette-uv] [--trim-sheet ...] [--quantize] [--tscn] [--manifest] [--jobs N] [--json]\n\
+         \x20                       [--palette-uv] [--lowpoly [--allow-loose]] [--ps1] [--trim-sheet ...] [--quantize] [--tscn] [--manifest] [--jobs N] [--json]\n\
          \x20 sculta-gamedev batch <inputs...> --out-dir <dir> [--jobs N] [--engine ...] [--quantize]\n\
-         \x20                       [--bake-maps N] [--tscn] [--manifest] [--qa] [--json]\n\
+         \x20                       [--lowpoly [--allow-loose]] [--ps1] [--bake-maps N] [--tscn] [--manifest] [--qa] [--json]\n\
          \x20 sculta-gamedev bake-maps <model.sculta|glb> --out <folder> [--high <finer model>] [--maps LIST] [--cage D]\n\
          \x20 sculta-gamedev bake-light <room.sculta|glb> --out <file.glb> [--size N] [--samples N] [--ao S]\n\
          \x20                          [--sun az,el,strength] [--sky r,g,b,strength] [--light x,y,z,power]... [--view x,y,z]...\n\
@@ -150,6 +151,7 @@ fn run_check(args: &[String]) -> ExitCode {
     let mut max_tris: Option<usize> = None;
     let mut max_draw_calls: Option<usize> = None;
     let mut require_grounded = false;
+    let (mut lowpoly, mut ps1) = (false, false);
     let mut json_mode = false;
 
     let mut i = 1;
@@ -185,6 +187,8 @@ fn run_check(args: &[String]) -> ExitCode {
                 }
             },
             "--require-grounded" => require_grounded = true,
+            "--lowpoly" => lowpoly = true,
+            "--ps1" => ps1 = true,
             "--json" => json_mode = true,
             other => {
                 eprintln!("error: unknown option '{other}' for `check`");
@@ -195,6 +199,9 @@ fn run_check(args: &[String]) -> ExitCode {
     }
 
     let mut opts = QaOptions::for_engine(engine);
+    if ps1 {
+        opts = opts.ps1();
+    }
     if let Some(v) = max_tris {
         opts.max_tris = v;
     }
@@ -202,6 +209,7 @@ fn run_check(args: &[String]) -> ExitCode {
         opts.max_draw_calls = v;
     }
     opts.require_grounded = require_grounded;
+    opts.lowpoly = lowpoly;
 
     let report = match audit_game_path_or_inline(input, &opts) {
         Ok(r) => r,
@@ -311,7 +319,7 @@ fn run_compile(args: &[String]) -> ExitCode {
     let mut uv1_override: Option<bool> = None;
     let mut uv1_res: Option<u32> = None;
     let mut no_tangents = false;
-    let (mut lowpoly, mut parts, mut drop_hidden, mut allow_loose) = (false, false, false, false);
+    let (mut lowpoly, mut parts, mut drop_hidden, mut allow_loose, mut ps1) = (false, false, false, false, false);
     let mut share_equal = false;
     let mut bake_ao = false;
     let mut ao_mode = AoMode::FastSdf;
@@ -404,6 +412,7 @@ fn run_compile(args: &[String]) -> ExitCode {
             },
             "--palette-uv" => uv0_mode = Uv0Mode::Palette,
             "--lowpoly" => lowpoly = true,
+            "--ps1" => ps1 = true,
             "--parts" => parts = true,
             "--drop-hidden" => drop_hidden = true,
             "--share-equal" => share_equal = true,
@@ -652,13 +661,16 @@ fn run_compile(args: &[String]) -> ExitCode {
     opts.share_equal = share_equal;
     if lowpoly {
         opts = opts.lowpoly();
+        opts.refuse_loose = !allow_loose;
     }
-    if let (LoadedGameInput::Scene(scene), None, None) = (&loaded, scale, height) {
+    if ps1 {
+        opts = opts.ps1();
+    }
+    opts.to_metres &= scale.is_none();
+    if let (LoadedGameInput::Scene(scene), None, None, false) = (&loaded, scale, height, lowpoly || ps1) {
         let metres = scene.unit.meters_per_unit();
-        if lowpoly {
-            opts.scale = metres;
-        } else if (metres - 1.0).abs() > 1e-9 {
-            eprintln!("warning: this script is not in metres, but games read glTF as metres; add --scale {metres} (--lowpoly does so itself)");
+        if (metres - 1.0).abs() > 1e-9 {
+            eprintln!("warning: this script is not in metres, but games read glTF as metres; add --scale {metres} (--lowpoly and --ps1 do so themselves)");
         }
     }
     if let Some(b) = box_uv {
@@ -710,22 +722,13 @@ fn run_compile(args: &[String]) -> ExitCode {
 
     let own_images = match &loaded {
         LoadedGameInput::Mesh(m) => has_images(m),
-        LoadedGameInput::Scene(s) => s.part_names().iter().any(|n| s.get_part(n).is_ok_and(|m| has_images(m))),
+        LoadedGameInput::Scene(s) => s.placed_nodes().any(|n| has_images(n.mesh)),
     };
     if own_images {
         if opts.bake_maps_res.is_some() || opts.uv0_mode == Uv0Mode::Palette {
             eprintln!("warning: the model's own image textures are not used by --bake-maps or --palette-uv, which colour it from its material values");
         } else if opts.uv0_mode != Uv0Mode::Box || opts.box_uv_meters.is_some() {
             eprintln!("warning: the model's own image textures no longer line up, because --uv0-mode, --trim-sheet or --box-uv replaces the UVs they were made for");
-        }
-    }
-
-    if let (true, false, LoadedGameInput::Scene(scene)) = (lowpoly, allow_loose, &loaded) {
-        let loose = scene.loose_pieces();
-        if !loose.is_empty() {
-            loose.iter().for_each(|l| eprintln!("error: part '{}': {l}", l.part));
-            eprintln!("error: nothing written; fix these, or pass --allow-loose");
-            return ExitCode::from(1);
         }
     }
 
@@ -1250,6 +1253,7 @@ fn run_batch(args: &[String]) -> ExitCode {
     let mut emit_tscn = false;
     let mut emit_manifest = false;
     let mut run_qa = false;
+    let (mut lowpoly, mut allow_loose, mut ps1) = (false, false, false);
     let mut json_mode = false;
 
     let mut i = 0;
@@ -1295,6 +1299,9 @@ fn run_batch(args: &[String]) -> ExitCode {
             "--tscn" => emit_tscn = true,
             "--manifest" => emit_manifest = true,
             "--qa" => run_qa = true,
+            "--lowpoly" => lowpoly = true,
+            "--ps1" => ps1 = true,
+            "--allow-loose" => allow_loose = true,
             "--json" => json_mode = true,
             other if other.starts_with('-') => {
                 eprintln!("error: unknown option '{other}' for `batch`");
@@ -1332,6 +1339,13 @@ fn run_batch(args: &[String]) -> ExitCode {
     };
     inputs.sort();
     let mut tpl = CompileOptions::for_engine(engine, "asset");
+    if lowpoly {
+        tpl = tpl.lowpoly();
+        tpl.refuse_loose = !allow_loose;
+    }
+    if ps1 {
+        tpl = tpl.ps1();
+    }
     tpl.quantize = quantize;
     warn_godot_quantize(engine, quantize);
     tpl.bake_maps_res = bake_maps_res;
@@ -1370,6 +1384,11 @@ fn run_batch(args: &[String]) -> ExitCode {
             report.elapsed_ms,
             report.meshes_per_sec
         );
+        for item in &report.items {
+            if let Some(e) = &item.error {
+                eprintln!("error: {}: {e}", item.input);
+            }
+        }
     }
     if report.failed > 0 {
         ExitCode::from(1)
@@ -1454,6 +1473,7 @@ fn run_split(args: &[String]) -> ExitCode {
     let mut emit_tscn = false;
     let mut emit_manifest = false;
     let mut json_mode = false;
+    let (mut lowpoly, mut allow_loose, mut ps1) = (false, false, false);
 
     let mut i = 1;
     while i < args.len() {
@@ -1550,6 +1570,9 @@ fn run_split(args: &[String]) -> ExitCode {
             "--tscn" => emit_tscn = true,
             "--manifest" => emit_manifest = true,
             "--json" => json_mode = true,
+            "--lowpoly" => lowpoly = true,
+            "--ps1" => ps1 = true,
+            "--allow-loose" => allow_loose = true,
             other => {
                 eprintln!("error: unknown option '{other}' for `split`");
                 return ExitCode::from(2);
@@ -1580,6 +1603,16 @@ fn run_split(args: &[String]) -> ExitCode {
         tpl.pivot = p;
     }
     tpl.uv0_mode = uv0_mode;
+    if lowpoly {
+        tpl = tpl.lowpoly();
+        tpl.refuse_loose = !allow_loose;
+    }
+    if ps1 {
+        tpl = tpl.ps1();
+    }
+    if !scene.markers().is_empty() {
+        eprintln!("warning: marker(...) points belong to the whole scene, so the tiles do not have them");
+    }
     tpl.trim_sheet = trim_sheet;
     tpl.weighted_normals = weighted_normals;
     tpl.quantize = quantize;

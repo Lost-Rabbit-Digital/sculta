@@ -49,7 +49,9 @@ pub fn tools_list_json() -> Value {
                 "engine": { "type": "string", "enum": ["godot", "unity", "unreal", "threejs", "bevy"] },
                 "max_tris": { "type": "integer" },
                 "max_draw_calls": { "type": "integer" },
-                "require_grounded": { "type": "boolean" }
+                "require_grounded": { "type": "boolean" },
+                "lowpoly": { "type": "boolean", "description": "Judge the script as gamedev_compile writes it with lowpoly" },
+                "ps1": { "type": "boolean", "description": "Judge it for a PS1-style game: 1000 triangles unless max_tris, textures at most 256 px" }
             },
             "required": ["input"]
         }
@@ -112,6 +114,15 @@ pub fn tools_list_json() -> Value {
             "box_uv_meters",
             json!({ "type": "number", "description": "Replace every UV0 with a box projection of this many metres per tile (default: keep the model's UVs; 1.0 for faces without)" }),
         ),
+        (
+            "lowpoly",
+            json!({ "type": "boolean", "description": "For flat-coloured style(...) models: palette UVs, parts, drop_hidden, no tangents or UV1, metres. Refuses pieces that hang in the air" }),
+        ),
+        ("ps1", json!({ "type": "boolean", "description": "For PS1-style games: textures at most 256 px, 15-bit and unfiltered, no other maps, parts, no tangents or UV1, metres" })),
+        ("allow_loose", json!({ "type": "boolean", "description": "With lowpoly: compile even if a piece hangs in the air" })),
+        ("parts", json!({ "type": "boolean", "description": "One node per named part and inst() copy, at its pivot, so the game can move it" })),
+        ("drop_hidden", json!({ "type": "boolean", "description": "Leave out faces that nothing outside can see" })),
+        ("share_equal", json!({ "type": "boolean", "description": "Pieces of the same shape and material share one atlas patch (needs uv0_mode atlas)" })),
         ("generate_uv1", json!({ "type": "boolean" })),
         ("uv1_res", json!({ "type": "integer" })),
         ("generate_tangents", json!({ "type": "boolean" })),
@@ -228,6 +239,7 @@ fn parse_engine(args: &Value) -> crate::Result<GameEngine> {
 }
 
 fn call_tool(name: &str, args: &Value) -> std::result::Result<Value, String> {
+    let flag = |key: &str| args.get(key).and_then(Value::as_bool).unwrap_or(false);
     match name {
         "gamedev_presets" => {
             let presets: Vec<_> = GameEngine::ALL.iter().map(|e| e.preset()).collect();
@@ -240,6 +252,10 @@ fn call_tool(name: &str, args: &Value) -> std::result::Result<Value, String> {
                 .ok_or("missing required 'input'")?;
             let engine = parse_engine(args).map_err(|e| e.to_string())?;
             let mut opts = QaOptions::for_engine(engine);
+            if flag("ps1") {
+                opts = opts.ps1();
+            }
+            opts.lowpoly = flag("lowpoly");
             if let Some(v) = args.get("max_tris").and_then(Value::as_u64) {
                 opts.max_tris = v as usize;
             }
@@ -280,6 +296,17 @@ fn call_tool(name: &str, args: &Value) -> std::result::Result<Value, String> {
             if let Some(um) = args.get("uv0_mode").and_then(Value::as_str) {
                 opts.uv0_mode = Uv0Mode::from_str(um).map_err(|e| e.to_string())?;
             }
+            opts.separate_parts = flag("parts");
+            opts.drop_hidden = flag("drop_hidden");
+            opts.share_equal = flag("share_equal");
+            if flag("lowpoly") {
+                opts = opts.lowpoly();
+                opts.refuse_loose = !flag("allow_loose");
+            }
+            if flag("ps1") {
+                opts = opts.ps1();
+            }
+            opts.to_metres &= args.get("scale").is_none();
             if let Some(s) = args.get("box_uv_meters").and_then(Value::as_f64) {
                 opts.box_uv_meters = Some(s);
             }

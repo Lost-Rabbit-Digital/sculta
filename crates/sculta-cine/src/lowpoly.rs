@@ -25,7 +25,8 @@ pub enum Mood {
     Clay,
 }
 
-fn preset(mood: Mood) -> Value {
+/// The world, lights and finish of a mood.
+pub(crate) fn preset(mood: Mood) -> Value {
     let sun = |dir: [f32; 3], energy: f32, color: [f32; 3], shadow: bool| json!({"type": "sun", "dir": dir, "energy": energy, "color": color, "shadow": shadow});
     let (world, lights, post) = match mood {
         Mood::Day => (

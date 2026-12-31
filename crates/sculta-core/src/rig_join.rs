@@ -797,8 +797,10 @@ fn write_joined(json: &mut Value, bin: &mut Vec<u8>, name: &str, opts: &GameRead
         let view = push(json, "bufferViews", json!({"buffer": 0, "byteOffset": bin.len(), "byteLength": png.len()}));
         bin.extend_from_slice(&png);
         let image = push(json, "images", json!({"name": label, "bufferView": view, "mimeType": "image/png"}));
-        // Trilinear filtering, clamped at the border.
-        let sampler = push(json, "samplers", json!({"magFilter": 9729, "minFilter": 9987, "wrapS": 33071, "wrapT": 33071}));
+        // Trilinear filtering, clamped at the border. Pictures that were all drawn unfiltered stay so.
+        let hard = !m.images.is_empty() && m.images.iter().all(|i| i.nearest);
+        let [mag, min] = if hard { [9728, 9984] } else { [9729, 9987] };
+        let sampler = push(json, "samplers", json!({"magFilter": mag, "minFilter": min, "wrapS": 33071, "wrapT": 33071}));
         push(json, "textures", json!({"source": image, "sampler": sampler}))
     };
     let color = texture(json, bin, &format!("{name}_color"), color);

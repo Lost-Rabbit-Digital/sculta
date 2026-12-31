@@ -7,9 +7,11 @@
 
 use crate::bvh::TriBvh;
 use crate::engine::GameEngine;
+use crate::pack_glb::make_local;
 use crate::qem_policy::{extract_live_qem_features, score_qem_multiplier, QemMeshState};
 use crate::vcache::{analyze_vertex_cache, optimize_vertex_cache};
 use crate::{GameError, Result};
+use sculta_core::instancing::Trs;
 use sculta_core::invariants::MeshInvariants;
 use sculta_core::math::Vec3;
 use sculta_core::PolyMesh;
@@ -17,6 +19,7 @@ use serde::{Deserialize, Serialize};
 use smallvec::smallvec;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BinaryHeap, HashMap, HashSet};
+use std::ops::Range;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LodOptions {
@@ -874,5 +877,59 @@ pub fn generate_lod_chain(
         });
     }
 
+    Ok(levels)
+}
+
+/// A part of a merged mesh: its faces, where it stands, and the earlier part it is a copy of.
+pub(crate) type LodPiece = (Range<usize>, Trs, Option<usize>);
+
+/// [`generate_lod_chain`] for a mesh whose parts stay apart: each part is reduced by itself. Every
+/// level comes with the faces of each part in it, and its summary describes the whole model.
+pub(crate) fn generate_part_lod_chain(
+    asset_name: &str,
+    mesh: &PolyMesh,
+    pieces: &[LodPiece],
+    opts: &LodOptions,
+) -> Result<Vec<(LodLevel, Vec<Range<usize>>)>> {
+    // Relative to where each part stands, so that copies stay equal to the last bit.
+    let mut chains: Vec<Vec<PolyMesh>> = Vec::with_capacity(pieces.len());
+    for (faces, trs, same_as) in pieces {
+        let chain = if let Some(first) = same_as {
+            chains[*first].clone()
+        } else {
+            let mut part = mesh.clone();
+            part.faces = mesh.faces[faces.clone()].to_vec();
+            part.compact_unused_verts();
+            make_local(&mut part, trs);
+            generate_lod_chain(asset_name, &part, opts)?.into_iter().map(|level| level.mesh).collect()
+        };
+        chains.push(chain);
+    }
+
+    let lod0_vol = MeshInvariants::compute(mesh).volume.abs();
+    let lod0_diag = mesh.aabb().size().len().max(1e-5);
+    let ref_bvh = TriBvh::from_polymesh(mesh);
+    let mut levels = Vec::with_capacity(1 + opts.ratios.len());
+    for (level, ratio) in std::iter::once(1.0).chain(opts.ratios.iter().copied()).enumerate() {
+        let mut whole = mesh.clone();
+        let mut ranges: Vec<Range<usize>> = pieces.iter().map(|p| p.0.clone()).collect();
+        if level > 0 {
+            whole.verts.clear();
+            whole.faces.clear();
+            for ((chain, (_, trs, _)), range) in chains.iter().zip(pieces).zip(&mut ranges) {
+                let (first_vert, first_face) = (whole.verts.len(), whole.faces.len());
+                let part = trs.transform_mesh(&chain[level]);
+                whole.verts.extend(part.verts);
+                whole.faces.extend(part.faces.into_iter().map(|mut f| {
+                    f.verts.iter_mut().for_each(|v| *v += first_vert);
+                    f
+                }));
+                *range = first_face..whole.faces.len();
+            }
+        }
+        let name = opts.engine.format_lod_name(asset_name, level);
+        let summary = summarize_lod(level, name, ratio, &whole, &ref_bvh, lod0_vol, lod0_diag);
+        levels.push((LodLevel { summary, mesh: whole }, ranges));
+    }
     Ok(levels)
 }
