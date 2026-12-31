@@ -495,4 +495,19 @@ What is worth knowing before building one:
 - **Draft budget.** 960x540, `samples` 8 (10 on skin close-up), `bounces` 4-6, `cache` and `denoise`
   on: 6-8 s per room frame, 10-14 s per eye close-up or scanner-bore frame on 12 threads; hair at 80 000
   strands is enough at this size. Hair strands at low samples carry a soft halo; `denoise` smears it
-  rather than removing it, so spend extra samples there first.
+  rather than removing it, so spend extra samples there first. 1280x720 / 12 samples is 15-20 s per
+  frame; 1920x1080 / 12 samples is 30-38 s per frame (a 22 s film is ~4 h on 12 threads).
+- **Seating a person, and making the chair read.** A seated person is placed by the group's z: the
+  loader grounds the feet, so the pelvis sits about 0.55 m above the group z — set z = seat top − 0.55
+  (0.06 m error reads as floating). A chair glb in `models` needs an explicit `"group": "chair"` or it
+  is drawn at the origin. From a camera behind the sitter a chair only reads if its back is wider and
+  taller than the torso (the first one was hidden behind him); a rolling chair needs the one-piece
+  padded back plus armrests and the 5-star castor base visible either side of the legs.
+- **Sound: avoid pure tones.** Sine sweeps, harmonic "knocks", square-wave buzz and ghostly wails read
+  as cartoon/robot. Build beds from filtered noise (ballast hum + airflow), events from short noise
+  bursts with a low thump (solenoid clunk, gradient clatter, key clicks) and give each hit a random
+  centre/gain; keep any sine only as a very low heartbeat or an ear-pressure tone at -35 dB.
+- **What reads as "blurry".** Heavy post grain (0.020 at 1.5 px) plus a 4 MB upload encode eats the
+  detail; `grain` 0.010 / `grain_size` 1.2, `chromatic` 0.8, and wide-shot apertures of 0.012-0.016
+  with focus on the subject's plane sharpen it more than extra samples do. Judge sharpness on a full
+  1080p frame and the encoded upload copy, not a 480p swatch.
