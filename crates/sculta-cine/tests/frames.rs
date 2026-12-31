@@ -1029,6 +1029,11 @@ fn textures_folder_emissive_map_is_opt_in_glows_and_changes_frame_keys() {
     assert!(green[1] > 200 && green[0] < 20, "glows with no baseColor map: {green:?}");
     let (dim, _) = frame(&lit(r#", "emissive": true"#, r#""emissive_strength": 0.25"#));
     assert!(dim[1] > 60 && dim[1] < 180, "the shot's strength scales the map: {dim:?}");
+    let keyed = lit(r#", "emissive": true"#, r#""emissive_strength": [[1, 0.25], [2, 1]]"#);
+    assert_eq!(frame(&keyed).0, dim, "a keyed strength is the one of its frame");
+    let scene = sculta_cine::load_scene(&keyed, &dir).expect("the shot loads");
+    let keys = [1, 2].map(|f| sculta_cine::Renderer::bare(&keyed, &scene).frame_key(f));
+    assert_ne!(keys[0], keys[1], "--changed sees a glow that changes");
     let (red, _) = frame(&lit(r#", "emissive": true"#, r#""emissive": [1, 0, 0]"#));
     assert!(red[0] > 200 && red[1] < 20, "a shot emissive replaces the map: {red:?}");
     std::fs::write(&image, solid_png([0, 0, 255])).expect("repaint");

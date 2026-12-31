@@ -20,8 +20,6 @@ use std::f32::consts::{PI, TAU};
 use std::sync::OnceLock;
 use std::time::Instant;
 
-/// Poses that moving parts are traced in over the shutter.
-const POSES: usize = 8;
 /// Camera positions over the shutter.
 const VIEWS: usize = 32;
 /// Glass smoother than this is clear: light aimed at a lamp goes through it.
@@ -616,7 +614,7 @@ impl<'a> World<'a> {
         let at = |k: usize, n: usize| time + shot.shutter * ((k as f32 + 0.5) / n as f32 - 0.5);
         let mut subs = vec![r.sub_frame(f, f as f32, time, [0.0; 2], &look)];
         if shot.shutter > 0.0 {
-            let poses: Vec<Sub> = (0..POSES).map(|k| r.sub_frame(f, f as f32, at(k, POSES), [0.0; 2], &look)).collect();
+            let poses: Vec<Sub> = (0..set.poses).map(|k| r.sub_frame(f, f as f32, at(k, set.poses), [0.0; 2], &look)).collect();
             let watching = scene.eyes.iter().any(|e| e.look.target.is_some());
             let still = !watching && poses.iter().all(|s| s.bent.is_none() && s.xf.iter().zip(&subs[0].xf).all(|(a, b)| a.rot == b.rot && a.t == b.t && a.scale == b.scale));
             if !still {
@@ -629,7 +627,7 @@ impl<'a> World<'a> {
             loop {
                 let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 let Some(s) = subs.get(i) else { return out };
-                let when = if subs.len() > 1 { at(i, POSES) } else { time };
+                let when = if subs.len() > 1 { at(i, subs.len()) } else { time };
                 out.push((i, (Bvh::new(&triangles(r, &look, s)), Extras::new(r, &look, s, when))));
             }
         };
@@ -722,7 +720,7 @@ impl<'a> World<'a> {
                 return None;
             }
             let view = seen_from(p, 64.0);
-            let light = self.r.emission(&view, &self.subs[s], pi as usize, ti as usize, bary);
+            let light = self.r.emission(&view, &self.subs[s], &self.look, pi as usize, ti as usize, bary);
             return Some(Aim { d, light: scale(light, 1.0 / density), density, far: far * 0.9999, ghost: false });
         }
         let (d, density) = match &self.glow {
@@ -961,7 +959,7 @@ impl<'a> World<'a> {
             if m.emissive != [0.0; 3] && (!inside || m.double_sided) {
                 let far = len(sub(p, w.from));
                 let k = self.weigh(w, self.glow_density(h.tri.part, h.tri.tri, cross_n, w.d, far));
-                let e = self.r.emission(&from, &self.subs[s], pi, ti, h.b);
+                let e = self.r.emission(&from, &self.subs[s], &self.look, pi, ti, h.b);
                 w.add(scale(e, k), clamp);
             }
             // The last stretch only collects light it runs into, the other half of having aimed.
@@ -1494,9 +1492,10 @@ fn glowing(r: &Renderer, look: &Look, s: &Sub) -> Glowing {
         }
         for (ti, &mi) in part.tri_mat.iter().enumerate() {
             let m = &r.scene.mats[mi as usize];
-            if sum(m.emissive) > 0.0 && m.alpha > 1e-4 {
+            let glow = look.glow[mi as usize] * sum(m.emissive);
+            if glow > 0.0 && m.alpha > 1e-4 {
                 let [_, e1, e2] = corners(r, s, pi, ti);
-                let power = f64::from(sum(m.emissive) * len(cross(e1, e2)));
+                let power = f64::from(glow * len(cross(e1, e2)));
                 if power > 0.0 {
                     tris.push((pi as u32, ti as u32, power));
                 }

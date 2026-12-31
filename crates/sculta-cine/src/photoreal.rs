@@ -20,6 +20,9 @@ pub struct Photoreal {
     pub denoise: bool,
     /// Most light one path may bring by way of a bounce, against stray bright pixels; 0 is no limit.
     pub clamp: f32,
+    /// Poses that moving parts are traced in over the shutter. Hair and skin are set up again for
+    /// each, so fewer make a frame quicker; more keep a fast swing from showing as steps.
+    pub poses: usize,
     /// Picks another noise pattern.
     pub seed: u32,
     /// Air that light scatters in: shafts of sunlight.
@@ -38,7 +41,7 @@ pub struct Photoreal {
 
 impl Default for Photoreal {
     fn default() -> Self {
-        Photoreal { samples: 64, bounces: 8, cache: true, denoise: true, clamp: 10.0, seed: 0, haze: None, portals: Vec::new(), humans: Vec::new(), hair: Vec::new(), eyes: Vec::new(), skin: Default::default() }
+        Photoreal { samples: 64, bounces: 8, cache: true, denoise: true, clamp: 10.0, poses: 8, seed: 0, haze: None, portals: Vec::new(), humans: Vec::new(), hair: Vec::new(), eyes: Vec::new(), skin: Default::default() }
     }
 }
 
@@ -85,6 +88,9 @@ pub(crate) fn set_up(shot: &mut Shot) -> Result<(), String> {
     let set = shot.photoreal.clone().unwrap_or_default();
     if !(1..=65536).contains(&set.samples) || !(0..=64).contains(&set.bounces) {
         return Err("photoreal.samples must be in 1..=65536 and photoreal.bounces in 0..=64".into());
+    }
+    if !(2..=64).contains(&set.poses) {
+        return Err("photoreal.poses must be in 2..=64".into());
     }
     if set.clamp < 0.0 {
         return Err("photoreal.clamp must be 0 or more".into());

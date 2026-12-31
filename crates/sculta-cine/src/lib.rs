@@ -644,15 +644,17 @@ fn load_scene_as(shot: &Shot, root: &Path, at_rest: bool) -> Result<Scene, Strin
             }
             mat.transmission = o.transmission.unwrap_or(mat.transmission);
             mat.ior = o.ior.unwrap_or(mat.ior);
-            // An image of glowing spots shows without a colour being set for it.
-            if mat.emissive == [0.0; 3] && mat.tiles.iter().any(|t| t.1.glow.is_some()) {
-                mat.emissive = [o.emissive_strength.unwrap_or(1.0); 3];
-            }
+            // Of a keyed strength this is the most; `Look::glow` has the share of it at each frame.
+            let strength = o.emissive_strength.as_ref().map(shot::Scalar::peak);
             if let Some(e) = o.emissive {
-                mat.emissive = scale(e, o.emissive_strength.unwrap_or(1.0));
+                mat.emissive = scale(e, strength.unwrap_or(1.0));
                 mat.emissive_map = None;
-            } else if let Some(s) = o.emissive_strength.filter(|_| from_folder.contains(&mi)) {
-                mat.emissive = [s; 3];
+            } else if mat.emissive == [0.0; 3] && mat.tiles.iter().any(|t| t.1.glow.is_some()) {
+                // An image of glowing spots shows without a colour being set for it.
+                mat.emissive = [strength.unwrap_or(1.0); 3];
+            } else if let Some(s) = strength {
+                let own = mat.emissive_strength;
+                mat.emissive = if from_folder.contains(&mi) { [s; 3] } else { scale(mat.emissive, if own > 0.0 { s / own } else { 0.0 }) };
             }
         }
     }
@@ -943,6 +945,8 @@ pub struct Look {
     pub alpha: Vec<f32>,
     /// Per material: linear base colour.
     pub base: Vec<V3>,
+    /// Per material: how much of its emissive colour is on, below 1 only with a keyed strength.
+    pub glow: Vec<f32>,
     /// Multiplies the sky.
     pub tint: V3,
     pub ambient: V3,
@@ -1191,6 +1195,15 @@ impl<'a> Renderer<'a> {
                 _ => m.base,
             })
             .collect();
+        let glow = self
+            .scene
+            .mats
+            .iter()
+            .map(|m| match shot.materials.get(&m.name).and_then(|o| o.emissive_strength.as_ref()) {
+                Some(s) if s.is_keyed() && s.peak() > 0.0 => s.at(f) / s.peak(),
+                _ => 1.0,
+            })
+            .collect();
         let f0 = shot.frames[0] as f32;
         let world = shot.world.as_ref();
         let tint = match world.and_then(|w| w.color.as_ref()) {
@@ -1205,7 +1218,7 @@ impl<'a> Renderer<'a> {
             None => math::mul(self.scene.sky.ambient, tint),
         };
         let fog = shot.fog.as_ref().map(|g| atmos::FrameFog::new(g, f));
-        Look { alpha, base, tint, ambient, exposure: shot.post.exposure.at(f), now: f, fog }
+        Look { alpha, base, glow, tint, ambient, exposure: shot.post.exposure.at(f), now: f, fog }
     }
 
     fn part_xforms(&self, f: f32) -> Vec<Xform> {
@@ -1783,9 +1796,10 @@ impl<'a> Renderer<'a> {
                     Some(c) => (light::ambient_on(&surf, sky_ambient), light::Direct::mix(c, [b[0], b[1], b[2]]).on(&surf)),
                     None => light::shade(&surf, p, n, v, lights, sky_ambient),
                 };
+                let own = scale(m.emissive, look.glow[mi]);
                 let glow = match &m.emissive_map {
-                    Some(em) => math::mul(m.emissive, self.texel(&em.0, mix_uv(uvs, tb), 0.0)),
-                    None => m.emissive,
+                    Some(em) => math::mul(own, self.texel(&em.0, mix_uv(uvs, tb), 0.0)),
+                    None => own,
                 };
                 let mut col = add(add(amb, direct), glow);
                 if let Some(fog) = &look.fog {
@@ -2063,11 +2077,12 @@ impl<'a> Renderer<'a> {
 
     /// Light a spot gives off itself: the material's emissive colour, times its
     /// emissive image where it has one.
-    fn emission(&self, view: &View, s: &Sub, pi: usize, ti: usize, [b1, b2]: [f32; 2]) -> V3 {
+    fn emission(&self, view: &View, s: &Sub, look: &Look, pi: usize, ti: usize, [b1, b2]: [f32; 2]) -> V3 {
         let (part, xp) = (s.part(self.scene, pi), &s.xf[pi]);
-        let m = &self.scene.mats[part.tri_mat[ti] as usize];
+        let mi = part.tri_mat[ti] as usize;
+        let m = &self.scene.mats[mi];
         let k = 3 * ti;
-        let mut glow = m.emissive;
+        let mut glow = scale(m.emissive, look.glow[mi]);
         if glow != [0.0; 3] && m.tiles.iter().any(|t| t.1.glow.is_some()) {
             let w = [1.0 - b1 - b2, b1, b2];
             let mix = |v: &[V3]| add(add(scale(v[k], w[0]), scale(v[k + 1], w[1])), scale(v[k + 2], w[2]));
@@ -2186,7 +2201,7 @@ impl<'a> Renderer<'a> {
                 }
                 None => add(ambient, direct),
             };
-            let col = add(lit, self.emission(view, s, pi, ti, textured_at));
+            let col = add(lit, self.emission(view, s, look, pi, ti, textured_at));
             t.hdr[i] = match &look.fog {
                 Some(fog) => {
                     // Distance along the ray to the surface.

@@ -75,19 +75,23 @@ pub struct Eye {
     pub part: usize,
     centre: V3,
     forward: V3,
-    /// One of its triangles, by which its turns are followed.
+    /// Its largest triangle, by which its turns are followed, and where that is among the corners.
     held: [V3; 3],
+    at: usize,
     pub look: Look,
 }
 
 impl Eye {
     pub(crate) fn new(part: usize, on: &crate::Part, look: &Look, centre: V3) -> Eye {
-        Eye { part, centre, forward: norm(look.forward), held: [on.pos[0], on.pos[1], on.pos[2]], look: look.clone() }
+        // Not simply the first: at the pole of a ball that is often a sliver, which faces nowhere.
+        let area = |k: usize| len(cross(sub(on.pos[k + 1], on.pos[k]), sub(on.pos[k + 2], on.pos[k])));
+        let at = (0..on.pos.len() / 3).map(|t| 3 * t).max_by(|&a, &b| area(a).total_cmp(&area(b))).unwrap_or(0);
+        Eye { part, centre, forward: norm(look.forward), held: [on.pos[at], on.pos[at + 1], on.pos[at + 2]], at, look: look.clone() }
     }
 
     /// The eye in the world at frame time `time`, with its part posed as `now` and moved by `xf`.
     pub(crate) fn placed(&self, now: &crate::Part, xf: &Xform, time: f32) -> Ball {
-        let turn = crate::strands::carry(&self.held, &[now.pos[0], now.pos[1], now.pos[2]]);
+        let turn = crate::strands::carry(&self.held, &[now.pos[self.at], now.pos[self.at + 1], now.pos[self.at + 2]]);
         let centre = xf.point(turn.point(self.centre));
         let up = xf.dir(turn.dir([0.0, 0.0, 1.0]));
         let fwd = match &self.look.target {
@@ -285,5 +289,18 @@ mod tests {
         // Seen from the side, what lies under the middle of the cornea is off the middle of the iris.
         let slant = at(0.3).spot([0.0, -0.012, 0.0], norm([1.0, 1.0, 0.0]));
         assert!(!dark(&slant), "{:?}", slant.base);
+    }
+
+    #[test]
+    fn an_eye_that_starts_with_a_sliver_still_turns_with_its_part() {
+        let (mut pos, _, _) = crate::human::ball([0.0; 3], 0.012);
+        // Two corners in one place, as at the pole of many modelled balls.
+        pos.splice(0..0, [[0.0, 0.0, 0.012], [0.0, 0.0, 0.012], [0.001, 0.0, 0.0119]]);
+        let turned = |p: &V3| [-p[1], p[0], p[2]];
+        let was = crate::Part { pos: pos.clone(), ..Default::default() };
+        let now = crate::Part { pos: pos.iter().map(turned).collect(), ..Default::default() };
+        let ball = Eye::new(0, &was, &Look::default(), [0.0; 3]).placed(&now, &Xform::IDENTITY, 1.0);
+        // It looked down -Y, so a quarter turn has it look down +X.
+        assert!(dot(ball.fwd, [1.0, 0.0, 0.0]) > 0.999, "{:?}", ball.fwd);
     }
 }

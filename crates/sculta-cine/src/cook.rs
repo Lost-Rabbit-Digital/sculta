@@ -242,7 +242,7 @@ impl<'a> Baker<'a> {
             alpha,
             orm: [surf.ao, surf.roughness, surf.metallic],
             normal: norm([dot(n, t), dot(n, b), dot(n, smooth).max(0.05)]),
-            glow: self.draw.emission(&view, &self.sub, pi, ti, bary),
+            glow: self.draw.emission(&view, &self.sub, &self.look, pi, ti, bary),
         }
     }
 }
