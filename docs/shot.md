@@ -482,6 +482,10 @@ tools/makehuman/fetch.sh examples/stair_portrait/makehuman
 sculta shot examples/stair_portrait/shot.json -o portrait_%04d.png
 ```
 
+A complete draft film in this style (four shots, two people, an interior set, photo textures, keyed eyes,
+title and edit) is the Lost Rabbit Digital sample `all_in_her_head_photoreal` in
+`lrd_godot_consulting/marketplace/samples/`; its README lists the lighting and timing numbers that worked.
+
 What gives light:
 
 - **Sky**: `world.daylight`, a `.hdr` picture, or a plain colour. `world.ambient` is ignored, as real bounces take its place. `ao` still darkens contacts, on top of the traced light.

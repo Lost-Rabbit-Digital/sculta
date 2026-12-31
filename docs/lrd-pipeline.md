@@ -453,3 +453,61 @@ undone by `rollback`.
   close. Scattered-prop parts (spikes, banners) trigger it on purpose; for a single object it means a piece misses its mount.
 - **Game units.** Games read glTF as metres. `sculta-gamedev compile --height 1.8` fits a model's Z height, or
   `--scale 0.1` multiplies it; sockets scale with the model (in the `.glb`, the `--tscn` and the `--manifest`), and the `.glb`'s binary chunk is padded to 4 bytes. The MCP `compile` tool takes `scale` and `height` too.
+
+## Photoreal films (people, hair, skin, eyes)
+
+The worked example is the client sample `all_in_her_head_photoreal` in
+`D:/GitHub/lrd_godot_consulting/marketplace/samples/` (22 s, four shots, 960x540 draft, ~65 minutes of
+rendering on 12 threads). It is the place to look for a complete shot file: `sets.py` builds the rooms
+with named materials, `film.py` lays photo textures and builds the `photoreal` block (people, skin, gaze,
+lights, camera), `edit.py` handles title, cuts and the two cross-dissolves. The format itself is in
+[shot.md](shot.md#photoreal-style); `examples/stair_portrait` is the minimal still-portrait example.
+
+What is worth knowing before building one:
+
+- **MakeHuman assets.** `tools/makehuman/fetch.sh FOLDER` fetches the CC0 mesh, shapes, rigs, skins,
+  clothes and hair (~423 MB). Until 2026-12-30 its `mktemp -d` path broke native git/curl on Windows
+  (MSYS `/tmp/...`); it now creates a relative temp folder beside the working directory and uses a
+  `--no-cone` sparse checkout. On this machine the files live in `E:/devtools/makehuman`, and the sample's
+  `make_clothes.py` adds `lrd_gown` (hospital cotton, pale blue print) and `lrd_coat` (white coat from
+  MakeHuman's suit, trousers left dark) beside MakeHuman's own clothes. A clothes folder is a copy of a
+  stock one with the texture repainted and the names inside `.mhclo`/`.mhmat` changed to match the folder.
+- **Bone axes of `default.mhskel`** (`pose` in degrees; unknown names fail the load): sitting is
+  `upperleg01.L/R` X -84, `lowerleg01.L/R` X +80; arms rest on the lap with `upperarm01.L` Z -55 /
+  `upperarm01.R` Z +55. X on `upperarm01` lifts the arm sideways, Z swings it forward; hand bones are
+  `wrist.L/R` and the finger chains `fingerN-M.L/R`. Head yaw is Z (positive turns the person to their
+  left), pitch is X. `arms`/`legs` in the human record set how far limbs hang out.
+- **Standing on the ground.** The loader lowers the whole person so their lowest corner is z = 0
+  (clothes included). In a seated pose the feet are the lowest point, so place a group by its z until
+  the seat height matches the table or chair; do not guess from standing height.
+- **Acting in a still body.** `eyes.target` is a world point and may be keyed, and so may `pupil`; a body
+  holds one pose and one set of `targets` for the whole shot. Facial expression targets live under
+  `expression/units/<ancestry>/...` (`eye-left-closure`, `eye-left-opened-up`, `eyebrows-left-inner-up`,
+  `nose-compression`, `mouth-compression`). To change expression or head turn mid-shot, render the two
+  static states from the same shot file with identical camera/lights and cross-dissolve them in the edit.
+- **Photo textures on sets.** `materials.NAME.tiles` takes `from: "textures/<ambientCG set>"`. Tints are
+  linear and multiply the photo's albedo: several ambientCG sets are dark (Plastic006 ~ 0.03, Leather026
+  ~ 0.10) so check the mean and use a tint above 1 or a lighter set. Tiles project in world space, so a
+  curved scanner bore needs a tile whose scale matches its radius to avoid visible stretching.
+- **Light in watts.** Raster lights tuned in the hundreds translate to tens to ~150 W for room spots at
+  1-3 m, plus `emissive_strength` 7-14 on fluorescent panels and light strips. Set `post.exposure` around
+  0.9-1.0 for a lit room, 0.35-0.45 for a dark enclosure whose only light is a strip and a window.
+- **Draft budget.** 960x540, `samples` 8 (10 on skin close-up), `bounces` 4-6, `cache` and `denoise`
+  on: 6-8 s per room frame, 10-14 s per eye close-up or scanner-bore frame on 12 threads; hair at 80 000
+  strands is enough at this size. Hair strands at low samples carry a soft halo; `denoise` smears it
+  rather than removing it, so spend extra samples there first. 1280x720 / 12 samples is 15-20 s per
+  frame; 1920x1080 / 12 samples is 30-38 s per frame (a 22 s film is ~4 h on 12 threads).
+- **Seating a person, and making the chair read.** A seated person is placed by the group's z: the
+  loader grounds the feet, so the pelvis sits about 0.55 m above the group z — set z = seat top − 0.55
+  (0.06 m error reads as floating). A chair glb in `models` needs an explicit `"group": "chair"` or it
+  is drawn at the origin. From a camera behind the sitter a chair only reads if its back is wider and
+  taller than the torso (the first one was hidden behind him); a rolling chair needs the one-piece
+  padded back plus armrests and the 5-star castor base visible either side of the legs.
+- **Sound: avoid pure tones.** Sine sweeps, harmonic "knocks", square-wave buzz and ghostly wails read
+  as cartoon/robot. Build beds from filtered noise (ballast hum + airflow), events from short noise
+  bursts with a low thump (solenoid clunk, gradient clatter, key clicks) and give each hit a random
+  centre/gain; keep any sine only as a very low heartbeat or an ear-pressure tone at -35 dB.
+- **What reads as "blurry".** Heavy post grain (0.020 at 1.5 px) plus a 4 MB upload encode eats the
+  detail; `grain` 0.010 / `grain_size` 1.2, `chromatic` 0.8, and wide-shot apertures of 0.012-0.016
+  with focus on the subject's plane sharpen it more than extra samples do. Judge sharpness on a full
+  1080p frame and the encoded upload copy, not a 480p swatch.
