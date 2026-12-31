@@ -256,11 +256,23 @@ slide = kit([...]) | pivot((0, 8.5, 11.9))
 - **One palette** (`--palette-uv`): all colours in one 64 x 64 image and one material. Glow goes into a second image, and
   the shading into vertex colours (`COLOR_0`), which the engine's material must multiply in.
 - **Parts kept apart** (`--parts`): one node per named part, placed at its pivot, so the game can turn or slide it. Each is
-  a draw call. Not together with `--lods` or `--quantize`.
+  a draw call. Every `inst(...)` copy is a node too; copies share one mesh unless shading is baked into it. With `--lods 0.5,0.25`
+  a part's node holds `slide_LOD0`, `slide_LOD1`, ..., so the game still moves one node, and `--tscn` sets the distances
+  they switch at. Not together with `--quantize`.
+- **Markers kept**: `marker("spawn", at=, rot=)` becomes an empty node of that name.
 - **Hidden faces left out** (`--drop-hidden`): faces that lie wholly inside one other piece. Each moving part is looked at on its own, so what
   it uncovers is there. The model is no longer closed, so use it for the game file only; colliders are made before.
 - **No tangents or lightmap UVs**, which flat colours do not need.
 - **Metres**, whatever `units()` the script uses. Without `--lowpoly` or `--scale`, `compile` writes the script's own numbers
   and warns.
+
+`batch` and `split` take `--lowpoly` as well, and `gamedev_compile` over MCP takes `"lowpoly": true`. `split` writes one tile per part
+and one for each copied piece, without the markers. Copies are not looked at when `compile` searches for loose pieces.
+
+`sculta-gamedev check x.sculta --lowpoly` judges a script as `compile --lowpoly` writes it: one draw call per part, sizes in metres.
+
+People and animals have a skeleton, which `compile` drops. Export them with
+`sculta eval --rigged --game-ready --out man.glb man.sculta`: one mesh, one material and one colour image, where plain
+`--rigged` keeps a material per colour.
 
 Triangle budgets in a style count the model as built, before hidden faces go.

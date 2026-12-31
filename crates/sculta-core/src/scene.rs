@@ -2224,6 +2224,11 @@ impl Scene {
         Ok(count)
     }
 
+    /// Every `inst(...)` set by name, with its copies in order.
+    pub fn instance_sets(&self) -> impl Iterator<Item = (&str, &[SceneInstance])> {
+        self.instances.iter().map(|(name, copies)| (name.as_str(), copies.as_slice()))
+    }
+
     /// Total number of lightweight scene instances currently registered across all instance sets.
     pub fn total_instance_count(&self) -> usize {
         self.instances.values().map(Vec::len).sum()

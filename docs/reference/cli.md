@@ -302,6 +302,14 @@ sculta shot shot.json --cook game/   # the models with their shot materials bake
 - With `--parts` (or `--lowpoly`), each named part is judged on its own, so a part that moves does not lose faces because another part covers them.
 - The JSON report field `hidden_faces` counts the faces dropped (text output shows `hidden=N` when the flag is on). A box inside a box drops 6 faces, which is 12 triangles.
 
+## sculta-gamedev `--lowpoly` and `--ps1`
+
+Both are presets for `compile`, `batch`, `split` and `check`. See [low-poly models in a game](../lowpoly.md#in-a-game) and [PS1 models](../shot.md#models-and-game-files-for-this-look).
+
+- Both convert the script's `units(...)` to metres; `--scale` or `--height` on `compile` wins over that.
+- With `--lowpoly`, a piece that nothing holds is an error and nothing is written; `--allow-loose` lets it through.
+- `check` always reports a script's sizes in metres, and counts `inst(...)` copies.
+
 ## Exit codes
 
 | Code | Meaning |

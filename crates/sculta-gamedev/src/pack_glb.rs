@@ -21,7 +21,7 @@ use crate::collider::{
 };
 use crate::engine::{GameEngine, PivotMode, SocketSpec};
 use crate::equal_pieces::{find_equal_pieces, share_equal_atlas};
-use crate::lod::{generate_lod_chain, LodOptions, LodSummary};
+use crate::lod::{generate_lod_chain, generate_part_lod_chain, LodLevel, LodOptions, LodSummary};
 use crate::materials::{
     build_palette_uv_atlas, MaterialVariant, PaletteAtlas, PaletteAtlasSummary,
 };
@@ -35,12 +35,16 @@ use crate::uvs::{
 use crate::vcache::{analyze_vertex_cache, build_vertex_fetch_remap, optimize_vertex_cache};
 use crate::vcolor::{bake_vertex_colors, srgb_to_linear_f32, BakeOptions};
 use crate::{GameError, Result};
+use sculta_core::instancing::Trs;
 use sculta_core::math::Vec3;
 use sculta_core::mesh::{Texture, TextureAlpha};
+use sculta_core::scene::SceneMarker;
 use sculta_core::{Material, PolyMesh, Scene};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
+use std::borrow::Cow;
 use std::collections::HashMap;
+use std::sync::Arc;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CompileOptions {
@@ -106,9 +110,18 @@ pub struct CompileOptions {
     /// Optional `KHR_materials_variants` themes (e.g. `Desert`, `Arctic`) packed into one `.glb`.
     pub variants: Vec<MaterialVariant>,
     /// Give each named part of a scene its own node, at the part's own pivot, so the game can move it.
-    /// Not together with LODs or quantization.
+    /// With LODs, that node holds one child per level. Not together with quantization.
     #[serde(default)]
     pub separate_parts: bool,
+    /// Turn a scene's own unit (`units("cm")`) into metres. `scale` and `target_height` win over it.
+    #[serde(default)]
+    pub to_metres: bool,
+    /// Fail if a low-poly piece of a scene hangs in the air or holds on by a corner.
+    #[serde(default)]
+    pub refuse_loose: bool,
+    /// Small unfiltered 15-bit textures and no other maps, for games with a PS1 look.
+    #[serde(default)]
+    pub ps1_textures: bool,
     /// Leave out faces that nothing outside can see. With `separate_parts`, each part is looked at
     /// on its own, so what a moving part uncovers is there.
     #[serde(default)]
@@ -159,13 +172,16 @@ impl CompileOptions {
             trim_sheet: None,
             variants: Vec::new(),
             separate_parts: false,
+            to_metres: false,
+            refuse_loose: false,
+            ps1_textures: false,
             drop_hidden: false,
             share_equal: false,
         }
     }
 
-    /// For flat-coloured low-poly models: one palette image, parts kept apart, hidden faces left
-    /// out, and none of the data that only image textures and baked light need.
+    /// For flat-coloured low-poly models: metres, one palette image, parts kept apart, hidden faces
+    /// left out, and none of the data that only image textures and baked light need.
     #[must_use]
     pub fn lowpoly(mut self) -> Self {
         self.uv0_mode = Uv0Mode::Palette;
@@ -173,7 +189,25 @@ impl CompileOptions {
         self.generate_uv1 = false;
         self.drop_hidden = true;
         self.separate_parts = true;
+        self.to_metres = true;
         self
+    }
+
+    /// For games drawn like the first PlayStation: small unfiltered 15-bit textures, no normal or
+    /// roughness maps, parts kept apart, metres, and no tangents or lightmap UVs.
+    #[must_use]
+    pub fn ps1(mut self) -> Self {
+        self.ps1_textures = true;
+        self.generate_tangents = false;
+        self.generate_uv1 = false;
+        self.separate_parts = true;
+        self.to_metres = true;
+        self
+    }
+
+    /// Whether every part is written as one draw call, coloured from one palette image.
+    pub(crate) fn is_lowpoly(&self) -> bool {
+        self.uv0_mode == Uv0Mode::Palette && self.separate_parts
     }
 }
 
@@ -214,6 +248,9 @@ pub struct CompileReport {
     pub lods: Vec<LodSummary>,
     pub collider_report: Option<ColliderReport>,
     pub socket_names: Vec<String>,
+    /// Nodes made from the script's `marker(...)` points, under their own names.
+    #[serde(default)]
+    pub marker_names: Vec<String>,
     pub node_names: Vec<String>,
     /// The parts that have their own node, if asked for.
     #[serde(default)]
@@ -239,7 +276,20 @@ pub struct PartSummary {
 struct PartRange {
     name: String,
     faces: std::ops::Range<usize>,
-    pivot: Vec3,
+    /// Where its node stands. The node's geometry is written relative to this.
+    trs: Trs,
+    /// What it is a copy of, if it came from `inst(...)`.
+    proto: Option<Arc<PolyMesh>>,
+    /// The earlier part whose meshes its node can use as well.
+    same_as: Option<usize>,
+}
+
+/// What a scene has besides its merged mesh.
+#[derive(Default)]
+struct SceneExtras {
+    /// Empty if the model is one node.
+    parts: Vec<PartRange>,
+    markers: Vec<(String, SceneMarker)>,
 }
 
 #[derive(Debug, Clone)]
@@ -415,6 +465,8 @@ struct GlbBuilder {
     extensions_required: Vec<String>,
     variant_names: Vec<String>,
     texture_sets: Vec<TextureSet>,
+    /// Show the images of `texture_sets` unfiltered.
+    hard_pixels: bool,
     /// glTF texture indices per texture set, filled on first use.
     set_textures: Vec<Option<[Option<usize>; 3]>>,
     /// Images that came with the model's own materials, and their glTF texture indices.
@@ -437,6 +489,7 @@ impl GlbBuilder {
             extensions_required: Vec::new(),
             variant_names: Vec::new(),
             texture_sets: Vec::new(),
+            hard_pixels: false,
             set_textures: Vec::new(),
             model_textures: Vec::new(),
         }
@@ -507,9 +560,8 @@ impl GlbBuilder {
             }));
         }
         let repeat = self.samplers.len();
-        self.samplers.push(json!({
-            "magFilter": 9729, "minFilter": 9987, "wrapS": 10497, "wrapT": 10497
-        }));
+        let [mag, min, wrap_s, wrap_t] = if self.hard_pixels { crate::ps1::SAMPLER } else { [9729, 9987, 10497, 10497] };
+        self.samplers.push(json!({ "magFilter": mag, "minFilter": min, "wrapS": wrap_s, "wrapT": wrap_t }));
         let maps = [
             ("basecolor", set.base_color),
             ("normal", set.normal),
@@ -1139,7 +1191,7 @@ impl GlbBuilder {
     }
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct PackedPrimStats {
     draw_calls: usize,
     vertices: usize,
@@ -1535,19 +1587,43 @@ fn push_visual_node(
     idx
 }
 
-/// Pack some of a mesh's faces, about `origin`, without those that nothing outside can see.
+/// Set where a node stands, in model axes (Z up).
+fn place_node(node: &mut Value, trs: &Trs) {
+    let t = trs.to_gltf_space(true, 1.0);
+    node["translation"] = json!(sculta_to_gltf_pos(Vec3::new(trs.translation[0], trs.translation[1], trs.translation[2])));
+    if trs.has_rotation() {
+        node["rotation"] = json!(t.rotation.map(|v| v as f32));
+    }
+    if trs.has_scale() {
+        node["scale"] = json!(t.scale.map(|v| v as f32));
+    }
+}
+
+/// Undo `trs` on every vertex.
+pub(crate) fn make_local(mesh: &mut PolyMesh, trs: &Trs) {
+    let r = trs.rotation_mat3();
+    let inverse: [[f64; 3]; 3] = std::array::from_fn(|i| std::array::from_fn(|j| r[j][i]));
+    let [x, y, z] = trs.translation;
+    let [sx, sy, sz] = trs.scale;
+    for v in &mut mesh.verts {
+        let p = (*v - Vec3::new(x, y, z)).mul_mat3(&inverse);
+        *v = Vec3::new(p.x / sx, p.y / sy, p.z / sz);
+    }
+}
+
+/// Pack some of a mesh's faces, relative to `trs`, without those that nothing outside can see.
 #[expect(clippy::too_many_arguments, reason = "the packing settings plus which faces, for the two callers above")]
 fn pack_seen_faces(
     builder: &mut GlbBuilder,
     name: &str,
     mesh: &PolyMesh,
     faces: std::ops::Range<usize>,
-    origin: Vec3,
+    trs: &Trs,
     cfg: &VisualPackSettings<'_>,
     drop_hidden: bool,
     hidden: &mut usize,
 ) -> (usize, PackedPrimStats) {
-    let whole = faces.len() == mesh.faces.len() && origin == Vec3::ZERO;
+    let whole = faces.len() == mesh.faces.len() && *trs == Trs::IDENTITY;
     if whole && !drop_hidden {
         return pack_visual_mesh(builder, name, mesh, cfg);
     }
@@ -1563,7 +1639,7 @@ fn pack_seen_faces(
         kept.retain(|_| next.next() == Some(&true));
     }
     part.compact_unused_verts();
-    translate_mesh_in_place(&mut part, -origin);
+    make_local(&mut part, trs);
     let uv0: Vec<_> = kept.iter().map(|&f| cfg.uv0_faces[f].clone()).collect();
     let uv1: Option<Vec<_>> = cfg.uv1_faces.map(|all| kept.iter().map(|&f| all[f].clone()).collect());
     let colors: Option<Vec<_>> = cfg.vcol_faces.map(|all| kept.iter().map(|&f| all[f].clone()).collect());
@@ -1590,12 +1666,13 @@ fn vertex_colors(mesh: &PolyMesh, bake: Option<&BakeOptions>) -> Option<Vec<Vec<
 
 /// Compile a single `PolyMesh` into a game-ready `.glb` + structured report + colliders + optional baked maps.
 pub fn compile_game_mesh(mesh: &PolyMesh, opts: &CompileOptions) -> Result<CompiledGameAsset> {
-    compile_parts(mesh, opts, Vec::new())
+    compile_parts(mesh, opts, SceneExtras::default())
 }
 
-fn compile_parts(mesh: &PolyMesh, opts: &CompileOptions, mut parts: Vec<PartRange>) -> Result<CompiledGameAsset> {
-    if !parts.is_empty() && (!opts.lod_ratios.is_empty() || opts.quantize) {
-        return Err(GameError::InvalidOption("separate parts do not go with LODs or quantization".into()));
+fn compile_parts(mesh: &PolyMesh, opts: &CompileOptions, extras: SceneExtras) -> Result<CompiledGameAsset> {
+    let SceneExtras { mut parts, markers } = extras;
+    if !parts.is_empty() && opts.quantize {
+        return Err(GameError::InvalidOption("separate parts do not go with quantization".into()));
     }
     if mesh.faces.is_empty() || mesh.verts.is_empty() {
         return Err(GameError::InvalidGeometry(
@@ -1617,6 +1694,14 @@ fn compile_parts(mesh: &PolyMesh, opts: &CompileOptions, mut parts: Vec<PartRang
     if working.materials.is_empty() {
         working.materials.push(Material::default());
     }
+    let mut texture_sets = Cow::Borrowed(&opts.texture_sets);
+    if opts.ps1_textures {
+        if opts.bake_maps_res.is_some() {
+            return Err(GameError::InvalidOption("--ps1 cannot be combined with --bake-maps: the console had no normal or roughness maps".into()));
+        }
+        crate::ps1::coarsen_materials(&mut working)?;
+        texture_sets = Cow::Owned(opts.texture_sets.iter().map(crate::ps1::coarsen_set).collect::<Result<_>>()?);
+    }
 
     // 0. Scale to game units (metres), sockets included, before the pivot is worked out.
     let model_scale = resolve_scale(&working, opts)?;
@@ -1630,7 +1715,8 @@ fn compile_parts(mesh: &PolyMesh, opts: &CompileOptions, mut parts: Vec<PartRang
     let pivot_delta = compute_pivot_offset(&working, opts.pivot);
     translate_mesh_in_place(&mut working, pivot_delta);
     for p in &mut parts {
-        p.pivot = p.pivot * model_scale + pivot_delta;
+        let [x, y, z] = p.trs.translation;
+        p.trs.translation = (Vec3::new(x, y, z) * model_scale + pivot_delta).to_array();
     }
 
     // 2. Compute LOD0 UV0 BEFORE LOD decimation so `LOD1..N` inherit exact interpolated LOD0 UVs!
@@ -1693,15 +1779,27 @@ fn compile_parts(mesh: &PolyMesh, opts: &CompileOptions, mut parts: Vec<PartRang
     let texel_density = measure_texel_density(&working, &lod0_uv0, 1024);
 
     // 3. Build UV-preserving, error-guarded LOD chain (`LOD0` + `LOD1..N`)
-    let lod_levels = generate_lod_chain(
-        &opts.asset_name,
-        &working,
-        &LodOptions {
-            ratios: opts.lod_ratios.clone(),
-            engine: opts.engine,
-            max_vol_err_pct: opts.lod_max_vol_err_pct,
-        },
-    )?;
+    // Copies can use one mesh only if nothing in it depends on where the copy stands.
+    if opts.bake_vcolor.is_none() && !opts.generate_uv1 {
+        for i in 0..parts.len() {
+            let Some(proto) = &parts[i].proto else { continue };
+            parts[i].same_as = (0..i).find(|&j| {
+                parts[j].proto.as_ref().is_some_and(|p| Arc::ptr_eq(p, proto)) && lod0_uv0[parts[j].faces.clone()] == lod0_uv0[parts[i].faces.clone()]
+            });
+        }
+    }
+    let lod_options = LodOptions {
+        ratios: opts.lod_ratios.clone(),
+        engine: opts.engine,
+        max_vol_err_pct: opts.lod_max_vol_err_pct,
+    };
+    let lod_levels: Vec<(LodLevel, Vec<std::ops::Range<usize>>)> = if parts.is_empty() || opts.lod_ratios.is_empty() {
+        let levels = generate_lod_chain(&opts.asset_name, &working, &lod_options)?;
+        levels.into_iter().map(|level| (level, Vec::new())).collect()
+    } else {
+        let pieces: Vec<_> = parts.iter().map(|p| (p.faces.clone(), p.trs, p.same_as)).collect();
+        generate_part_lod_chain(&opts.asset_name, &working, &pieces, &lod_options)?
+    };
 
     // 4. Optional embedded PBR texture baking (Normal + Packed ORM + Albedo -> 1 single draw call!)
     let baked_maps = match opts.bake_maps_res {
@@ -1748,8 +1846,9 @@ fn compile_parts(mesh: &PolyMesh, opts: &CompileOptions, mut parts: Vec<PartRang
     }
 
     let mut builder = GlbBuilder::new();
-    builder.set_textures = vec![None; opts.texture_sets.len()];
-    builder.texture_sets.clone_from(&opts.texture_sets);
+    builder.set_textures = vec![None; texture_sets.len()];
+    builder.texture_sets = texture_sets.into_owned();
+    builder.hard_pixels = opts.ps1_textures;
     let mut mat_index_map = Vec::with_capacity(working.materials.len());
     let mut variant_mappings: Vec<Vec<(usize, usize)>> = Vec::new();
     let mut variant_names_out: Vec<String> = Vec::new();
@@ -1847,29 +1946,39 @@ fn compile_parts(mesh: &PolyMesh, opts: &CompileOptions, mut parts: Vec<PartRang
     };
     let mut hidden_faces = 0;
     let mut part_summaries = Vec::with_capacity(parts.len());
+    // The mesh of each level of each part.
+    let mut part_meshes: Vec<Vec<usize>> = Vec::with_capacity(parts.len());
     let lod0_stats = if parts.is_empty() {
-        let (idx, stats) = pack_seen_faces(&mut builder, &lod0_name, &working, 0..working.faces.len(), Vec3::ZERO, &pack, opts.drop_hidden, &mut hidden_faces);
+        let (idx, stats) = pack_seen_faces(&mut builder, &lod0_name, &working, 0..working.faces.len(), &Trs::IDENTITY, &pack, opts.drop_hidden, &mut hidden_faces);
         let node = push_visual_node(&mut builder, &lod0_name, idx, 0, stats.quant_trs);
         child_node_indices.push(node);
         node_names.push(lod0_name);
         stats
     } else {
         let mut all = PackedPrimStats::default();
+        let mut packed: Vec<(PackedPrimStats, usize)> = Vec::with_capacity(parts.len());
         for p in &parts {
-            let (idx, stats) = pack_seen_faces(&mut builder, &p.name, &working, p.faces.clone(), p.pivot, &pack, opts.drop_hidden, &mut hidden_faces);
-            let node = push_visual_node(&mut builder, &p.name, idx, 0, None);
-            builder.nodes[node]["translation"] = json!(sculta_to_gltf_pos(p.pivot));
-            child_node_indices.push(node);
-            node_names.push(p.name.clone());
-            part_summaries.push(PartSummary { name: p.name.clone(), pivot: p.pivot.to_array(), triangles: stats.triangles });
+            let (idx, stats, hidden) = if let Some(first) = p.same_as {
+                let (stats, hidden) = packed[first].clone();
+                (part_meshes[first][0], stats, hidden)
+            } else {
+                let name = if opts.lod_ratios.is_empty() { p.name.clone() } else { opts.engine.format_lod_name(&p.name, 0) };
+                let mut hidden = 0;
+                let (idx, stats) = pack_seen_faces(&mut builder, &name, &working, p.faces.clone(), &p.trs, &pack, opts.drop_hidden, &mut hidden);
+                (idx, stats, hidden)
+            };
+            hidden_faces += hidden;
+            part_meshes.push(vec![idx]);
+            part_summaries.push(PartSummary { name: p.name.clone(), pivot: p.trs.translation, triangles: stats.triangles });
             all.add(&stats);
+            packed.push((stats, hidden));
         }
         all
     };
 
     // Pack LOD1..N reusing their preserved LOD0 UVs!
     let mut lod_summaries: Vec<LodSummary> = Vec::with_capacity(lod_levels.len());
-    for (i, lvl) in lod_levels.iter().enumerate() {
+    for (i, (lvl, ranges)) in lod_levels.iter().enumerate() {
         lod_summaries.push(lvl.summary.clone());
         if i == 0 {
             continue;
@@ -1883,34 +1992,42 @@ fn compile_parts(mesh: &PolyMesh, opts: &CompileOptions, mut parts: Vec<PartRang
             v_down(project_box_uv0(&lvl.mesh, scale))
         };
         let lod_vcol = vertex_colors(&lvl.mesh, opts.bake_vcolor.as_ref());
-        let (lod_mesh_idx, lod_stats) = pack_visual_mesh(
-            &mut builder,
-            &lvl.summary.name,
-            &lvl.mesh,
-            &VisualPackSettings {
-                uv0_faces: &lod_uv0,
-                uv1_faces: None,
-                vcol_faces: lod_vcol.as_deref(),
-                generate_tangents: opts.generate_tangents,
-                optimize_vcache: opts.optimize_vcache,
-                quantize: opts.quantize,
-                khr_quantize: uses_khr_quantization(opts),
-                weighted_normals: opts.weighted_normals,
-                weighted_normal_power: opts.weighted_normal_power,
-                mat_index_map: &mat_index_map,
-                single_baked_material,
-                variant_mappings: &variant_mappings,
-            },
-        );
-        let n_idx = push_visual_node(
-            &mut builder,
-            &lvl.summary.name,
-            lod_mesh_idx,
-            i,
-            lod_stats.quant_trs,
-        );
+        let lod_pack = VisualPackSettings { uv0_faces: &lod_uv0, uv1_faces: None, vcol_faces: lod_vcol.as_deref(), ..pack };
+        if !parts.is_empty() {
+            for (k, (p, faces)) in parts.iter().zip(ranges).enumerate() {
+                let idx = if let Some(first) = p.same_as {
+                    part_meshes[first][i]
+                } else {
+                    let name = opts.engine.format_lod_name(&p.name, i);
+                    pack_seen_faces(&mut builder, &name, &lvl.mesh, faces.clone(), &p.trs, &lod_pack, false, &mut 0).0
+                };
+                part_meshes[k].push(idx);
+            }
+            continue;
+        }
+        let (lod_mesh_idx, lod_stats) = pack_visual_mesh(&mut builder, &lvl.summary.name, &lvl.mesh, &lod_pack);
+        let n_idx = push_visual_node(&mut builder, &lvl.summary.name, lod_mesh_idx, i, lod_stats.quant_trs);
         child_node_indices.push(n_idx);
         node_names.push(lvl.summary.name.clone());
+    }
+
+    // One node per part. With LODs it only holds the levels, so the game moves them together.
+    for (p, meshes) in parts.iter().zip(&part_meshes) {
+        let node = if let [only] = meshes[..] {
+            push_visual_node(&mut builder, &p.name, only, 0, None)
+        } else {
+            let mut children = Vec::with_capacity(meshes.len());
+            for (level, &mesh_idx) in meshes.iter().enumerate() {
+                let name = opts.engine.format_lod_name(&p.name, level);
+                children.push(push_visual_node(&mut builder, &name, mesh_idx, level, None));
+                node_names.push(name);
+            }
+            builder.nodes.push(json!({ "name": p.name, "children": children, "extras": { "sculta_role": "part" } }));
+            builder.nodes.len() - 1
+        };
+        place_node(&mut builder.nodes[node], &p.trs);
+        child_node_indices.push(node);
+        node_names.push(p.name.clone());
     }
 
     // Pack collider nodes (Godot suffix on BOTH node name and mesh name!)
@@ -1948,6 +2065,21 @@ fn compile_parts(mesh: &PolyMesh, opts: &CompileOptions, mut parts: Vec<PartRang
         }));
         child_node_indices.push(n_idx);
         node_names.push(sname);
+    }
+
+    // The script's marker(...) points keep their names, as in `sculta eval --scene`.
+    let mut marker_names = Vec::with_capacity(markers.len());
+    for (name, marker) in markers {
+        let mut trs = Trs::from_translation_rot_deg_scale(marker.at * model_scale + pivot_delta, marker.rot_deg, Vec3::new(1.0, 1.0, 1.0));
+        if marker.rot_deg == Vec3::ZERO {
+            trs.rotation = Trs::IDENTITY.rotation;
+        }
+        let mut node = json!({ "name": name, "extras": { "sculta_role": "marker" } });
+        place_node(&mut node, &trs);
+        child_node_indices.push(builder.nodes.len());
+        builder.nodes.push(node);
+        node_names.push(name.clone());
+        marker_names.push(name);
     }
 
     let root_nodes = if child_node_indices.len() == 1 {
@@ -1999,6 +2131,7 @@ fn compile_parts(mesh: &PolyMesh, opts: &CompileOptions, mut parts: Vec<PartRang
         lods: lod_summaries,
         collider_report,
         socket_names,
+        marker_names,
         node_names,
         parts: part_summaries,
         hidden_faces,
@@ -2028,34 +2161,65 @@ fn bbox_diagonal(mesh: &PolyMesh) -> f64 {
         .sqrt()
 }
 
-/// Compile all named parts of a Sculta `Scene` into one engine-ready `.glb` via non-boolean
-/// multi-material batching (or 1-draw-call baked PBR when `bake_maps_res` is set).
+/// Every part of a scene and every `inst(...)` copy, at its place in the world.
+pub(crate) fn placed_meshes(scene: &Scene) -> Vec<Cow<'_, PolyMesh>> {
+    scene.placed_nodes().map(|node| node.world_mesh()).collect()
+}
+
+/// An error that names every loose low-poly piece of the scene.
+pub(crate) fn refuse_loose_pieces(scene: &Scene) -> Result<()> {
+    let loose = scene.loose_pieces();
+    if loose.is_empty() {
+        return Ok(());
+    }
+    let lines: Vec<String> = loose.iter().map(|l| format!("part '{}': {l}", l.part)).collect();
+    Err(GameError::LoosePieces(lines.join("\n")))
+}
+
+/// Compile all named parts and `inst(...)` copies of a Sculta `Scene` into one engine-ready `.glb`
+/// via non-boolean multi-material batching (or 1-draw-call baked PBR when `bake_maps_res` is set).
+/// Its `marker(...)` points become empty nodes.
 pub fn compile_game_scene(scene: &Scene, opts: &CompileOptions) -> Result<CompiledGameAsset> {
-    let names = scene.part_names();
-    if names.is_empty() {
+    let meshes = placed_meshes(scene);
+    if meshes.is_empty() {
         return Err(GameError::InvalidGeometry(
             "scene has no parts to compile".into(),
         ));
     }
-    let mut part_refs = Vec::with_capacity(names.len());
-    for name in &names {
-        part_refs.push(scene.get_part(name)?.as_ref());
+    if opts.refuse_loose {
+        refuse_loose_pieces(scene)?;
     }
-    let merged = merge_parts_non_boolean(&part_refs);
+    let mut opts = Cow::Borrowed(opts);
+    if opts.to_metres && opts.scale == 1.0 && opts.target_height.is_none() {
+        opts.to_mut().scale = scene.unit.meters_per_unit();
+    }
+    let refs: Vec<&PolyMesh> = meshes.iter().map(AsRef::as_ref).collect();
+    let merged = merge_parts_non_boolean(&refs);
     let mut parts = Vec::new();
-    if opts.separate_parts && names.len() > 1 {
+    if opts.separate_parts && meshes.len() > 1 {
+        let named = scene.part_names().len();
         let mut first = 0;
-        for (name, mesh) in names.iter().zip(&part_refs) {
+        for (i, (node, mesh)) in scene.placed_nodes().zip(&refs).enumerate() {
             let faces = first..first + mesh.faces.len();
             first = faces.end;
-            if !faces.is_empty() {
-                let pivot = mesh.pivot.unwrap_or(scene.export_settings.pivot).resolve(mesh);
-                parts.push(PartRange { name: name.clone(), faces, pivot });
+            if faces.is_empty() {
+                continue;
             }
+            let (mut trs, mut proto) = (node.trs, None);
+            if i < named {
+                trs = Trs::from_translation(mesh.pivot.unwrap_or(scene.export_settings.pivot).resolve(mesh));
+            } else if trs.scale.iter().all(|s| *s > 0.0) {
+                proto = Some(Arc::clone(node.mesh));
+            } else {
+                // A mirrored copy is wound the other way, so it needs a mesh of its own.
+                (trs.rotation, trs.scale) = (Trs::IDENTITY.rotation, Trs::IDENTITY.scale);
+            }
+            parts.push(PartRange { name: node.name.to_string(), faces, trs, proto, same_as: None });
         }
         if first != merged.faces.len() {
             return Err(GameError::InvalidGeometry("the parts do not add up to the merged model".into()));
         }
     }
-    compile_parts(&merged, opts, parts)
+    let markers = scene.markers().iter().map(|(name, m)| (name.clone(), m.clone())).collect();
+    compile_parts(&merged, &opts, SceneExtras { parts, markers })
 }

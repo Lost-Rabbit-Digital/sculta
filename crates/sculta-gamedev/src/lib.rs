@@ -16,6 +16,7 @@ pub mod materials;
 pub mod mcp;
 pub mod normals;
 pub mod pack_glb;
+pub mod ps1;
 pub mod qa;
 pub mod qem_policy;
 pub mod rigged;
@@ -89,6 +90,9 @@ pub enum GameError {
     Scene(#[from] sculta_core::SceneError),
     #[error("sculta-lang evaluation error: {0}")]
     Lang(String),
+    /// One line per low-poly piece that nothing holds.
+    #[error("{0}\nnothing written; fix these, or allow them (--allow-loose, or allow_loose over MCP)")]
+    LoosePieces(String),
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
 }
@@ -102,19 +106,16 @@ pub enum LoadedGameInput {
 }
 
 impl LoadedGameInput {
-    /// Merge into a single `PolyMesh` (non-boolean multi-material batch for multi-part scenes).
+    /// Merge into a single `PolyMesh`, `inst(...)` copies included (non-boolean multi-material batch for multi-part scenes).
     pub fn into_merged_mesh(self) -> Result<PolyMesh> {
         match self {
             Self::Mesh(m) => Ok(*m),
             Self::Scene(scene) => {
-                let names = scene.part_names();
-                if names.is_empty() {
+                let meshes = pack_glb::placed_meshes(&scene);
+                if meshes.is_empty() {
                     return Err(GameError::InvalidGeometry("scene has no parts".into()));
                 }
-                let mut refs = Vec::with_capacity(names.len());
-                for n in &names {
-                    refs.push(scene.get_part(n)?.as_ref());
-                }
+                let refs: Vec<&PolyMesh> = meshes.iter().map(AsRef::as_ref).collect();
                 Ok(merge_parts_non_boolean(&refs))
             }
         }
@@ -161,7 +162,7 @@ fn load_bytes(bytes: &[u8], ext: &str, dir: Option<&Path>) -> Result<LoadedGameI
             let mut scene = Scene::new();
             scene.script_dir = dir.map(|d| Box::new(d.to_path_buf()));
             eval_script(&mut scene, Dialect::Pipe, src).map_err(GameError::Lang)?;
-            if scene.part_names().is_empty() {
+            if scene.placed_nodes().next().is_none() {
                 return Err(GameError::InvalidGeometry(
                     "Sculta script produced no named parts".into(),
                 ));

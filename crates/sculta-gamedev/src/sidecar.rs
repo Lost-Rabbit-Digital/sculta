@@ -3,7 +3,7 @@
 
 use crate::collider::GeneratedCollider;
 use crate::engine::{GameEngine, SocketSpec};
-use crate::pack_glb::{compile_game_mesh, compile_game_scene, CompileOptions, CompileReport};
+use crate::pack_glb::{compile_game_mesh, compile_game_scene, refuse_loose_pieces, CompileOptions, CompileReport};
 use crate::qa::{audit_game_glb, GameQaReport, QaOptions};
 use crate::{
     audit_loaded_input, is_glb_path, load_game_path, GameError, LoadedGameInput, Result,
@@ -180,15 +180,24 @@ fn write_lod_ranges(out: &mut String, report: &CompileReport) {
     let near = report.lod0_extent.max(0.1) * 8.0;
     let switch = |level: usize| near * 2.5_f64.powi(level as i32 - 1);
     let asset = tscn_string(&godot_node_name(&report.asset_name));
-    let parent = format!("Visual/{asset}_root");
-    for level in 0..levels {
-        let name = report.engine.format_lod_name(&asset, level);
-        let _ = writeln!(out, "\n[node name=\"{name}\" parent=\"{parent}\"]");
-        if level > 0 {
-            let _ = writeln!(out, "visibility_range_begin = {:.2}", switch(level));
-        }
-        if level + 1 < levels {
-            let _ = writeln!(out, "visibility_range_end = {:.2}", switch(level + 1));
+    let root = format!("Visual/{asset}_root");
+    // Moving parts hold their own levels. All switch at the distances of the whole model.
+    let holders: Vec<(String, String)> = if report.parts.is_empty() {
+        vec![(asset, root)]
+    } else {
+        let names = report.parts.iter().map(|p| tscn_string(&godot_node_name(&p.name)));
+        names.map(|name| (name.clone(), format!("{root}/{name}"))).collect()
+    };
+    for (holder, parent) in holders {
+        for level in 0..levels {
+            let name = report.engine.format_lod_name(&holder, level);
+            let _ = writeln!(out, "\n[node name=\"{name}\" parent=\"{parent}\"]");
+            if level > 0 {
+                let _ = writeln!(out, "visibility_range_begin = {:.2}", switch(level));
+            }
+            if level + 1 < levels {
+                let _ = writeln!(out, "visibility_range_end = {:.2}", switch(level + 1));
+            }
         }
     }
     out.push_str("\n[editable path=\"Visual\"]\n");
@@ -350,7 +359,11 @@ fn process_one_batch_item(path: &Path, out_dir: &Path, opts: &BatchOptions) -> B
     };
 
     let qa_report = if opts.run_qa {
-        let qopts = QaOptions::for_engine(opts.compile_template.engine);
+        let mut qopts = QaOptions::for_engine(opts.compile_template.engine);
+        if opts.compile_template.ps1_textures {
+            qopts = qopts.ps1();
+        }
+        qopts.lowpoly = opts.compile_template.is_lowpoly();
         if is_glb_path(path) {
             std::fs::read(path)
                 .ok()
@@ -488,26 +501,41 @@ pub struct SplitKitReport {
 }
 
 /// Split every named part in a Sculta `Scene` into its own individually pivot-normalized `.glb`
-/// tile in `out_dir` (ideal for authoring modular wall/prop kits in 1 `.sculta` script for Godot
+/// tile in `out_dir`, plus one tile per `inst(...)` set for the piece it copies (ideal for authoring modular wall/prop kits in 1 `.sculta` script for Godot
 /// `GridMap`/`MeshLibrary`, Unity Prefabs, and Unreal modular snap grids).
 pub fn split_kit_scene(
     scene: &Scene,
     out_dir: &Path,
     opts: &SplitKitOptions,
 ) -> Result<SplitKitReport> {
-    let names = scene.part_names();
-    if names.is_empty() {
+    let mut owned_parts: Vec<(String, sculta_core::PolyMesh)> = Vec::new();
+    for name in scene.part_names() {
+        let part = scene.get_part(&name)?;
+        owned_parts.push((name, part.as_ref().clone()));
+    }
+    for (name, copies) in scene.instance_sets() {
+        if let Some(copy) = copies.first() {
+            // A part may have the name of a set, whose copies are called name_0, name_1, ...
+            let taken = owned_parts.iter().any(|(part, _)| part == name);
+            let tile = if taken { format!("{name}_copy") } else { name.to_string() };
+            owned_parts.push((tile, copy.mesh.as_ref().clone()));
+        }
+    }
+    if owned_parts.is_empty() {
         return Err(GameError::InvalidGeometry(
             "scene has no named parts to split".into(),
         ));
     }
-    std::fs::create_dir_all(out_dir)?;
-
-    let mut owned_parts: Vec<(String, sculta_core::PolyMesh)> = Vec::with_capacity(names.len());
-    for name in names {
-        let part = scene.get_part(&name)?;
-        owned_parts.push((name, part.as_ref().clone()));
+    let mut opts = opts.clone();
+    let tile = &mut opts.compile_template;
+    if tile.refuse_loose {
+        refuse_loose_pieces(scene)?;
     }
+    if tile.to_metres && tile.scale == 1.0 && tile.target_height.is_none() {
+        tile.scale = scene.unit.meters_per_unit();
+    }
+    let opts = &opts;
+    std::fs::create_dir_all(out_dir)?;
 
     let max_threads = std::thread::available_parallelism()
         .map(std::num::NonZeroUsize::get)

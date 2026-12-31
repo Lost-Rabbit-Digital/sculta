@@ -116,6 +116,7 @@ Minimize round-trips and output tokens by treating `Sculta-Pipe` as a parametric
   - `inset(faces, amt, depth=0)` and `extrude` accept selectors such as `top`, `bottom`, `sides` and `all`.
   - `mirror(x|y|z)` | `pattern_linear(n, step=(dx,dy,dz))` / `array(n, step=)` | `pattern_radial(n, r=, axis=z)` / `radial(n, r=, axis=z)` | `decimate(ratio=0.5, faces=, borders=false)` (QEM LOD reduction preserving watertightness; `borders=true` keeps material borders clean)
 - **Chunky low-poly sets** (`sculta spec --topic lowpoly`): `style("village")`, then `chunk`, `timber`, `boards`, `gable_roof`, `turned`..., joined with `kit([...])` and bent with `| settle(...)`. See `docs/lowpoly.md`.
+- **PS1 look** (`sculta spec --topic ps1`): few big faces, `mat(..., texture="wood", style="retro")`, `sculta shot --ps1`, and `sculta-gamedev compile --ps1` for the game file.
 - **Soft characters** (`sculta spec --topic character`):
 
 | Op | Example | What it does |

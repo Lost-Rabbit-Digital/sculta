@@ -525,9 +525,15 @@ pub fn read_glb_parts_with_groups(
     read_glb_geometry(bytes, yup_override, true, None, &mut GlbImportWarnings::default(), None)
 }
 
+/// Whether an engine would read the node as a collision shape or a lower level of detail, by the
+/// names `sculta-gamedev compile` gives them.
 fn is_helper_node(name: &str) -> bool {
+    // Case matters here: `table_col_01` may well be a column.
+    let numbered = name.rsplit_once("_COL_").is_some_and(|(_, n)| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
     let name = name.to_ascii_uppercase();
-    name.starts_with("UCX_") || name.rsplit('_').next().is_some_and(|suffix| {
+    let prefixed = ["UCX_", "UBX_", "USP_", "UCP_"].iter().any(|p| name.starts_with(p));
+    let godot = ["-COLONLY", "-CONVCOLONLY", "_COLONLY", "_CONVCOLONLY"].iter().any(|s| name.ends_with(s));
+    numbered || prefixed || godot || name.rsplit('_').next().is_some_and(|suffix| {
         suffix.strip_prefix("LOD").and_then(|level| level.parse::<u32>().ok()).is_some_and(|level| level > 0)
     })
 }

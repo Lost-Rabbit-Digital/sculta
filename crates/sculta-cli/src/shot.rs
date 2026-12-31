@@ -289,12 +289,14 @@ fn parse_frames(s: &str, most: usize) -> Result<Vec<i32>, String> {
 /// `sculta lineup A.glb B.glb... -o SET.png`: models side by side at one scale.
 pub fn lineup(args: &[String]) -> Result<(), String> {
     let (mut out, mut size, mut mood, mut glbs) = (None, [1600, 1000], "clay".to_string(), Vec::new());
+    let mut ps1 = false;
     let mut rest = args.iter();
     while let Some(a) = rest.next() {
         let mut value = || rest.next().ok_or_else(|| format!("{a} needs a value"));
         match a.as_str() {
             "--out" | "-o" => out = Some(value()?.clone()),
             "--mood" => mood.clone_from(value()?),
+            "--ps1" => ps1 = true,
             "--size" => {
                 let v = value()?;
                 let sides: Vec<usize> = v.split('x').filter_map(|n| n.parse().ok()).filter(|n| (16..=8192).contains(n)).collect();
@@ -306,7 +308,7 @@ pub fn lineup(args: &[String]) -> Result<(), String> {
     }
     let out = out.ok_or("--out FILE.png is required")?;
     let [w, h] = size;
-    let (shot, scene, sizes) = sculta_cine::lineup::lineup(&glbs, w, h, &mood)?;
+    let (shot, scene, sizes) = sculta_cine::lineup::lineup(&glbs, w, h, &mood, ps1)?;
     let threads = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
     let png = sculta_cine::encode_png(w, h, &sculta_cine::render_rgb_on(&shot, &scene, 1, threads))?;
     make_parent(&out)?;

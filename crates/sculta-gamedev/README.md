@@ -8,6 +8,8 @@ It is excluded from `workspace.default-members` and adds **zero bytes** to core 
 ## What It Does
 
 - **Non-boolean multi-material batching**: Merges multi-part scenes into a single LOD0 mesh with 1 primitive per distinct deduplicated material (minimum draw calls, zero CSG union artifacts) — or collapses all materials into **1 single draw call** with `--bake-maps <res>`.
+- **Whole scenes**: `inst(...)` copies are compiled with the parts, and `marker(...)` points become empty nodes under their own names.
+- **Style presets, for `compile`, `batch`, `split`, `check` and MCP**: `--lowpoly` for flat-coloured kits ([docs](../../docs/lowpoly.md#in-a-game)) and `--ps1` for PS1-style games ([docs](../../docs/shot.md#models-and-game-files-for-this-look)).
 - **World-scale uniform box UV0, Hullyeah Atlas UV0, 1-Draw Palette UV0, or CAD Trim-Sheet UV0 (`--uv0-mode box|atlas|palette|trim_sheet`)**:
   - `box`: Z-up-aligned box projection (`1 UV = N m`) for tiling modular kits.
   - `atlas`: Hullyeah's adaptive non-overlapping `[0,1]^2` atlas for baked PBR props.

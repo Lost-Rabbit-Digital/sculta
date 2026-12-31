@@ -236,6 +236,11 @@ fn colour_goes_into_a_surface_and_retro_stays_sharp() {
     let retro = json(&export(&dir, &script(", style=\"retro\""), &[]));
     assert_eq!(count(&retro["images"]), 1);
     assert_eq!(retro["samplers"][0]["magFilter"], 9728);
+    for (style, filter) in [(", style=\"retro\"", 9728), ("", 9729)] {
+        let rig = "\nbone(\"Root\", \"\", (0,0,0), (0,0,1))\nbind(\"p\", \"Root\")\n";
+        let joined = json(&export(&dir, &format!("{}{rig}", script(style)), &["--rigged", "--game-ready", "--atlas-size", "256"]));
+        assert_eq!(joined["samplers"][0]["magFilter"], filter, "the atlas is shown as its images were");
+    }
     assert!(error(&dir, &script(", style=\"anime\""), &[]).contains("retro"));
 }
 

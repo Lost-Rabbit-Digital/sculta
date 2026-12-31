@@ -322,6 +322,17 @@ pub fn spec_topic(topic: &str) -> Result<&'static str, String> {
              - Name pieces with `_`. Keep walls plain and put detail at doors, corners and roof edges. One big idea per model (a huge roof, a tiny door). Same `seed=` gives the same piece; a new one, another\n\
              - Look: `sculta shot` with `\"style\": \"lowpoly\"`, and `sculta lineup a.glb b.glb -o set.png` to compare a set. Game file: `sculta-gamedev compile x.sculta --lowpoly`"
         ),
+        "ps1" | "psx" | "retro" => Ok(
+            "Sculta-Pipe // Models for a PS1 look (Z-up, metres):\n\
+             - Shape: few, big faces. `segs=6` to 8 on `cyl`, `sphere(r, segs=8, rings=5)`, `flat()` for hard facets; put the detail in the texture. A prop is 50 to 300 triangles, a figure 500 to 800\n\
+             - Floors and walls: textures warp across big faces, so split those into cells of about a metre, e.g. `terrain(size=(8,8), cells=(8,8))` for a floor\n\
+             - Surface: `mat(\"crate\", texture=\"wood\", style=\"retro\")` is 64 pixels in 16 colours, unfiltered; `texture_size=32` is coarser. For your own image use `texture=\"x.png\"`; `compile --ps1` shrinks it\n\
+             - Shade baked into corners: `vcolor(color=, at=, radius=)`, or `compile --bake-ao`\n\
+             - Characters: `sculta eval --rigged --game-ready --atlas-size 256`; the atlas stays unfiltered if every image in it is\n\
+             - Look: `\"style\": \"ps1\"` in a shot, with `\"ps1\": {\"lighting\": \"vertex\"}` for light per corner; `sculta lineup a.glb b.glb --ps1 -o set.png` compares a set\n\
+             - Game file: `sculta-gamedev compile x.sculta --out x.glb --ps1` (textures at most 256 px, 15-bit, unfiltered; no normal or roughness maps; one node per part; metres). `sculta-gamedev check x.sculta --ps1` holds it to 1000 triangles (`--max-tris`)\n\
+             - Vertex jumping, texture warping and dither are drawn by the game's shader, not stored in the file"
+        ),
         "terrain" => Ok(
             "Sculta-Pipe // Terrain (height field ground, Z-up):\n\
              - `terrain(size=(x,y), cells=(64,64), noise=[(frequency,height),...], ridged=false, seed=0, skirt=1)` — centred grid; each layer adds up to +-height; UVs in metres; skirt>0 closes it (walls + base that deep below the lowest point), skirt=0 is an open sheet\n\
@@ -446,7 +457,7 @@ pub fn spec_topic(topic: &str) -> Result<&'static str, String> {
              - `body = body | cut(eye, k=0.02, voxel_size=0.005)` — a smooth hollow (eye sockets, nostrils, the gap between toes); the hard `cut` leaves an edge. Like `blend`, it REBUILDS THE WHOLE PART from a voxel grid: sharp edges everywhere soften by about a voxel, UVs, vertex colours and face tags are dropped (faces are tagged `sdf`), and the triangle count rises a lot (a 1 m box cut by a 0.3 m sphere at k=0.05 gave 22066 faces). `k` must be > 0; leave it out for a hard cut, and `voxel_size=` needs `k=`. `at=` and a list of cutters are one pass; an unpainted cutter's walls take the part's first colour. A piece thinner than the voxel is lost, with a warning.\n\
              - Recipe: `blend` the body from soft primitives with k 0.05-0.1, `paint` the face, `offset` + `clip` clothes, `smooth(80)`, then bones + `bind(..., smooth=)`. See examples/cute_camper.sculta."
         ),
-        other => Err(format!("unknown spec topic '{other}' (valid: deform, curves, uv, textures, remesh, scene, rig, motion, animal, character, lowpoly)")),
+        other => Err(format!("unknown spec topic '{other}' (valid: deform, curves, uv, textures, remesh, scene, rig, motion, animal, character, lowpoly, ps1)")),
     }
 }
 

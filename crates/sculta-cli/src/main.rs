@@ -102,7 +102,7 @@ fn command_usage(cmd: &str) -> Option<String> {
         "inspect" => "[--unit|-u m|cm|mm|um|in|ft] [--yup|--no-yup] [--json] <file.(glb|obj|stl)>".into(),
         "spec" => "[--dialect|-d pipe|compact] [--topic|-t TOPIC | TOPIC] [--gbnf]".into(),
         "shot" => "SHOT.json ((--out|-o) PATTERN | --sheet FILE.png | --cook DIR [--texture-size PX]) [--frames A..B|N[,..]] [--per-camera N] [--cols N] [--cell-width PX] [--threads N] [--changed] [--draft] [--nearest] [--ps1|--photoreal|--lowpoly] [--timings] [--audio FILE.wav] [--compare PATTERN]".into(),
-        "lineup" => "A.glb [B.glb ...] (--out|-o) SET.png [--size WIDTHxHEIGHT] [--mood clay|day|dusk]   (models side by side at one scale)".into(),
+        "lineup" => "A.glb [B.glb ...] (--out|-o) SET.png [--size WIDTHxHEIGHT] [--mood clay|day|dusk] [--ps1]   (models side by side at one scale)".into(),
         "sprite" => "JOB.json... [--threads N]   (sprite, team mask and shadow PNGs; see docs/sprite.md)".into(),
         "voice" => "ARGS...   (runs $SCULTA_VOICE or lrd-voice: say TEXT -o FILE.wav, lipsync FILE.wav, ...)".into(),
         "motion" => "list [WORDS | FILE.glb] [--json] | show CLIP[,CLIP..] [-o PNG] [--frames N] [--view V] [--size PX] [--on SCRIPT] [--from CLIP[,..]] | mannequin | pack".into(),
