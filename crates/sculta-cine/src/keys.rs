@@ -175,7 +175,7 @@ impl Renderer<'_> {
             mats.sort_unstable();
             mats.dedup();
             for m in mats {
-                h.u64(self.mat_hash[m as usize]).floats(&look.base[m as usize]);
+                h.u64(self.mat_hash[m as usize]).floats(&look.base[m as usize]).floats(&[look.glow[m as usize]]);
             }
         }
         if !shot.lines.is_empty() || !shot.labels.is_empty() {

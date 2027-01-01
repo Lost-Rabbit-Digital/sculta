@@ -64,6 +64,7 @@ The arrows follow the workspace `Cargo.toml` dependencies: `sculta-cli` depends 
 | Model in millimeters/inches or clean up existing meshes | [How to work with units and process existing meshes](how-to/units-and-mesh-processing.md) |
 | Export transparent or transmissive materials to GLB | [How to export transparent materials to GLB](how-to/transparent-glb-materials.md) |
 | Build chunky low-poly models that look like one set | [The low-poly style](lowpoly.md) |
+| Make characters and clips that look like an animated feature | [The feature-animation look](feature-animation.md) |
 | Collect CC0 reference photos and compare a model with them | [Reference photos](lowpoly.md#reference-photos) |
 | Make and animate a dog, a bird, a fish, an ape or a walrus | [Animals](lowpoly.md#animals) |
 | Fix skin weights by painting them | [Painting weights](lowpoly.md#painting-weights) |
@@ -138,6 +139,7 @@ Every file tracked under `docs/` (`git ls-files docs`):
 | [`reference/apis.md`](reference/apis.md) | MCP tool schemas, the JS/TS/Edge API, and HTTP endpoints |
 | [`reference/cli.md`](reference/cli.md) | `sculta` and npm CLI flags, subcommands, exit codes, and native versus WASM parity |
 | [`reference/language-and-formats.md`](reference/language-and-formats.md) | `Sculta-Pipe` and `Sculta-DSL` syntax, selectors, spec topics, units, and formats |
+| [`feature-animation.md`](feature-animation.md) | The feature-animation look: faces, light, movement, settings, small files (fork-only) |
 | [`lowpoly.md`](lowpoly.md) | The low-poly style: style files, building pieces, `kit`, `settle`, people, animals, weight painting, moving parts, game export, `sculta lineup` (fork-only) |
 | [`shot.md`](shot.md) | `sculta shot` reference for animated camera-track and keyed-part renders (fork-only) |
 | [`showcase.html`](showcase.html) | Interactive single-page HTML showcase |

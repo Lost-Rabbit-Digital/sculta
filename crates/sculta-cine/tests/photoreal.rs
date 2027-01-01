@@ -97,6 +97,19 @@ fn light_bounces_in_a_closed_glowing_room_until_it_adds_up() {
     near(at(40), 0.2 / 0.4, 0.03, "all bounces");
 }
 
+#[test]
+fn a_glow_with_keyed_strength_lights_the_room_by_its_frame() {
+    let mut s = scene([9.0; 3], vec![("room", closed_room())]);
+    let m = &mut s.mats[0];
+    (m.base, m.roughness, m.ior, m.emissive) = ([0.6; 3], 1.0, 1.0, [0.2; 3]);
+    let set = format!(r#", "photoreal": {{"samples": 256, "denoise": false, "clamp": 0, "bounces": 1}}, "materials": {{"{}": {{"emissive_strength": [[1, 4], [2, 1]]}}}}"#, m.name);
+    let shot = shot("[1, 1, 1]", &set);
+    let at = |f: i32| mean(&render_rgb_on(&shot, &s, f, 4));
+    // Both what the camera sees of the walls and what they light each other with.
+    near(at(1), 0.2 * (1.0 + 0.6 + 0.36), 0.03, "at its most");
+    near(at(2), 0.25 * 0.2 * (1.0 + 0.6 + 0.36), 0.03, "a quarter of that");
+}
+
 /// A dark box with a window in its +X side, and the floor under it.
 fn cell() -> PolyMesh {
     use sculta_core::math::Vec3;

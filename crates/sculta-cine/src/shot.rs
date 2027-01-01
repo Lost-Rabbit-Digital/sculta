@@ -677,8 +677,9 @@ pub struct MatOverride {
     /// Linear emissive colour.
     #[serde(default)]
     pub emissive: Option<V3>,
+    /// Multiplies the emissive colour, the shot's or the model's own (constant or keyed).
     #[serde(default)]
-    pub emissive_strength: Option<f32>,
+    pub emissive_strength: Option<Scalar>,
     /// Alpha that ramps along one axis of each part's bounds (draws blended).
     #[serde(default)]
     pub fade: Option<Fade>,
@@ -1440,6 +1441,11 @@ impl Scalar {
 
     pub fn is_keyed(&self) -> bool {
         matches!(self, Scalar::Keys(_))
+    }
+
+    /// The constant, or the highest key: a curve never passes a key.
+    pub fn peak(&self) -> f32 {
+        self.values().fold(f32::NEG_INFINITY, f32::max)
     }
 
     /// The constant, or every key's value.

@@ -284,7 +284,7 @@ Lens and film effects, all off by default and each constant or keyed:
 | `samples` | Sub-frames per frame, each shifted by a Halton sub-pixel offset (anti-aliasing) and averaged in HDR before bloom and tone mapping. |
 | `motion_blur` | `"samples"` (default) averages the sub-frames, so a thing that crosses many pixels in the shutter shows as that many copies. `"smooth"` also draws each moving surface out along its way to the next sub-frame, and small fast particles as streaks: 8 samples then blur like dozens. Shadows are not drawn out. |
 | `shutter` | Spreads the samples over this many frames around each frame (Blender's motion blur Shutter). Shadow maps are built once per frame. |
-| `materials.NAME.alpha` / `fade` | Translucent materials (`alpha < 1`, or a `fade` ramp of alpha along one axis of each part's bounds, 0..1) draw after the opaque scene, sorted back to front and blended over it, both faces. `emissive` (linear) and `emissive_strength` override the glow. |
+| `materials.NAME.alpha` / `fade` | Translucent materials (`alpha < 1`, or a `fade` ramp of alpha along one axis of each part's bounds, 0..1) draw after the opaque scene, sorted back to front and blended over it, both faces. `emissive` (linear) and `emissive_strength` override the glow; `emissive_strength` alone scales the model's own, and may be keyed (`[[1, 0], [24, 3]]`) to fade or flicker a lamp. |
 
 ## Contact shadows, fog and depth of field (step 6)
 
@@ -440,6 +440,7 @@ sculta shot examples/white_room/evening.json -o evening_%04d.png    # the same r
 | `cache` | Work bounced light out ahead, once per patch of surface and box of haze, and let paths end there from their second bounce on (`true`). About ten times faster at the same quality. What is seen directly or in a mirror, shadows and the first bounce are never taken from it. `false` follows every path to its end, to check against. |
 | `denoise` | Filter the noise that is left (`true`), guided by the surfaces so textures and edges stay sharp. |
 | `clamp` | Most light one path may bring by way of a bounce (10), which removes stray bright pixels and a little energy with them. 0 is no limit. |
+| `poses` | Poses that moving parts are traced in over the shutter (8). Hair and skin are set up again for each one, which can be half of a frame's time: 3 or 4 will do for gentle motion. |
 | `seed` | Another noise pattern (0). The same seed gives the same picture on any number of threads. |
 | `haze` | Air that scatters light. `density` is the share lost per metre, constant or keyed (0.02 is a clean room, 0.1 a dusty one); `color` the share of it scattered on (0.98); `anisotropy` from 0 (evenly) towards 1 (mostly forwards, so beams shine when looking towards the light; default 0.5); `box` two opposite corners (default: the whole scene). |
 | `portals[]` | A rectangle over each window: `pos` its middle, `size` [width, height], `dir` the way light comes in. They only tell the renderer where to look for the sky, which takes much of the noise out of a room; they do not change how bright it is. |
