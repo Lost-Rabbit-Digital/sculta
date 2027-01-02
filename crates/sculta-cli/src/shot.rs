@@ -14,6 +14,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
     let mut audio = None;
     let (mut cook, mut texture_size) = (None, None);
     let (mut sheet_path, mut cols, mut per_camera, mut cell_width) = (None, None, None, None);
+    let mut safe = None;
     let mut i = 0;
     while i < args.len() {
         let value = |i: usize| args.get(i + 1).cloned().ok_or_else(|| format!("{} needs a value", args[i]));
@@ -40,6 +41,10 @@ pub fn run(args: &[String]) -> Result<(), String> {
             }
             "--cell-width" => {
                 cell_width = Some(count(&args[i], &value(i)?, 8192)?);
+                i += 1;
+            }
+            "--safe" => {
+                safe = Some(sculta_cine::sheet::parse_safe(&value(i)?)?);
                 i += 1;
             }
             "--threads" => {
@@ -79,14 +84,14 @@ pub fn run(args: &[String]) -> Result<(), String> {
         i += 1;
     }
     let shot_path = shot_path.ok_or(
-        "usage: sculta shot SHOT.json (-o f_%04d.png | --sheet SHEET.png | --cook DIR [--texture-size PX]) [--frames A..B] [--threads N] [--changed] [--draft] [--nearest] [--ps1|--photoreal|--lowpoly] [--timings] [--audio MIX.wav] [--compare REF_%04d.png]",
+        "usage: sculta shot SHOT.json (-o f_%04d.png | --sheet SHEET.png [--safe shorts|L,T,R,B] | --cook DIR [--texture-size PX]) [--frames A..B] [--threads N] [--changed] [--draft] [--nearest] [--ps1|--photoreal|--lowpoly] [--timings] [--audio MIX.wav] [--compare REF_%04d.png]",
     )?;
     if sheet_path.is_none() {
         if out.is_none() && cook.is_none() {
             return Err("--out PATTERN is required, e.g. -o frames/f_%04d.png (or --sheet SHEET.png)".into());
         }
-        if cols.is_some() || per_camera.is_some() || cell_width.is_some() {
-            return Err("--cols, --per-camera and --cell-width go with --sheet".into());
+        if cols.is_some() || per_camera.is_some() || cell_width.is_some() || safe.is_some() {
+            return Err("--cols, --per-camera, --cell-width and --safe go with --sheet".into());
         }
     } else {
         if changed {
@@ -135,7 +140,10 @@ pub fn run(args: &[String]) -> Result<(), String> {
     let sheet = match &sheet_path {
         Some(path) => {
             let group = if range.is_some() { 1 } else { per_camera };
-            let sheet = sculta_cine::sheet::Sheet::new(&shot, &frames, cell_width.unwrap_or(270), cols, group)?;
+            let mut sheet = sculta_cine::sheet::Sheet::new(&shot, &frames, cell_width.unwrap_or(270), cols, group)?;
+            if let Some(area) = safe {
+                sheet.guide(area);
+            }
             let pictures = frames.len();
             // The sheet keeps the order given; a frame asked for twice renders once.
             let mut seen = std::collections::HashSet::new();

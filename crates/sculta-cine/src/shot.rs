@@ -36,7 +36,7 @@ pub struct Shot {
     /// within `radius` of any segment (keeps lines of sight clear).
     #[serde(default)]
     pub cull: Vec<Cull>,
-    /// Display sRGB background colour (shorthand for `world.color`).
+    /// Display sRGB background colour (shorthand for `world.color`, and unused beside it).
     #[serde(default)]
     pub background: [f32; 3],
     /// What lies behind the scene and lights it softly.
@@ -1490,6 +1490,24 @@ impl Track {
 }
 
 impl Shot {
+    /// Why `background` will show nowhere, when the shot gives one and its `world` covers it.
+    pub fn background_note(&self) -> Option<String> {
+        if self.background == [0.0; 3] {
+            return None;
+        }
+        let world = self.world.as_ref()?;
+        let over = if world.image.is_some() {
+            "world.image"
+        } else if world.daylight.is_some() {
+            "world.daylight"
+        } else if world.color.as_ref()?.at(self.frames[0] as f32) != self.background {
+            "world.color"
+        } else {
+            return None;
+        };
+        Some(format!("WARN: `background` is not used: `{over}` covers it. To light the set differently from its sky, set `world.ambient`."))
+    }
+
     pub fn validate(&self) -> Result<(), String> {
         if !(1..=8192).contains(&self.width) || !(1..=8192).contains(&self.height) {
             return Err("width and height must each be in 1..=8192".into());
@@ -2001,5 +2019,30 @@ mod tests {
         assert_eq!(s.at(5.0), 5.0);
         assert_eq!(s.at(15.0), 10.0);
         assert!(serde_json::from_str::<Scalar>(r#"[[0, 0, "bouncy"], [1, 1]]"#).is_err(), "an unknown ease is an error");
+    }
+}
+
+#[cfg(test)]
+mod background_tests {
+    use super::Shot;
+
+    fn note(extra: &str) -> Option<String> {
+        let text = format!(r#"{{"width": 8, "height": 8, "fps": 24, "frames": [1, 1], "models": [], "cameras": []{extra}}}"#);
+        serde_json::from_str::<Shot>(&text).expect("shot parses").background_note()
+    }
+
+    #[test]
+    fn a_background_the_world_covers_is_named() {
+        let seen = note(r#", "background": [1, 0, 0], "world": {"color": [0, 0, 1]}"#).expect("a warning");
+        assert!(seen.contains("world.color") && seen.contains("world.ambient"), "{seen}");
+        assert!(note(r#", "background": [1, 0, 0], "world": {"image": "sky.png"}"#).unwrap().contains("world.image"));
+    }
+
+    #[test]
+    fn a_background_that_shows_says_nothing() {
+        assert_eq!(note(r#", "background": [1, 0, 0]"#), None);
+        assert_eq!(note(r#", "background": [1, 0, 0], "world": {"ambient": [0.1, 0.1, 0.1]}"#), None);
+        assert_eq!(note(r#", "background": [1, 0, 0], "world": {"color": [1, 0, 0]}"#), None);
+        assert_eq!(note(r#", "world": {"color": [0, 0, 1]}"#), None);
     }
 }
