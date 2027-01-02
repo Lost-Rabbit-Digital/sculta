@@ -15,6 +15,24 @@ fn number(shot: &Shot, cut: &CameraCut) -> usize {
     shot.cameras.iter().position(|c| std::ptr::eq(c, cut)).map_or(0, |i| i + 1)
 }
 
+/// The `--safe shorts` area of a 9:16 frame: x 48..888 and y 288..1248 of 1080x1920, clear of the
+/// captions and buttons a vertical video player lays over it.
+const SHORTS: [f64; 4] = [48.0 / 1080.0, 288.0 / 1920.0, 888.0 / 1080.0, 1248.0 / 1920.0];
+const GUIDE: [u8; 3] = [255, 0, 255];
+
+/// A `--safe` value: `shorts`, or `left,top,right,bottom` as fractions of the frame.
+pub fn parse_safe(text: &str) -> Result<[f64; 4], String> {
+    if text == "shorts" {
+        return Ok(SHORTS);
+    }
+    let bad = || format!("--safe takes `shorts` or left,top,right,bottom as fractions of the frame, such as 0.05,0.15,0.82,0.65, not `{text}`");
+    let values: Vec<f64> = text.split(',').map(|v| v.trim().parse().map_err(|_| bad())).collect::<Result<_, String>>()?;
+    match values[..] {
+        [l, t, r, b] if 0.0 <= l && l < r && r <= 1.0 && 0.0 <= t && t < b && b <= 1.0 => Ok([l, t, r, b]),
+        _ => Err(bad()),
+    }
+}
+
 /// `per_camera` frames of each camera's time on screen within the shot's frames,
 /// in time order. Picture `k` of `n` is `(k + 0.7) / n` of the way through, so
 /// two sit at 35 % and 85 %. A camera on for only a few frames gives fewer.
@@ -108,6 +126,8 @@ pub struct Sheet {
     /// Size of the whole sheet.
     pub size: [usize; 2],
     rgb: Mutex<Vec<u8>>,
+    /// A safe area to outline on each picture, as `left, top, right, bottom` fractions.
+    safe: Option<[f64; 4]>,
 }
 
 impl Sheet {
@@ -164,9 +184,14 @@ impl Sheet {
             ));
         }
         let cameras = frames.iter().map(|&f| number(shot, shot.camera_at(shot.moment(f).cut))).collect();
-        let sheet = Sheet { frames: frames.to_vec(), cameras, source, shrink, picture, cols, label, letters, size, rgb: Mutex::new(vec![PAPER; 3 * size[0] * size[1]]) };
+        let sheet = Sheet { frames: frames.to_vec(), cameras, source, shrink, picture, cols, label, letters, size, rgb: Mutex::new(vec![PAPER; 3 * size[0] * size[1]]), safe: None };
         sheet.draw_labels()?;
         Ok(sheet)
+    }
+
+    /// Outline `area` (see [`parse_safe`]) on every picture. The frames themselves are untouched.
+    pub fn guide(&mut self, area: [f64; 4]) {
+        self.safe = Some(area);
     }
 
     /// Top left corner of the `i`th picture.
@@ -230,6 +255,22 @@ impl Sheet {
                 let at = 3 * ((y + row) * self.size[0] + x);
                 rgb[at..at + 3 * pw].copy_from_slice(line);
             }
+            if let Some([l, t, r, b]) = self.safe {
+                let across = |v: f64, n: usize| ((v * n as f64).round() as usize).min(n - 1);
+                let (x0, x1, y0, y1) = (across(l, pw), across(r, pw), across(t, ph), across(b, ph));
+                let mut mark = |dx: usize, dy: usize| {
+                    let at = 3 * ((y + dy) * self.size[0] + x + dx);
+                    rgb[at..at + 3].copy_from_slice(&GUIDE);
+                };
+                for dx in x0..=x1 {
+                    mark(dx, y0);
+                    mark(dx, y1);
+                }
+                for dy in y0..=y1 {
+                    mark(x0, dy);
+                    mark(x1, dy);
+                }
+            }
         }
         Ok(())
     }
@@ -264,5 +305,34 @@ fn glyph(c: char) -> [u8; 5] {
         'F' => [7, 4, 6, 4, 4],
         'M' => [5, 7, 7, 5, 5],
         _ => [0; 5],
+    }
+}
+
+#[cfg(test)]
+mod safe_tests {
+    use super::*;
+
+    #[test]
+    fn safe_areas_are_read_and_checked() {
+        assert_eq!(parse_safe("shorts").unwrap(), SHORTS);
+        assert_eq!(parse_safe("0, 0.25,1,0.75").unwrap(), [0.0, 0.25, 1.0, 0.75]);
+        for bad in ["", "tiktok", "0,0,1", "0.5,0,0.5,1", "0,0,1.2,1", "0,0,1,nan"] {
+            assert!(parse_safe(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_outline_is_drawn_on_the_picture_and_nowhere_else() {
+        let shot: Shot = serde_json::from_str(r#"{"width": 40, "height": 80, "fps": 24, "frames": [1, 1], "models": [], "cameras": [{"start": 1, "lens": 35, "eye": [0, -5, 0], "target": [0, 0, 0]}]}"#).unwrap();
+        let mut sheet = Sheet::new(&shot, &[1], 40, None, 1).unwrap();
+        sheet.guide([0.25, 0.25, 0.75, 0.75]);
+        sheet.add(1, &vec![0; 3 * 40 * 80]).unwrap();
+        let rgb = sheet.rgb.lock().unwrap();
+        let [x, y] = sheet.corner(0);
+        let at = |dx: usize, dy: usize| &rgb[3 * ((y + dy) * sheet.size[0] + x + dx)..][..3];
+        assert_eq!(at(10, 20), GUIDE);
+        assert_eq!(at(30, 60), GUIDE);
+        assert_eq!(at(20, 40), [0, 0, 0]);
+        assert_eq!(at(9, 20), [0, 0, 0]);
     }
 }

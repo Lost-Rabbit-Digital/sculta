@@ -29,6 +29,7 @@ sculta shot intro.json --sheet sheet.png -o stills/s_%04d.png     # the full-siz
 | `--sheet FILE.png` | Write the sheet. Without `--frames` it picks two frames for each camera, 35 % and 85 % of the way through the time that camera is on within the shot's `frames`. A camera on for only a frame gives one picture; one never on is left out, and said so. |
 | `--per-camera N` | Pictures per camera (default 2, at most 100): picture `k` of `N`, counting from 0, is `(k + 0.7) / N` of the way through. Not with `--frames`. |
 | `--frames` | With `--sheet`, exactly these frames, in this order. Each must be in the shot's `frames`; at most 10000. |
+| `--safe AREA` | Outline a safe area on each picture, to check that faces and signs stay clear of what a video player lays over them. `AREA` is `left,top,right,bottom` as fractions of the frame, or `shorts` for a 9:16 frame (x 48 to 888 and y 288 to 1248 of 1080x1920). On the sheet only: frames written with `-o` are untouched. |
 | `--cols N` | Pictures per row. By default the sheet comes out near 16:9 and, when the frames are picked, a row holds a multiple of `--per-camera` pictures. |
 | `--cell-width PX` | Widest a picture may be, 32 to 8192 (default 270); frames are never enlarged. In the PS1 look a frame is shrunk by keeping every `k`th pixel, with `k` the smallest whole number that fits and keeps all PS1 pixels one size, so a picture can be narrower than asked. Otherwise pixels are averaged. |
 
@@ -89,7 +90,7 @@ To ease a whole track, write `{"ease": "smooth", "keys": [...]}`; that sets ever
 | `groups.NAME.alpha` | Opacity multiplied into every material of the group, constant or keyed, for cross-fades. Below 1 the group draws in the blended pass; below 0.5 it stops casting shadows. Children multiply it in. |
 | `cameras[]` | A cut holds from `start` until the next cut, and frames before the first cut use the first cut (`Shot::camera_at`, `shot.rs:1157-1168`). Each cut needs one of `lens` or `fov_y`, and one of `target` or `target_group` (`Shot::validate`). `lens` is mm on a 36 mm sensor fitted to the longer image side (Blender's Auto fit); `fov_y` (degrees) is the alternative. `target` or `target_group`; `parent` puts `eye` and `target` in a group's space; `up` defaults to `+Z`; `clip` to `[0.1, 2000]`. `shake` adds smooth noise on top of the keyed camera: `{"angle": 0.5, "offset": 0.02, "speed": 2, "seed": 0}`, where `angle` is the typical turn in degrees (roll gets half), `offset` the typical eye movement in metres (both constant or keyed, so a hit can be keyed in and out), and `speed` the wobbles per second. Motion blur sees the shake, because it is smooth within the shutter. `kicks` jolts the camera at blows: `[[frame, degrees], ...]`, each a knock that rings out within 0.8 s. |
 | `cull[]` | Drops parts whose name starts with `prefix` and whose bounds centre is within `radius` of a segment, to keep lines of sight clear. |
-| `background` | Display sRGB colour behind everything. |
+| `background` | Shorthand for `world.color`: the display sRGB colour behind everything when `world` gives none. A `world` with a `color`, `image` or `daylight` is used instead, with a warning if they differ. To darken a sky without changing the light, set `world.color` to the sky and `world.ambient` (linear) to the light you want. |
 
 ### Edit: cuts and slow motion
 

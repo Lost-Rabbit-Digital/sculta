@@ -60,7 +60,7 @@ fn a_sheet_needs_no_output_pattern_and_writes_the_same_frames_with_one() {
 #[test]
 fn bad_sheet_requests_say_why_and_write_nothing() {
     let dir = setup("refuse");
-    let cases: [(&[&str], &str); 9] = [
+    let cases: [(&[&str], &str); 11] = [
         (&["--sheet", "s.png", "--frames", "21"], "frame 21 is outside the shot's frames 1..20"),
         (&["--sheet", "s.png", "--frames", "1..2000000000"], "over 10000 frames"),
         (&["--sheet", "s.png", "--frames", "1..9999", "--cell-width", "8192"], "outside the shot's frames"),
@@ -69,6 +69,8 @@ fn bad_sheet_requests_say_why_and_write_nothing() {
         (&["--sheet", "s.png", "--changed"], "--changed"),
         (&["--sheet", "s.png", "--compare", "f_%04d.png"], "add -o"),
         (&["-o", "f_%04d.png", "--cols", "3"], "go with --sheet"),
+        (&["-o", "f_%04d.png", "--safe", "shorts"], "go with --sheet"),
+        (&["--sheet", "s.png", "--safe", "0,0,2,1"], "--safe takes `shorts` or left,top,right,bottom"),
         (&[], "--out PATTERN is required"),
     ];
     for (args, why) in cases {

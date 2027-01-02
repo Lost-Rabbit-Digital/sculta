@@ -2985,6 +2985,7 @@ pub fn read_shot_styled(path: &Path, style: Option<&str>) -> Result<(Shot, PathB
     let dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
     let root = shot.root.as_ref().map_or(dir.clone(), |r| dir.join(r));
     shot.notes = fight::stage(&mut shot, &root)?;
+    shot.notes.extend(shot.background_note());
     shot.validate()?;
     Ok((shot, root))
 }
