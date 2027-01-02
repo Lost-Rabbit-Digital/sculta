@@ -1198,9 +1198,28 @@ fn is_bare_selector_kw(id: &str) -> bool {
     )
 }
 
-fn is_builtin_name(name: &str) -> bool {
-    CALL_NAMES.contains(&name)
-        || PIPE_OP_NAMES.contains(&name)
+/// The built-ins a `def` may not take: the language as it began, and the maths functions. Every other
+/// built-in came later, when scripts may already have had their own function of that name, so a
+/// script's `def` replaces it. Leave new built-ins out of this list.
+const CORE_NAMES: &[&str] = &[
+    "box", "cyl", "cylinder", "prism", "cone", "frustum", "sphere", "torus", "revolve", "arc_tube",
+    "tube", "extrude2d", "pipe", "hollow_cyl", "loft", "sheet", "thread", "helix", "sweep", "text3d",
+    "text", "gear", "load", "import", "load_scene", "load_solid", "bezier", "nurbs", "bspline",
+    "clearance", "section", "features", "facts", "checkpoint", "rollback", "undo", "units", "unit",
+    "del", "remove", "group", "inst", "instance",
+    // pipe operations
+    "add", "union", "cut", "sub", "diff", "intersect", "bevel", "shell", "extrude", "inset",
+    "subsurf", "subdiv", "move", "translate", "rot", "rotate", "scale", "align_z0", "align", "on",
+    "place_on", "mat", "material", "color", "mirror", "pattern_linear", "array", "pattern_radial",
+    "radial", "decimate", "lod", "smooth", "flat", "solidify", "deform", "unwrap", "uv", "remesh",
+    "bisect",
+    // maths
+    "sqrt", "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "abs", "deg", "rad", "floor",
+    "ceil", "round", "min", "max", "clamp", "pow", "rand", "len", "sum",
+];
+
+fn is_core_name(name: &str) -> bool {
+    CORE_NAMES.contains(&name)
         || matches!(name, "def" | "for" | "in" | "range")
         || is_reserved_constant(name)
 }
@@ -2003,7 +2022,7 @@ impl<'a> Parser<'a> {
                 ))
             }
         };
-        if is_builtin_name(&macro_name) {
+        if is_core_name(&macro_name) {
             return Err(format!(
                 "line {def_line}: cannot redefine built-in '{macro_name}'"
             ));
@@ -2115,6 +2134,16 @@ impl<'a> Parser<'a> {
             return Err(format!(
                 "line {def_line}: macro '{macro_name}' requires a body expression after '='"
             ));
+        }
+        let call = CALL_NAMES.contains(&macro_name.as_str());
+        if call || PIPE_OP_NAMES.contains(&macro_name.as_str()) {
+            let what = if call {
+                format!("replaces the built-in {macro_name}() in this script")
+            } else {
+                format!("takes the call {macro_name}(); '| {macro_name}()' is still the built-in")
+            };
+            self.scene
+                .push_warning(format!("line {def_line}: def {macro_name}() {what}"));
         }
         self.macros.insert(
             macro_name,
@@ -2360,7 +2389,7 @@ impl<'a> Parser<'a> {
                         self.bool_read_depth = self.bool_read_depth.saturating_sub(1);
                     }
                     let (pos_args, kw_args, arg_names) = args_res?;
-                    if is_inplace_refinement_op(&id) {
+                    if is_inplace_refinement_op(&id) && !self.macros.contains_key(&id) {
                         if let Some(Some(src_name)) = arg_names.pos.first() {
                             if self.scene.get_part(src_name).is_ok() {
                                 self.refined_reads.push(src_name.clone());
